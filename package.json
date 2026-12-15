@@ -23,7 +23,8 @@
     "validate-assets": "tsx scripts/validate-assets.ts",
     "pack-assets": "tsx scripts/pack-assets.ts",
     "record-github": "tsx scripts/record-github.ts",
-    "art": "tsx scripts/art/terrain.ts && tsx scripts/art/models.ts && tsx scripts/art/ui.ts && prettier --write assets --log-level warn"
+    "art": "tsx scripts/art/terrain.ts && tsx scripts/art/models.ts && tsx scripts/art/ui.ts && prettier --write assets --log-level warn",
+    "import-assets": "tsx scripts/import/import.ts && prettier --write assets --log-level warn"
   },
   "dependencies": {
     "cuelume": "0.2.4",

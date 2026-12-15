@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Research only. Nothing in `assets/`, the renderer or generation changed. Waiting for approval of asset families. |
+| **Status** | Followed by the import: `pnpm import-assets` (`scripts/import/`) now brings in pixel32's Pixel City and Municipal sets (CC0), luke1985's buildings (CC-BY 4.0) and acasas' earth tile (CC0); see `assets/THIRD_PARTY.md`. The validator accepts third-party licences with a `source` link. |
 | **Date** | 2026-12-15 |
 | **Repository state read** | `main` at `aef9a60` (the brief names `MAUXII/commitcity`; `commitcity/commitcity` now redirects there, so it is the same repository) |
 | **Related** | [`ART_DIRECTION.md`](../ART_DIRECTION.md), [`ARCHITECTURE.md`](../ARCHITECTURE.md) §9, [ADR 0004](../decisions/0004-licensing.md), [`CONTRIBUTING.md`](../../CONTRIBUTING.md) §11 |

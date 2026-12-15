@@ -34,8 +34,8 @@ exports[`generateCity > is deterministic and matches its snapshot (edge-cases) 1
     "ground": 440,
     "roads": 32,
   },
-  "digest": "168534dea65e2b",
-  "generatorVersion": 9,
+  "digest": "96d99d6f1237a",
+  "generatorVersion": 10,
 }
 `;
 
@@ -480,8 +480,8 @@ exports[`generateCity > is deterministic and matches its snapshot (large) 1`] = 
     "ground": 3906,
     "roads": 755,
   },
-  "digest": "1b65e3df119ec3",
-  "generatorVersion": 9,
+  "digest": "1cec9f8e8b2cd9",
+  "generatorVersion": 10,
 }
 `;
 
@@ -539,8 +539,8 @@ exports[`generateCity > is deterministic and matches its snapshot (medium) 1`] =
     "ground": 896,
     "roads": 77,
   },
-  "digest": "74aed7e696040",
-  "generatorVersion": 9,
+  "digest": "18ad7346e55696",
+  "generatorVersion": 10,
 }
 `;
 
@@ -564,8 +564,8 @@ exports[`generateCity > is deterministic and matches its snapshot (tiny) 1`] = `
     "ground": 234,
     "roads": 8,
   },
-  "digest": "60e8384671f9c",
-  "generatorVersion": 9,
+  "digest": "741c56683315f",
+  "generatorVersion": 10,
 }
 `;
 
@@ -653,7 +653,7 @@ exports[`generateCity > is deterministic and matches its snapshot (typical) 1`] 
     "ground": 924,
     "roads": 86,
   },
-  "digest": "19b78b8e549270",
-  "generatorVersion": 9,
+  "digest": "d1751f639c029",
+  "generatorVersion": 10,
 }
 `;

@@ -27,6 +27,8 @@ export interface BuildingManifest {
   authors: string[];
   license: string;
   aiAssisted: boolean;
+  /** Where third-party art was taken from (required unless the licence is CC-BY-SA-4.0). */
+  source?: string;
 }
 
 export interface AssetCatalog {

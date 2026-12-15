@@ -4,7 +4,8 @@ CommitCity artwork license
 All artwork in the `assets/` directory of this repository (sprites, tiles,
 palettes, logos, and other images) is licensed under the Creative Commons
 Attribution-ShareAlike 4.0 International License (CC BY-SA 4.0), unless a
-file or its manifest states otherwise.
+file or its manifest states otherwise. Third-party art keeps its own licence,
+named in its manifest and listed in `assets/THIRD_PARTY.md`.
 
 Copyright (c) 2026 The CommitCity Contributors. The authors of each asset
 are listed in the asset's `manifest.json`.

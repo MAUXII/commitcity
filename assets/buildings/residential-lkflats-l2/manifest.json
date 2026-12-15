@@ -1,0 +1,13 @@
+{
+  "id": "residential-lkflats-l2",
+  "family": "residential",
+  "footprint": 3,
+  "levels": [2],
+  "views": [0],
+  "symmetric": false,
+  "variants": ["default", "abandoned"],
+  "authors": ["luke1985"],
+  "license": "CC-BY-4.0",
+  "aiAssisted": false,
+  "source": "https://opengameart.org/content/isometric-buildings-0"
+}

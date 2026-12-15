@@ -15,6 +15,26 @@ const OVERHANG = 2;
 
 export const ASSET_LICENSE = "CC-BY-SA-4.0";
 
+/**
+ * Licences accepted for third-party art (SPDX ids). Imported assets keep their
+ * own licence, name it in the manifest with a `source` link, and are listed in
+ * `assets/THIRD_PARTY.md` (see `scripts/import/`).
+ */
+export const THIRD_PARTY_LICENSES: readonly string[] = [
+  "CC0-1.0",
+  "CC-BY-3.0",
+  "CC-BY-4.0",
+  "CC-BY-SA-3.0",
+  "GPL-2.0-or-later",
+  "GPL-2.0-only",
+  "GPL-3.0-or-later",
+  "Artistic-2.0",
+  "MIT",
+];
+
+/** Optional on every manifest; required when the licence is not ASSET_LICENSE. */
+const OPTIONAL_KEYS = ["source"] as const;
+
 const VARIANTS: readonly Variant[] = ["default", "abandoned"];
 const LEVELS = [1, 2, 3];
 const MANIFEST_KEYS = [
@@ -127,8 +147,10 @@ export function checkCommonFields(
   for (const key of keys) {
     if (!(key in m)) problems.push(`missing field "${key}"`);
   }
+  const allowed = [...keys, ...OPTIONAL_KEYS];
   for (const key of Object.keys(m)) {
-    if (!keys.includes(key)) problems.push(`unknown field "${key}" (allowed: ${keys.join(", ")})`);
+    if (!allowed.includes(key))
+      problems.push(`unknown field "${key}" (allowed: ${allowed.join(", ")})`);
   }
   const has = (key: string) => key in m;
   if (has("id")) {
@@ -147,8 +169,15 @@ export function checkCommonFields(
     )
   )
     problems.push(`"authors" must be a non-empty list of names`);
-  if (has("license") && m.license !== ASSET_LICENSE)
-    problems.push(`"license" must be "${ASSET_LICENSE}" (see ASSETS_LICENSE)`);
+  if (has("license")) {
+    if (m.license !== ASSET_LICENSE && !THIRD_PARTY_LICENSES.includes(m.license as string))
+      problems.push(
+        `"license" must be "${ASSET_LICENSE}" or a third-party licence: ${THIRD_PARTY_LICENSES.join(", ")}`,
+      );
+    else if (m.license !== ASSET_LICENSE && !isUrl(m.source))
+      problems.push(`third-party art needs "source": the https URL it was taken from`);
+  }
+  if (has("source") && !isUrl(m.source)) problems.push(`"source" must be an https URL`);
   if (has("aiAssisted") && typeof m.aiAssisted !== "boolean")
     problems.push(`"aiAssisted" must be true or false (ART_DIRECTION.md §14.4)`);
   return { record: m, problems };
@@ -304,6 +333,10 @@ export function checkUiImage(image: RgbaImage, palette: ReadonlySet<number>): st
 export function diamondTop(x: number, width: number): number {
   const half = width / 2;
   return Math.ceil((x < half ? half - 1 - x : x - half) / 2);
+}
+
+function isUrl(value: unknown): boolean {
+  return typeof value === "string" && /^https:\/\/\S+$/.test(value);
 }
 
 function isSet(value: unknown, valid: (v: unknown) => boolean): boolean {

@@ -460,7 +460,8 @@ function vegetation(kind: string, variant: number): Canvas {
 }
 
 const root = "assets";
-for (const kind of ["grass", "meadow", "forest", "dirt", "pavement"] as const) {
+// "dirt" comes from a third-party tile (pnpm import-assets), so it is not drawn here.
+for (const kind of ["grass", "meadow", "forest", "pavement"] as const) {
   const files: Record<string, Canvas> = {};
   for (let v = 0; v < GROUND_VARIANT_COUNT; v++) files[`variant-${v}.png`] = ground(kind, v);
   writeFolder({
