@@ -55,7 +55,7 @@ export interface RoadTile {
 }
 
 export type GroundKind =
-  "grass" | "meadow" | "forest" | "dirt" | "pavement" | "water" | "field" | "rocks";
+  "grass" | "meadow" | "forest" | "dirt" | "pavement" | "water" | "field" | "rocks" | "sand";
 
 export interface GroundTile {
   x: number;

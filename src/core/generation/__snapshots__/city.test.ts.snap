@@ -29,13 +29,13 @@ exports[`generateCity > is deterministic and matches its snapshot (edge-cases) 1
   "catalogVersion": "053cbeee7dbc51",
   "counts": {
     "buildings": 16,
-    "decorations": 194,
+    "decorations": 206,
     "dirt": 22,
-    "ground": 645,
+    "ground": 642,
     "roads": 32,
   },
-  "digest": "47a625eeae55c",
-  "generatorVersion": 12,
+  "digest": "bb053fdea043a",
+  "generatorVersion": 13,
 }
 `;
 
@@ -475,13 +475,13 @@ exports[`generateCity > is deterministic and matches its snapshot (large) 1`] = 
   "catalogVersion": "053cbeee7dbc51",
   "counts": {
     "buildings": 423,
-    "decorations": 1050,
+    "decorations": 1010,
     "dirt": 274,
-    "ground": 5532,
+    "ground": 5499,
     "roads": 755,
   },
-  "digest": "11259560ddbea1",
-  "generatorVersion": 12,
+  "digest": "97462ff2a1ce4",
+  "generatorVersion": 13,
 }
 `;
 
@@ -534,13 +534,13 @@ exports[`generateCity > is deterministic and matches its snapshot (medium) 1`] =
   "catalogVersion": "053cbeee7dbc51",
   "counts": {
     "buildings": 36,
-    "decorations": 555,
+    "decorations": 485,
     "dirt": 56,
-    "ground": 1452,
+    "ground": 1497,
     "roads": 77,
   },
-  "digest": "4b98a3047c462",
-  "generatorVersion": 12,
+  "digest": "10a795896bf56f",
+  "generatorVersion": 13,
 }
 `;
 
@@ -559,13 +559,13 @@ exports[`generateCity > is deterministic and matches its snapshot (tiny) 1`] = `
   "catalogVersion": "053cbeee7dbc51",
   "counts": {
     "buildings": 2,
-    "decorations": 108,
+    "decorations": 114,
     "dirt": 0,
-    "ground": 322,
+    "ground": 350,
     "roads": 8,
   },
-  "digest": "23fce3314c144",
-  "generatorVersion": 12,
+  "digest": "1213be354954a0",
+  "generatorVersion": 13,
 }
 `;
 
@@ -648,12 +648,12 @@ exports[`generateCity > is deterministic and matches its snapshot (typical) 1`] 
   "catalogVersion": "053cbeee7dbc51",
   "counts": {
     "buildings": 66,
-    "decorations": 535,
+    "decorations": 368,
     "dirt": 9,
-    "ground": 1503,
+    "ground": 1516,
     "roads": 86,
   },
-  "digest": "e471df23dd17c",
-  "generatorVersion": 12,
+  "digest": "1afbc54eea8499",
+  "generatorVersion": 13,
 }
 `;

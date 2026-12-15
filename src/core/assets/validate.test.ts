@@ -50,7 +50,7 @@ function setPixel(image: RgbaImage, x: number, y: number, rgba: number[]) {
 
 describe("parsePalette", () => {
   it("reads the 64 project colors", () => {
-    expect(palette.size).toBe(86);
+    expect(palette.size).toBe(89);
     expect(palette.has(0x2e222f)).toBe(true);
   });
 

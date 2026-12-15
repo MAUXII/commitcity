@@ -1,5 +1,5 @@
 GIMP Palette
-Name: CommitCity (Resurrect 64 by Kerrie Lake + 22 landscape colors)
+Name: CommitCity (Resurrect 64 by Kerrie Lake + 25 landscape colors)
 Columns: 8
 #
  46  34  47	#2e222f
@@ -88,3 +88,6 @@ Columns: 8
  16  64  96	#104060
  16  52  24	#103418
  30  25  13	#1e190d
+ 78 106  60	#4e6a3c
+ 95 122  72	#5f7a48
+113 142  85	#718e55

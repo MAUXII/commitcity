@@ -166,7 +166,8 @@ for (const env of ENV_SOURCES) {
     // The first tile of each strip is the flat one: 64 × 32 at (1, 1).
     const faces = files.map((file) =>
       toPalette(fillDiamond(half(crop(load(file), 1, 1, 64, 32))), palette, {
-        brightness: env.groundBrightness,
+        brightness: env.brightness?.[kind] ?? env.groundBrightness,
+        saturation: env.saturation?.[kind],
       }),
     );
     const variants =

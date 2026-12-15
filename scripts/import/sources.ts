@@ -630,6 +630,10 @@ export interface EnvSource {
   ground: Record<string, string[]>;
   /** Brightness factor for ground before palette mapping (our sprites are lighter). */
   groundBrightness?: number;
+  /** Per-kind brightness, overriding `groundBrightness`. */
+  brightness?: Record<string, number>;
+  /** Per-kind saturation factor. */
+  saturation?: Record<string, number>;
   /**
    * Vegetation kind → three sprites: a file of growth stages (cells 50 px apart)
    * and the stage to take. Kept at native scale.
@@ -637,59 +641,7 @@ export interface EnvSource {
   vegetation: Record<string, [file: string, stage: number][]>;
 }
 
-const OGFX_TREES = "trees/temperate/";
-const tree = (n: string, kind = "leaf") => `${OGFX_TREES}tree_wide_${n}_${kind}.gimp.png`;
-
-export const ENV_SOURCES: EnvSource[] = [
-  {
-    title: "OpenGFX temperate trees and terrain",
-    page: "https://github.com/OpenTTD/OpenGFX",
-    url: "https://raw.githubusercontent.com/OpenTTD/OpenGFX/master/sprites/png/",
-    authors: ["OpenGFX contributors"],
-    license: "GPL-2.0-only",
-    clear: [
-      [0, 0, 255],
-      [255, 255, 255],
-    ],
-    groundBrightness: 1.12,
-    ground: {
-      grass: ["terrain/grass-temperate.gimp.png"],
-      meadow: ["terrain/bare-23-temperate.png"],
-      forest: ["terrain/rough-temperate.png"],
-      rocks: ["terrain/rocks-temperate.png"],
-      field: [
-        "terrain/field-08-temperate.png",
-        "terrain/field-38-temperate.png",
-        "terrain/field-58-temperate.png",
-        "terrain/field-78-temperate.png",
-      ],
-    },
-    vegetation: {
-      tree: [
-        [tree("15"), 3],
-        [tree("16"), 3],
-        [tree("07"), 3],
-      ],
-      pine: [
-        [tree("03", "conifer"), 3],
-        [tree("13"), 3],
-        [tree("13"), 2],
-      ],
-      birch: [
-        [tree("01"), 3],
-        [tree("18"), 3],
-        [tree("19"), 2],
-      ],
-      autumn: [
-        [tree("11"), 3],
-        [tree("12"), 3],
-        [tree("17"), 5],
-      ],
-      bush: [
-        [tree("02"), 1],
-        [tree("05"), 1],
-        [tree("16"), 1],
-      ],
-    },
-  },
-];
+// The OpenGFX trees and terrain tried in December 2026 were replaced by
+// code-drawn ones (scripts/art/terrain.ts): mauricio chose a stylized look
+// with clear silhouettes over their dense, grainy texture.
+export const ENV_SOURCES: EnvSource[] = [];

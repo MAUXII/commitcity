@@ -290,6 +290,7 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
     builtExtent,
     (x, y) => (distance.get(key(x, y)) ?? 0) >= 3,
   );
+
   for (let y = bounds.minY; y <= bounds.maxY; y++) {
     for (let x = bounds.minX; x <= bounds.maxX; x++) {
       const k = key(x, y);

@@ -285,15 +285,22 @@ export function decorateFree(
       const tree = () => treeAt(owner, x, y, edge);
       const odds: Record<Land, [number, number, number]> = {
         // Chance out of 100 of a tree, then of a bush, then of flowers.
-        forest: [68, 76, 76],
-        clearing: [5, 14, 22],
-        meadow: [3, 8, 13],
-        grass: [4, 7, 8],
+        forest: [64, 72, 72],
+        // Open land keeps single trees and small groups, as in the references.
+        clearing: [8, 16, 22],
+        meadow: [6, 10, 16],
+        grass: [8, 12, 13],
+        sand: [0, 3, 3],
         rocks: [8, 16, 16],
         field: [0, 0, 0],
         lake: [0, 0, 0],
       };
       const [t, b, f] = odds[land];
+      // Woods are mostly small groups of trees (the last variant), open land single trees.
+      const v =
+        land === "forest" && roll(`${key}:group`, 100) < 60
+          ? DECORATION_VARIANT_COUNT - 1
+          : variant;
       kind =
         pick < t
           ? land === "rocks"
@@ -304,7 +311,14 @@ export function decorateFree(
             : pick < f
               ? "flowers"
               : null;
-      if (kind) decorations.push({ x, y, kind, variant, repoId: "nature" });
+      if (kind)
+        decorations.push({
+          x,
+          y,
+          kind,
+          variant: kind === "flowers" ? variant : v,
+          repoId: "nature",
+        });
       continue;
     }
     // Downtown is paved: a street tree now and then, nothing wild.

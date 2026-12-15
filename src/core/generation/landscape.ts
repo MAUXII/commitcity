@@ -14,13 +14,36 @@ export function valueNoise(seed: string, x: number, y: number, cell: number): nu
   const y0 = Math.floor(fy);
   const sx = smooth(fx - x0);
   const sy = smooth(fy - y0);
-  const v = (ix: number, iy: number) => (hash53(`${seed}:${ix},${iy}`) % 1024) / 1024;
+  const h = seedHash(seed);
+  const v = (ix: number, iy: number) => lattice(h, ix, iy);
   const top = v(x0, y0) * (1 - sx) + v(x0 + 1, y0) * sx;
   const bottom = v(x0, y0 + 1) * (1 - sx) + v(x0 + 1, y0 + 1) * sx;
   return top * (1 - sy) + bottom * sy;
 }
 
 const smooth = (t: number) => t * t * (3 - 2 * t);
+
+// Lattice values come from an integer hash of the seed's hash and the lattice
+// point: the string hash runs once per seed, not once per point, which keeps a
+// large city's landscape within the generation budget.
+const SEEDS = new Map<string, number>();
+function seedHash(seed: string): number {
+  let h = SEEDS.get(seed);
+  if (h === undefined) {
+    if (SEEDS.size > 1000) SEEDS.clear();
+    h = hash53(seed) | 0;
+    SEEDS.set(seed, h);
+  }
+  return h;
+}
+
+function lattice(seed: number, ix: number, iy: number): number {
+  let h = seed ^ Math.imul(ix, 0x27d4eb2d) ^ Math.imul(iy, 0x165667b1);
+  h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d);
+  h = Math.imul(h ^ (h >>> 12), 0x297a2d39);
+  h ^= h >>> 15;
+  return ((h >>> 0) % 1024) / 1024;
+}
 
 /** Two octaves of value noise, still in [0, 1). */
 export function fractal(seed: string, x: number, y: number, cell: number): number {
@@ -49,7 +72,7 @@ export function outsideOutline(owner: string, x: number, y: number, bounds: Boun
 }
 
 /**
- * A river two tiles wide that runs the whole length of the map on one side of
+ * A river three tiles wide that runs the whole length of the map on one side of
  * the city, meandering, never closer than `clearance` tiles to anything built.
  * `built` holds the extents of the built area.
  */
@@ -84,7 +107,7 @@ export function riverTiles(
     // Fill the gap from the previous centre so the river stays connected.
     const lo = prev === null ? centre : Math.min(prev, centre);
     const hi = prev === null ? centre : Math.max(prev, centre);
-    for (let c = lo; c <= hi + 1; c++) {
+    for (let c = lo - 1; c <= hi + 1; c++) {
       const [x, y] = alongX ? [t, c] : [c, t];
       if (isClear(x, y)) tiles.add(`${x},${y}`);
     }
@@ -93,7 +116,7 @@ export function riverTiles(
   return tiles;
 }
 
-export type Land = "forest" | "clearing" | "meadow" | "lake" | "rocks" | "field" | "grass";
+export type Land = "forest" | "clearing" | "meadow" | "lake" | "sand" | "rocks" | "field" | "grass";
 
 /**
  * What grows on an open tile `distance` steps from anything built. Woods follow
@@ -109,7 +132,8 @@ export function landAt(owner: string, x: number, y: number, distance: number): L
   if (wood > 0.72) return "forest";
   if (wood > 0.66) return "clearing";
   if (distance >= 2 && distance <= 10 && fractal(`${owner}:farm`, x, y, 8) > 0.52) return "field";
-  return fractal(`${owner}:meadow`, x, y, 5) > 0.62 ? "meadow" : "grass";
+  // Large light and dark patches of grass, like sunlit and shaded slopes.
+  return fractal(`${owner}:meadow`, x, y, 12) > 0.55 ? "meadow" : "grass";
 }
 
 /** One crop per field: fields are rectangles of 4 × 3 tiles, each with its own variant. */
