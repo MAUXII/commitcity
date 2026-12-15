@@ -18,6 +18,8 @@ import {
   modelOf,
   wingTraits,
   wingsFromCommits,
+  zoneOf,
+  zonedLook,
 } from "./buildings";
 import { StreetGrid } from "./grid";
 import { sortRepos } from "./order";
@@ -105,6 +107,17 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
     (k) => isParkBlock(owner, k),
   );
 
+  // Zones: the inner third of the built rings is the core, the next third
+  // midtown, the rest suburbs, so every city has a skyline in the middle and
+  // houses at its edge whatever its size.
+  const radius = downtownRadius(groups.length, village);
+  const byIndex = new Map(blocks.map((b) => [b.index, b]));
+  const ringAt = (blockIndex: number) =>
+    blockIndex === MAIN_STREET_BLOCK ? 0 : ringOf(byIndex.get(blockIndex)!.rect.block);
+  const outer = Math.max(0, ...placements.map((p) => ringAt(p.blockIndex)));
+  const coreRings = Math.floor(outer / 3);
+  const zoneAt = (blockIndex: number) => zoneOf(ringAt(blockIndex), coreRings, outer);
+
   // Buildings in placement order, each steering away from its neighbours' drawings.
   const buildings: Building[] = [];
   const looks: { design: string; model: string }[] = [];
@@ -139,7 +152,18 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
         (d === undefined ? 0 : 2 * (DESIGN_RADIUS - d)) + (m === undefined ? 0 : modelRadius - m)
       );
     };
-    const building = createBuilding(owner, { id }, traits, p, catalog, (m) => penalty(m.id), wing);
+    const zone = zoneAt(p.blockIndex);
+    const look = village ? traits : zonedLook(traits, zone, hash53(`${owner}:look:${id}:${wing}`));
+    const building = createBuilding(
+      owner,
+      { id },
+      traits,
+      p,
+      catalog,
+      (m) => penalty(m.id),
+      wing,
+      look,
+    );
     buildings.push(building);
     looks.push({ design: designOf(building.manifestId), model: modelOf(building.manifestId) });
   });
@@ -222,9 +246,7 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
   // Downtown: around the buildings of the blocks nearest the center the ground is
   // paved, like the dense core of a city builder, while the suburbs keep their
   // gardens and groves. A block still filling up keeps its empty part green.
-  const radius = downtownRadius(groups.length, village);
   const downtown = new Set<string>();
-  const byIndex = new Map(blocks.map((b) => [b.index, b]));
   buildings.forEach((b, i) => {
     const space = byIndex.get(placements[i]!.blockIndex)!;
     // Both sides of the main street belong to downtown.

@@ -299,3 +299,34 @@ export function repaintBase(img: Img, from: number[], to: number[], rows = 4): I
   }
   return { ...img, data };
 }
+
+/**
+ * Halves a sprite drawn at twice our scale: each 2 × 2 block becomes the
+ * alpha-weighted average of its opaque pixels, kept only if at least two of the
+ * four are opaque (hard alpha, no fringe from the transparent background).
+ */
+export function half(img: Img): Img {
+  const out = blank(Math.floor(img.width / 2), Math.floor(img.height / 2));
+  for (let y = 0; y < out.height; y++)
+    for (let x = 0; x < out.width; x++) {
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      let n = 0;
+      for (let dy = 0; dy < 2; dy++)
+        for (let dx = 0; dx < 2; dx++) {
+          const i = ((y * 2 + dy) * img.width + x * 2 + dx) * 4;
+          if (img.data[i + 3]! < 128) continue;
+          r += img.data[i]!;
+          g += img.data[i + 1]!;
+          b += img.data[i + 2]!;
+          n++;
+        }
+      if (n < 2) continue;
+      out.data.set(
+        [Math.round(r / n), Math.round(g / n), Math.round(b / n), 255],
+        (y * out.width + x) * 4,
+      );
+    }
+  return out;
+}

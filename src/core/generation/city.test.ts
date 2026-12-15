@@ -250,8 +250,10 @@ describe("generateCity", () => {
   });
 
   it("never repeats a drawing right next door", () => {
+    // Zoning packs the core with tall modern buildings, so four drawings per kind
+    // are needed for every corner of a block to differ.
     const catalog = createCatalog(
-      ["a", "b", "c"].flatMap((name) =>
+      ["a", "b", "c", "d"].flatMap((name) =>
         PLACEHOLDER_MANIFESTS.map((m) => ({ ...m, id: `${m.id}-${name}` })),
       ),
     );
@@ -263,8 +265,7 @@ describe("generateCity", () => {
           b.origin.x <= a.origin.x + a.footprint &&
           a.origin.y <= b.origin.y + b.footprint &&
           b.origin.y <= a.origin.y + a.footprint;
-        if (touching && a.footprint === b.footprint && a.family === b.family)
-          expect(a.manifestId).not.toBe(b.manifestId);
+        if (touching && a.footprint === b.footprint) expect(a.manifestId).not.toBe(b.manifestId);
       }
     }
   });
@@ -342,9 +343,10 @@ describe("generateCity", () => {
       .filter(({ b, now }) => b.manifestId !== now.manifestId);
     expect(changed.length).toBeGreaterThan(0);
     expect(changed.length / before.buildings.length).toBeLessThan(0.5);
-    // Only buildings the new manifest fits can switch, and only to it.
+    // Only buildings drawn as the kind the new manifest fits can switch, and only to it.
+    const drawn = new Map(PLACEHOLDER_MANIFESTS.map((m) => [m.id, m]));
     for (const { b, now } of changed) {
-      expect(b).toMatchObject({ family: "brick", footprint: 2 });
+      expect(drawn.get(b.manifestId)).toMatchObject({ family: "brick", footprint: 2 });
       expect(now.manifestId).toBe("new-brick-office");
     }
     // Everything except the manifest choice stays put.

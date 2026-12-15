@@ -1,0 +1,13 @@
+{
+  "id": "residential-pk0008r-l1",
+  "family": "residential",
+  "footprint": 2,
+  "levels": [1],
+  "views": [0],
+  "symmetric": false,
+  "variants": ["default", "abandoned"],
+  "authors": ["Patrick & Fabio Gonella"],
+  "license": "Artistic-2.0",
+  "aiAssisted": false,
+  "source": "https://github.com/simutrans/pak128"
+}

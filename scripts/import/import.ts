@@ -10,10 +10,12 @@ import {
   type Img,
   Palette,
   bbox,
+  clearKey,
   crop,
   fitToFootprint,
   flipX,
   floodKey,
+  half,
   largestRegion,
   readPng,
   repaintBase,
@@ -58,10 +60,19 @@ function levelFor(sprite: Img, footprint: number): 1 | 2 | 3 {
 const abandoned = (img: Img) => toPalette(img, palette, { saturation: 0.35, brightness: 0.78 });
 
 function cutBuilding(source: Source, sheet: Img, spec: BuildingSpec) {
-  const [x0, y0, x1, y1] = spec.rect;
+  const rect = spec.rect ?? source.cell;
+  if (!rect) throw new Error(`${spec.model}: no rect and no cell`);
+  const [x0, y0, x1, y1] = rect;
   let raw = crop(sheet, x0 - 1, y0 - 1, x1 - x0 + 2, y1 - y0 + 2);
-  if (source.background !== "alpha") raw = floodKey(raw, source.background.flood);
-  const sprite = trim(largestRegion(raw));
+  if (source.background !== "alpha") {
+    for (const key of source.background.clear ?? []) raw = clearKey(raw, key);
+    if (source.background.flood) raw = floodKey(raw, source.background.flood);
+  }
+  // A sheet of many sprites may leave bits of neighbours in the rect; a file per
+  // building does not, and its trees and fences are separate regions worth keeping.
+  if (!spec.file) raw = largestRegion(raw);
+  if (source.scale === 2) raw = half(raw);
+  const sprite = trim(raw);
   const footprint =
     spec.footprint ??
     (Math.min(4, Math.max(1, Math.round((sprite.width - 2) / 32))) as 1 | 2 | 3 | 4);
@@ -91,10 +102,17 @@ for (const id of previous) {
 
 for (const source of SOURCES) {
   console.log(`${source.title} (${source.license})`);
-  const sheet = readPng(download(source.url, source.sha256));
+  const sheets = new Map<string, Img>();
+  const sheetFor = (spec: BuildingSpec) => {
+    const url = spec.file ? source.url + spec.file : source.url;
+    if (!sheets.has(url))
+      sheets.set(url, readPng(download(encodeURI(url), spec.sha256 ?? source.sha256)));
+    return sheets.get(url)!;
+  };
   const ids: string[] = [];
+  const authors = new Set<string>();
   for (const spec of source.buildings) {
-    const { footprint, level, fitted } = cutBuilding(source, sheet, spec);
+    const { footprint, level, fitted } = cutBuilding(source, sheetFor(spec), spec);
     if (!bbox(fitted)) throw new Error(`${spec.model}: nothing left after cutting`);
     const id = `${spec.family}-${spec.model}-l${level}`;
     const dir = join(ROOT, "buildings", id);
@@ -109,19 +127,20 @@ for (const source of SOURCES) {
       views: [0],
       symmetric: spec.symmetric ?? false,
       variants: ["default", "abandoned"],
-      authors: source.authors,
+      authors: spec.authors ?? source.authors,
       license: source.license,
       aiAssisted: false,
       source: source.page,
     };
     writeFileSync(join(dir, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
+    for (const a of manifest.authors) authors.add(a);
     ids.push(id);
     console.log(`  ${id}  ${fitted.width}×${fitted.height}`);
   }
   imported.push({
     source: source.title,
     page: source.page,
-    authors: source.authors,
+    authors: [...authors],
     license: source.license,
     ids,
   });
@@ -215,6 +234,8 @@ function licenceUrl(license: string): string {
     "CC0-1.0": "https://creativecommons.org/publicdomain/zero/1.0/",
     "CC-BY-4.0": "https://creativecommons.org/licenses/by/4.0/",
     "CC-BY-3.0": "https://creativecommons.org/licenses/by/3.0/",
+    "Artistic-2.0": "https://opensource.org/license/artistic-2-0",
+    "GPL-2.0-only": "https://www.gnu.org/licenses/old-licenses/gpl-2.0.html",
   };
   return urls[license] ? ` (${urls[license]})` : "";
 }

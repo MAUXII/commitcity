@@ -231,9 +231,10 @@ export function createBuilding(
   catalog: AssetCatalog,
   penalty?: (manifest: BuildingManifest) => number,
   wing = 0,
+  look: BuildingTraits = traits,
 ): Building {
   const seed = repoSeed(owner, repo.id) + (wing ? `:wing:${wing}` : "");
-  const manifest = chooseManifest(catalog, seed, traits, penalty);
+  const manifest = chooseManifest(catalog, seed, look, penalty);
   return {
     repoId: repo.id,
     manifestId: manifest.id,
@@ -246,4 +247,50 @@ export function createBuilding(
     isAnnex: traits.isAnnex,
     ...(wing ? { wing } : {}),
   };
+}
+
+/** Where a building stands in the city: the dense core, the ring around it, or the suburbs. */
+export type Zone = "core" | "midtown" | "suburb";
+
+/**
+ * The zone of a block `ring` blocks out from the centre, in a city whose core
+ * reaches `core` rings and whose last block is `outer` rings out. A city of one
+ * or two rings has no suburbs; its outer ring is midtown.
+ */
+export function zoneOf(ring: number, core: number, outer: number): Zone {
+  if (ring <= core) return "core";
+  if (ring <= Math.max(core + 1, Math.ceil((outer * 2) / 3))) return "midtown";
+  return "suburb";
+}
+
+/**
+ * The drawing a building gets in its zone, so the city reads like a real one:
+ * towers and offices in the core, shops, workshops and public buildings around
+ * it, and houses and low blocks in the suburbs, with industry kept out of the
+ * core. Only the look changes: the repository keeps its family, size and level.
+ * `roll` is a number from the repository's seed, for the few civic buildings.
+ */
+export function zonedLook(traits: BuildingTraits, zone: Zone, roll: number): BuildingTraits {
+  const { family, footprint, level } = traits;
+  if (family === "village" || family === "civic") return traits;
+  const look = (f: Family, l: number): BuildingTraits => ({ ...traits, family: f, level: l });
+  switch (zone) {
+    case "core":
+      if (family === "industrial" || family === "residential")
+        return look(footprint === 1 ? "brick" : "modern", Math.max(level, 2));
+      return look(family, footprint >= 2 ? Math.max(level, 2) : level);
+    case "midtown":
+      if (footprint >= 2 && footprint <= 3 && family === "brick" && roll % 4 === 0)
+        return look("civic", level);
+      // Mid-rise: the lowest towers, stepping down from the core.
+      if (family === "modern" && footprint >= 2) return look("modern", 1);
+      if (family === "residential" && footprint >= 2) return look("brick", level);
+      return traits;
+    case "suburb":
+      if (family === "industrial") return look("industrial", Math.min(level, 2));
+      if (footprint === 4) return look("civic", level);
+      if (footprint === 3) return look(roll % 3 === 0 ? "civic" : "brick", level);
+      if (footprint === 2) return look(roll % 3 === 0 ? "brick" : "residential", 1);
+      return look("residential", Math.min(level, 2));
+  }
 }

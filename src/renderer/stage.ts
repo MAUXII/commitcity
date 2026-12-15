@@ -1,4 +1,4 @@
-import { Application, Container, TextureSource } from "pixi.js";
+import { Application, Container, CullerPlugin, TextureSource, extensions } from "pixi.js";
 
 export const MIN_ZOOM = 1;
 export const MAX_ZOOM = 8;
@@ -47,10 +47,14 @@ export class PixelStage {
   private pinch: { distance: number; zoom: number } | null = null;
   private wheelDelta = 0;
   private destroyed = false;
+  /** Something changed since the last frame; the city is static otherwise. */
+  private dirty = true;
 
   /** Resolves to false if the stage was destroyed while starting. */
   async init(parent: HTMLElement): Promise<boolean> {
     TextureSource.defaultOptions.scaleMode = "nearest";
+    // Skips sprites outside the canvas (objects and ground chunks set `cullable`).
+    extensions.add(CullerPlugin);
     this.dpr = window.devicePixelRatio || 1;
     this.zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(2 * this.dpr)));
     await this.app.init({
@@ -86,6 +90,9 @@ export class PixelStage {
     canvas.addEventListener("pointercancel", this.onPointerUp);
     canvas.addEventListener("pointerleave", this.onPointerLeave);
     canvas.addEventListener("wheel", this.onWheel, { passive: false });
+    // Draw only when something changed: a still city costs no GPU time at all,
+    // which matters on phones and laptops (and keeps panning smooth on big cities).
+    this.app.ticker.remove(this.app.render, this.app);
     this.app.ticker.add(this.onTick);
     return true;
   }
@@ -98,12 +105,12 @@ export class PixelStage {
     return this.app.ticker?.FPS ?? 0;
   }
 
+  /** Ground and road tiles drawn into cached chunks (they are not direct children). */
+  tileCount = 0;
+
   get spriteCount(): number {
-    return (
-      this.groundLayer.children.length +
-      this.roadLayer.children.length +
-      this.objectLayer.children.length
-    );
+    const ground = this.tileCount || this.groundLayer.children.length;
+    return ground + this.roadLayer.children.length + this.objectLayer.children.length;
   }
 
   getZoom(): number {
@@ -111,7 +118,14 @@ export class PixelStage {
   }
 
   /** Removes and destroys every sprite (textures are owned by their caches). */
+  /** Asks for a redraw on the next frame (call after changing any layer's sprites). */
+  requestRender() {
+    this.dirty = true;
+  }
+
   clear() {
+    this.dirty = true;
+    this.tileCount = 0;
     for (const layer of [this.groundLayer, this.roadLayer, this.objectLayer, this.overlayLayer]) {
       layer.removeChildren().forEach((c) => c.destroy());
     }
@@ -209,16 +223,24 @@ export class PixelStage {
     }
     this.world.scale.set(this.zoom);
     this.world.position.set(Math.round(this.camX), Math.round(this.camY));
+    this.dirty = true;
   }
 
   private readonly onTick = () => {
+    this.panStep();
+    if (!this.dirty) return;
+    this.dirty = false;
+    this.app.render();
+  };
+
+  private panStep() {
     if (!this.autoPan) return;
     this.autoPanTime += this.app.ticker.deltaMS / 1000;
     const radius = 200 * this.dpr;
     this.camX = Math.round(this.autoPanBase.x + Math.cos(this.autoPanTime) * radius);
     this.camY = Math.round(this.autoPanBase.y + Math.sin(this.autoPanTime) * radius * 0.5);
     this.applyCamera();
-  };
+  }
 
   /** Client (CSS) coordinates to device pixels on the canvas. */
   private toCanvas(clientX: number, clientY: number) {

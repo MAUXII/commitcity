@@ -1,4 +1,4 @@
-import { Sprite } from "pixi.js";
+import { Container, Sprite } from "pixi.js";
 import type { AssetCatalog } from "@/core/assets";
 import type { CityModel } from "@/core/model";
 import {
@@ -27,6 +27,9 @@ export interface CityScene {
 }
 
 const HOVER_COLOR: Rgb = [255, 255, 255];
+/** Size of a cached ground chunk, in 1× screen pixels (16 × 16 tiles' worth). */
+const CHUNK_WIDTH = 512;
+const CHUNK_HEIGHT = 256;
 const SELECTED_COLOR: Rgb = [255, 214, 64];
 
 /**
@@ -124,21 +127,36 @@ export class CityRenderer {
     const { tile } = scene;
     const list = buildRenderList(scene.model, scene.orientation, tile);
 
-    for (const item of list.ground) {
-      const sprite = new Sprite(textures.texture(item.textureKey));
-      sprite.position.set(item.screenX - tile.width / 2, item.screenY);
-      this.stage.groundLayer.addChild(sprite);
-    }
-    for (const item of list.roads) {
-      const sprite = new Sprite(textures.texture(item.textureKey));
-      sprite.position.set(item.screenX - tile.width / 2, item.screenY);
-      this.stage.roadLayer.addChild(sprite);
-    }
+    // Ground and roads never change between scenes, so they are drawn into a few
+    // chunks of the map that are each cached as one texture: the GPU then draws a
+    // handful of quads instead of thousands of tiles, and off-screen chunks are culled.
+    const chunks = new Map<string, Container>();
+    const chunkFor = (item: RenderItem) => {
+      const key = `${Math.floor(item.screenX / CHUNK_WIDTH)},${Math.floor(item.screenY / CHUNK_HEIGHT)}`;
+      let chunk = chunks.get(key);
+      if (!chunk) {
+        chunk = new Container();
+        chunk.cullable = true;
+        chunks.set(key, chunk);
+        this.stage.groundLayer.addChild(chunk);
+      }
+      return chunk;
+    };
+    // Every chunk gets its ground first and its roads after, so roads stay on top.
+    for (const items of [list.ground, list.roads])
+      for (const item of items) {
+        const sprite = new Sprite(textures.texture(item.textureKey));
+        sprite.position.set(item.screenX - tile.width / 2, item.screenY);
+        chunkFor(item).addChild(sprite);
+      }
+    for (const chunk of chunks.values()) chunk.cacheAsTexture({ scaleMode: "nearest" });
+    this.stage.tileCount = list.ground.length + list.roads.length;
     for (const item of list.objects) {
       const sprite = new Sprite(textures.texture(item.textureKey));
       // Bottom-center anchor at the footprint's front vertex, in whole pixels.
       const origin = spriteOrigin(item, sprite.texture.width, sprite.texture.height);
       sprite.position.set(origin.x, origin.y);
+      sprite.cullable = true;
       this.stage.objectLayer.addChild(sprite);
     }
     this.objects = list.objects;
@@ -163,6 +181,7 @@ export class CityRenderer {
 
   /** Redraws the hover and selection outlines; the selection wins when both apply. */
   private drawOverlay() {
+    this.stage.requestRender();
     const layer = this.stage.overlayLayer;
     layer.removeChildren().forEach((c) => c.destroy());
     const textures = this.textures;

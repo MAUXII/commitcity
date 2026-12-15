@@ -1,0 +1,13 @@
+{
+  "id": "modern-og27-l2",
+  "family": "modern",
+  "footprint": 2,
+  "levels": [2],
+  "views": [0],
+  "symmetric": false,
+  "variants": ["default", "abandoned"],
+  "authors": ["OpenGFX contributors"],
+  "license": "GPL-2.0-only",
+  "aiAssisted": false,
+  "source": "https://github.com/OpenTTD/OpenGFX"
+}
