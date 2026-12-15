@@ -11,11 +11,13 @@ import {
   Palette,
   bbox,
   clearKey,
+  fillDiamond,
   crop,
   fitToFootprint,
   flipX,
   floodKey,
   half,
+  padBottom,
   largestRegion,
   readPng,
   repaintBase,
@@ -24,7 +26,7 @@ import {
   trim,
   writePng,
 } from "./image";
-import { type BuildingSpec, SOURCES, type Source, TILE_SOURCES } from "./sources";
+import { type BuildingSpec, ENV_SOURCES, SOURCES, type Source, TILE_SOURCES } from "./sources";
 
 const ROOT = "assets";
 const CACHE = join(".cache", "import");
@@ -142,6 +144,64 @@ for (const source of SOURCES) {
     page: source.page,
     authors: [...authors],
     license: source.license,
+    ids,
+  });
+}
+
+for (const env of ENV_SOURCES) {
+  console.log(`${env.title} (${env.license})`);
+  const load = (file: string) => {
+    let img = readPng(download(env.url + file, ""));
+    for (const key of env.clear) img = clearKey(img, key);
+    return img;
+  };
+  const ids: string[] = [];
+  const credit = {
+    authors: env.authors,
+    license: env.license,
+    aiAssisted: false,
+    source: env.page,
+  };
+  for (const [kind, files] of Object.entries(env.ground)) {
+    // The first tile of each strip is the flat one: 64 × 32 at (1, 1).
+    const faces = files.map((file) =>
+      toPalette(fillDiamond(half(crop(load(file), 1, 1, 64, 32))), palette, {
+        brightness: env.groundBrightness,
+      }),
+    );
+    const variants =
+      faces.length === 1
+        ? [faces[0]!, flipX(faces[0]!), shift(faces[0]!), flipX(shift(faces[0]!))]
+        : faces;
+    const out = join(ROOT, "ground", kind);
+    rmSync(out, { recursive: true, force: true });
+    mkdirSync(out, { recursive: true });
+    variants.forEach((v, i) => writeFileSync(join(out, `variant-${i}.png`), writePng(v)));
+    const manifest = { id: kind, kind: "ground", ...credit };
+    writeFileSync(join(out, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
+    ids.push(`ground/${kind}`);
+    console.log(`  ground/${kind}`);
+  }
+  for (const [kind, cells] of Object.entries(env.vegetation)) {
+    const out = join(ROOT, "vegetation", kind);
+    rmSync(out, { recursive: true, force: true });
+    mkdirSync(out, { recursive: true });
+    cells.forEach(([file, stage], i) => {
+      const sprite = trim(crop(load(file), stage * 50, 0, 45, 80));
+      // Stand the trunk near the middle of the tile, not on its lowest corner.
+      const fitted = fitToFootprint(toPalette(padBottom(sprite, 5), palette), 1, { flat: true });
+      writeFileSync(join(out, `variant-${i}.png`), writePng(fitted));
+    });
+    const manifest = { id: kind, kind: "vegetation", ...credit };
+    writeFileSync(join(out, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
+    ids.push(`vegetation/${kind}`);
+    console.log(`  vegetation/${kind}`);
+  }
+  imported.push({
+    source: env.title,
+    page: env.page,
+    authors: env.authors,
+    license: env.license,
     ids,
   });
 }

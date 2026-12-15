@@ -26,12 +26,15 @@ export const WATER_SHAPE_COUNT = 16;
 
 /** Folder ids each kind accepts: the names the generator uses. */
 const TILE_IDS: Record<TileKind, readonly string[] | null> = {
-  ground: ["grass", "meadow", "forest", "dirt", "pavement"],
+  ground: ["grass", "meadow", "forest", "dirt", "pavement", "field", "rocks"],
   road: null,
   water: ["water"],
   // Props live with the vegetation: they stand on one tile the same way.
   vegetation: [
     "tree",
+    "pine",
+    "birch",
+    "autumn",
     "blossom",
     "bush",
     "flowers",

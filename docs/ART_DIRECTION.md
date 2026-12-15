@@ -107,7 +107,7 @@ Because the light is fixed relative to the **screen**, a building drawn for one 
 
 | Item | Specification | Status |
 |---|---|---|
-| Master palette | One shared palette for the whole project, **≤ 64 colors**, stored in the repository as `.gpl` (GIMP/Aseprite) and `.hex` files. | Rule |
+| Master palette | One shared palette for the whole project: Resurrect 64 plus 22 landscape colors (86), stored in the repository as `.gpl` (GIMP/Aseprite) and `.hex` files. | Rule |
 | Starting point | **[Resurrect 64](https://lospec.com/palette-list/resurrect-64) by Kerrie Lake**, unchanged, in `assets/palette/`. It has ramps for brick, glass, concrete and vegetation. The palette page states no formal license; its author allows use in commercial games, and a list of colors is generally not copyrightable (`assets/palette/README.md`). | Confirmed (milestone 4.1) |
 | Changes | Adding or changing palette colors requires a dedicated pull request and maintainer approval. | Rule |
 | Pure black / white | Avoided. Outlines and highlights use palette colors. Resurrect 64 includes `#ffffff`; use it only for small sparkles. | Guideline |

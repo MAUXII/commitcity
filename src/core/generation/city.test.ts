@@ -206,25 +206,27 @@ describe("generateCity", () => {
   });
 
   it("grows woods away from the city, not beside its streets", () => {
+    const TREES = new Set(["tree", "pine", "birch", "autumn"]);
     for (const input of [FIXTURES.medium!, FIXTURES.large!]) {
       const model = generateCity(input, PLACEHOLDER_CATALOG);
       const trees = new Set(
-        model.decorations.filter((d) => d.kind === "tree").map((d) => `${d.x},${d.y}`),
+        model.decorations.filter((d) => TREES.has(d.kind)).map((d) => `${d.x},${d.y}`),
       );
       const roads = model.roads.map((r) => [r.x, r.y] as const);
-      const near = (x: number, y: number) =>
-        roads.some(([rx, ry]) => Math.abs(rx - x) + Math.abs(ry - y) <= 1);
-      const { minX, minY, maxX, maxY } = model.bounds;
+      const gap = (x: number, y: number) =>
+        Math.min(...roads.map(([rx, ry]) => Math.abs(rx - x) + Math.abs(ry - y)));
       const share = (tiles: [number, number][]) =>
         tiles.filter(([x, y]) => trees.has(`${x},${y}`)).length / tiles.length;
-      const edge: [number, number][] = [];
+      // The countryside also holds lakes, fields and clearings, so woods cover
+      // only part of it, but far more of it than of the land along the streets.
+      const far: [number, number][] = [];
       const street: [number, number][] = [];
       for (const t of model.ground) {
-        if (t.x - minX < 2 || maxX - t.x < 2 || t.y - minY < 2 || maxY - t.y < 2)
-          edge.push([t.x, t.y]);
-        else if (near(t.x, t.y)) street.push([t.x, t.y]);
+        const g = gap(t.x, t.y);
+        if (g >= 6) far.push([t.x, t.y]);
+        else if (g <= 1) street.push([t.x, t.y]);
       }
-      expect(share(edge)).toBeGreaterThan(0.4);
+      expect(share(far)).toBeGreaterThan(0.3);
       expect(share(street)).toBeLessThan(0.1);
     }
   });

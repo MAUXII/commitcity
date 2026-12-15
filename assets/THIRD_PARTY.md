@@ -41,6 +41,13 @@ made by fading their colours.
 - Licence: GPL-2.0-only (https://www.gnu.org/licenses/old-licenses/gpl-2.0.html)
 - Assets: `brick-og00-l2`, `brick-og01-l2`, `brick-og02-l3`, `brick-og03-l2`, `brick-og04-l2`, `brick-og05-l3`, `brick-og07-l3`, `brick-og09-l3`, `brick-og10-l2`, `brick-og12-l2`, `brick-og13-l2`, `brick-og15-l2`, `brick-og16-l3`, `brick-og17-l2`, `brick-og19-l2`, `modern-og20-l3`, `modern-og22-l2`, `modern-og24-l3`, `modern-og25-l3`, `modern-og26-l3`, `modern-og27-l2`, `modern-og28-l2`, `modern-og29-l2`, `modern-og30-l2`, `modern-og31-l2`, `modern-og34-l3`, `modern-og35-l3`
 
+## OpenGFX temperate trees and terrain
+
+- Source: https://github.com/OpenTTD/OpenGFX
+- Authors: OpenGFX contributors
+- Licence: GPL-2.0-only (https://www.gnu.org/licenses/old-licenses/gpl-2.0.html)
+- Assets: `ground/grass`, `ground/meadow`, `ground/forest`, `ground/rocks`, `ground/field`, `vegetation/tree`, `vegetation/pine`, `vegetation/birch`, `vegetation/autumn`, `vegetation/bush`
+
 ## Pixel Art Isometric Terrain Tiles
 
 - Source: https://opengameart.org/content/pixel-art-isometric-terrain-tiles

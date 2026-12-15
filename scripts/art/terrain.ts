@@ -141,7 +141,8 @@ function water(mask: number): Canvas {
     const shore = (side: number, d: number) => (has(side) ? Infinity : d);
     const d = Math.min(shore(right ? 3 : 2, fromTop), shore(right ? 0 : 1, fromBottom));
     let color: Hex;
-    if (d === 0) color = RAMPS.foliage[1];
+    // The grass imported from OpenGFX, so shores meet the land without a seam.
+    if (d === 0) color = "40700c";
     else if (d === 1) color = RAMPS.sand[3];
     else if (d === 2) color = RAMPS.sand[2];
     else if (d === 3) color = deep;
@@ -460,8 +461,9 @@ function vegetation(kind: string, variant: number): Canvas {
 }
 
 const root = "assets";
-// "dirt" comes from a third-party tile (pnpm import-assets), so it is not drawn here.
-for (const kind of ["grass", "meadow", "forest", "pavement"] as const) {
+// Grass, meadow, forest, dirt, fields and rocks come from third-party tiles
+// (pnpm import-assets), so they are not drawn here.
+for (const kind of ["pavement"] as const) {
   const files: Record<string, Canvas> = {};
   for (let v = 0; v < GROUND_VARIANT_COUNT; v++) files[`variant-${v}.png`] = ground(kind, v);
   writeFolder({
@@ -488,17 +490,8 @@ for (const kind of ["grass", "meadow", "forest", "pavement"] as const) {
     files,
   });
 }
-for (const kind of [
-  "tree",
-  "blossom",
-  "bush",
-  "flowers",
-  "weeds",
-  "dead-tree",
-  "fountain",
-  "bench",
-  "lamp",
-]) {
+// Trees and bushes come from OpenGFX (pnpm import-assets).
+for (const kind of ["blossom", "flowers", "weeds", "dead-tree", "fountain", "bench", "lamp"]) {
   const files: Record<string, Canvas> = {};
   const props = ["fountain", "bench", "lamp"];
   for (let v = 0; v < DECORATION_VARIANT_COUNT; v++)

@@ -2,6 +2,7 @@ import { DECORATION_VARIANT_COUNT, GROUND_VARIANT_COUNT } from "@/core/assets";
 import type { Building, Decoration, Facing, GroundKind, GroundTile, RoadTile } from "@/core/model";
 import { hash53 } from "@/core/random";
 import type { BlockRect } from "./grid";
+import { type Land, treeAt } from "./landscape";
 
 /** Margin of countryside around the city, in tiles: room for the woods to close in. */
 export const GROUND_MARGIN = 4;
@@ -121,15 +122,19 @@ export function fillGround(
   owner: string,
   bounds: { minX: number; minY: number; maxX: number; maxY: number },
   kinds: ReadonlyMap<string, GroundKind>,
+  variants: ReadonlyMap<string, number> = new Map(),
+  outside: ReadonlySet<string> = new Set(),
 ): GroundTile[] {
   const ground: GroundTile[] = [];
   for (let y = bounds.minY; y <= bounds.maxY; y++) {
     for (let x = bounds.minX; x <= bounds.maxX; x++) {
+      const k = at(x, y);
+      if (outside.has(k)) continue;
       ground.push({
         x,
         y,
-        kind: kinds.get(at(x, y)) ?? "grass",
-        variant: hash53(`${owner}:ground:${x},${y}`) % GROUND_VARIANT_COUNT,
+        kind: kinds.get(k) ?? "grass",
+        variant: variants.get(k) ?? hash53(`${owner}:ground:${x},${y}`) % GROUND_VARIANT_COUNT,
       });
     }
   }
@@ -263,15 +268,45 @@ export function decorateFree(
     density: number;
     wild: number;
     downtown?: boolean;
+    /** Countryside out of town: what `landAt` grows there. */
+    land?: Land;
+    /** Near town, where birches mark the edge of the woods. */
+    edge?: boolean;
   }[],
 ): Decoration[] {
   const decorations: Decoration[] = [];
   const groves = new Map<string, ReturnType<typeof groveOf>>();
-  for (const { x, y, garden, dirt, density, wild, downtown } of free) {
+  for (const { x, y, garden, dirt, density, wild, downtown, land, edge = false } of free) {
     const key = `${owner}:nature:${x},${y}`;
     const variant = roll(`${key}:v`, DECORATION_VARIANT_COUNT);
     const pick = roll(key, 100);
     let kind: string | null = null;
+    if (land) {
+      const tree = () => treeAt(owner, x, y, edge);
+      const odds: Record<Land, [number, number, number]> = {
+        // Chance out of 100 of a tree, then of a bush, then of flowers.
+        forest: [68, 76, 76],
+        clearing: [5, 14, 22],
+        meadow: [3, 8, 13],
+        grass: [4, 7, 8],
+        rocks: [8, 16, 16],
+        field: [0, 0, 0],
+        lake: [0, 0, 0],
+      };
+      const [t, b, f] = odds[land];
+      kind =
+        pick < t
+          ? land === "rocks"
+            ? "pine"
+            : tree()
+          : pick < b
+            ? "bush"
+            : pick < f
+              ? "flowers"
+              : null;
+      if (kind) decorations.push({ x, y, kind, variant, repoId: "nature" });
+      continue;
+    }
     // Downtown is paved: a street tree now and then, nothing wild.
     if (downtown) kind = pick < (garden ? 35 : 6) ? "tree" : null;
     else if (dirt) kind = pick < 35 ? "weeds" : pick < 42 ? "dead-tree" : null;

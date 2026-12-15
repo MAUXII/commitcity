@@ -1,4 +1,4 @@
-import type { AssetCatalog } from "@/core/assets";
+import { type AssetCatalog, GROUND_VARIANT_COUNT } from "@/core/assets";
 import {
   type Building,
   type CityInput,
@@ -25,6 +25,7 @@ import { StreetGrid } from "./grid";
 import { sortRepos } from "./order";
 import { MAIN_STREET_BLOCK, packBuildings } from "./packing";
 import { isParkBlock, parkBlock } from "./parks";
+import { fieldVariant, landAt, landscapeMargin, outsideOutline, riverTiles } from "./landscape";
 import {
   GROUND_MARGIN,
   connectRoads,
@@ -206,7 +207,20 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
     xs.push(b.origin.x, b.origin.x + b.footprint - 1);
     ys.push(b.origin.y, b.origin.y + b.footprint - 1);
   }
-  const margin = village ? GROUND_MARGIN + 1 : GROUND_MARGIN;
+  const span =
+    xs.length === 0
+      ? 0
+      : Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+  const margin = Math.max(village ? GROUND_MARGIN + 1 : GROUND_MARGIN, landscapeMargin(span));
+  const builtExtent =
+    xs.length === 0
+      ? { minX: 0, minY: 0, maxX: 0, maxY: 0 }
+      : {
+          minX: Math.min(...xs),
+          minY: Math.min(...ys),
+          maxX: Math.max(...xs),
+          maxY: Math.max(...ys),
+        };
   const bounds =
     xs.length === 0
       ? { minX: -margin, minY: -margin, maxX: margin - 1, maxY: margin - 1 }
@@ -267,9 +281,22 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
   const groves: NonNullable<Parameters<typeof inGrove>[4]> = new Map();
   const meadows: NonNullable<Parameters<typeof inMeadow>[3]> = new Map();
   const free: Parameters<typeof decorateFree>[1][number][] = [];
+  const variants = new Map<string, number>();
+  const outside = new Set<string>();
+  // A river runs past the city on one side, well clear of anything built.
+  const river = riverTiles(
+    owner,
+    bounds,
+    builtExtent,
+    (x, y) => (distance.get(key(x, y)) ?? 0) >= 3,
+  );
   for (let y = bounds.minY; y <= bounds.maxY; y++) {
     for (let x = bounds.minX; x <= bounds.maxX; x++) {
       const k = key(x, y);
+      if (outsideOutline(owner, x, y, bounds)) {
+        outside.add(k);
+        continue;
+      }
       if (blocked.has(k) || inPark.has(k) || kinds.get(k) === "water") continue;
       const garden = gardens.has(k);
       if (downtown.has(k) && kinds.get(k) !== "dirt") {
@@ -277,8 +304,21 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
         free.push({ x, y, garden, dirt: false, density: 0, wild: 0, downtown: true });
         continue;
       }
-      // Land nothing is built on yet, in a block or out of town, goes back to the woods.
-      const wild = garden ? 0 : wildness(owner, x, y, distance.get(k) ?? 0);
+      const d = distance.get(k) ?? 0;
+      // Out of town the land follows the landscape: woods, clearings, lakes, fields.
+      if (!inBlock.has(k) && !garden && !kinds.has(k) && d >= 2) {
+        const land = river.has(k) ? "lake" : landAt(owner, x, y, d);
+        if (land === "lake") {
+          kinds.set(k, "water");
+          continue;
+        }
+        kinds.set(k, land === "clearing" ? "meadow" : land === "forest" ? "forest" : land);
+        if (land === "field") variants.set(k, fieldVariant(owner, x, y, GROUND_VARIANT_COUNT));
+        free.push({ x, y, garden, dirt: false, density: 0, wild: 0, land, edge: d <= 5 });
+        continue;
+      }
+      // Land nothing is built on yet, in a block or next to town, goes back to the woods.
+      const wild = garden ? 0 : wildness(owner, x, y, d);
       // Fewer groves inside blocks (backyards) than in the countryside.
       const density = inBlock.has(k) ? 8 : village ? 24 : 14;
       if (!kinds.has(k)) {
@@ -290,7 +330,7 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
     }
   }
   const decorations = [...parkDecorations, ...decorateFree(owner, free)];
-  const ground = fillGround(owner, bounds, kinds);
+  const ground = fillGround(owner, bounds, kinds, variants, outside);
 
   return {
     generatorVersion: GENERATOR_VERSION,

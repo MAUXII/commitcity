@@ -330,3 +330,39 @@ export function half(img: Img): Img {
     }
   return out;
 }
+
+/**
+ * A full 32 × 16 ground diamond from a tile whose edge pixels were lost to
+ * scaling: every diamond pixel takes the nearest opaque pixel of `tile`.
+ */
+export function fillDiamond(tile: Img): Img {
+  const out = blank(32, 16);
+  for (let y = 0; y < 16; y++)
+    for (let x = 0; x < 32; x++) {
+      const d = diamondTop(x, 32);
+      if (y < d || y >= 16 - d) continue;
+      let best = -1;
+      let bestD = Infinity;
+      for (let sy = Math.max(0, y - 4); sy <= Math.min(tile.height - 1, y + 4); sy++)
+        for (let sx = Math.max(0, x - 8); sx <= Math.min(tile.width - 1, x + 8); sx++) {
+          const i = (sy * tile.width + sx) * 4;
+          if (!tile.data[i + 3]) continue;
+          const dist = (sx - x) ** 2 + 4 * (sy - y) ** 2;
+          if (dist < bestD) {
+            bestD = dist;
+            best = i;
+          }
+        }
+      if (best < 0) continue;
+      out.data.set(tile.data.subarray(best, best + 3), (y * 32 + x) * 4);
+      out.data[(y * 32 + x) * 4 + 3] = 255;
+    }
+  return out;
+}
+
+/** Adds `rows` transparent rows under a sprite. */
+export function padBottom(img: Img, rows: number): Img {
+  const out = blank(img.width, img.height + rows);
+  out.data.set(img.data);
+  return out;
+}

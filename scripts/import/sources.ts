@@ -611,3 +611,85 @@ export const TILE_SOURCES: TileSource[] = [
     },
   },
 ];
+
+/** Ground tiles and one-tile vegetation cut from strips of 64 × 32 tiles. */
+export interface EnvSource {
+  title: string;
+  page: string;
+  /** Folder that holds the files. */
+  url: string;
+  authors: string[];
+  license: string;
+  /** Colours that are background in every file. */
+  clear: RGB[];
+  /**
+   * Ground kind → one file (four variants made by mirroring and shifting it) or
+   * four files (one variant each). Each file's first tile is the flat one; it is
+   * halved to our 32 × 16 tile.
+   */
+  ground: Record<string, string[]>;
+  /** Brightness factor for ground before palette mapping (our sprites are lighter). */
+  groundBrightness?: number;
+  /**
+   * Vegetation kind → three sprites: a file of growth stages (cells 50 px apart)
+   * and the stage to take. Kept at native scale.
+   */
+  vegetation: Record<string, [file: string, stage: number][]>;
+}
+
+const OGFX_TREES = "trees/temperate/";
+const tree = (n: string, kind = "leaf") => `${OGFX_TREES}tree_wide_${n}_${kind}.gimp.png`;
+
+export const ENV_SOURCES: EnvSource[] = [
+  {
+    title: "OpenGFX temperate trees and terrain",
+    page: "https://github.com/OpenTTD/OpenGFX",
+    url: "https://raw.githubusercontent.com/OpenTTD/OpenGFX/master/sprites/png/",
+    authors: ["OpenGFX contributors"],
+    license: "GPL-2.0-only",
+    clear: [
+      [0, 0, 255],
+      [255, 255, 255],
+    ],
+    groundBrightness: 1.12,
+    ground: {
+      grass: ["terrain/grass-temperate.gimp.png"],
+      meadow: ["terrain/bare-23-temperate.png"],
+      forest: ["terrain/rough-temperate.png"],
+      rocks: ["terrain/rocks-temperate.png"],
+      field: [
+        "terrain/field-08-temperate.png",
+        "terrain/field-38-temperate.png",
+        "terrain/field-58-temperate.png",
+        "terrain/field-78-temperate.png",
+      ],
+    },
+    vegetation: {
+      tree: [
+        [tree("15"), 3],
+        [tree("16"), 3],
+        [tree("07"), 3],
+      ],
+      pine: [
+        [tree("03", "conifer"), 3],
+        [tree("13"), 3],
+        [tree("13"), 2],
+      ],
+      birch: [
+        [tree("01"), 3],
+        [tree("18"), 3],
+        [tree("19"), 2],
+      ],
+      autumn: [
+        [tree("11"), 3],
+        [tree("12"), 3],
+        [tree("17"), 5],
+      ],
+      bush: [
+        [tree("02"), 1],
+        [tree("05"), 1],
+        [tree("16"), 1],
+      ],
+    },
+  },
+];
