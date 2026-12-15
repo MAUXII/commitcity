@@ -9,9 +9,9 @@ import { type BuildingManifest, FAMILIES, type Variant, type View } from "./mani
 const TILE_WIDTH = 32;
 const TILE_HEIGHT = 16;
 /** Building height is rounded up to a multiple of this (§4.2). */
-const HEIGHT_STEP = 4;
+const HEIGHT_UNIT = 4;
 /** How far a building may draw below its footprint's lower edges (§4.1). */
-const OVERHANG = 2;
+const OVERHANG_UNIT = 2;
 
 export const ASSET_LICENSE = "CC-BY-SA-4.0";
 
@@ -34,6 +34,10 @@ export const THIRD_PARTY_LICENSES: readonly string[] = [
 
 /** Optional on every manifest; required when the licence is not ASSET_LICENSE. */
 const OPTIONAL_KEYS = ["source"] as const;
+/** Optional on building manifests only. */
+const BUILDING_OPTIONAL_KEYS = ["density"] as const;
+/** Sprite pixels per world pixel a building may be drawn at (ART_DIRECTION.md §4.4). */
+export const DENSITIES: readonly number[] = [1, 2];
 
 const VARIANTS: readonly Variant[] = ["default", "abandoned"];
 const LEVELS = [1, 2, 3];
@@ -94,7 +98,7 @@ export function parseManifest(
   value: unknown,
   folder: string,
 ): { manifest: BuildingManifest | null; problems: string[] } {
-  const fields = checkCommonFields(value, MANIFEST_KEYS, folder);
+  const fields = checkCommonFields(value, MANIFEST_KEYS, folder, BUILDING_OPTIONAL_KEYS);
   if (!fields.record) return { manifest: null, problems: fields.problems };
   const { record: m, problems } = fields;
   const has = (key: string) => key in m;
@@ -110,6 +114,8 @@ export function parseManifest(
       problems.push(`"views" must be a non-empty list of distinct views from 0 to 3`);
     else if (!(m.views as number[]).includes(0)) problems.push(`"views" must include view 0`);
   }
+  if (has("density") && !DENSITIES.includes(m.density as number))
+    problems.push(`"density" must be ${DENSITIES.join(" or ")} (sprite pixels per world pixel)`);
   if (has("symmetric") && typeof m.symmetric !== "boolean")
     problems.push(`"symmetric" must be true or false`);
   if (has("variants")) {
@@ -138,6 +144,7 @@ export function checkCommonFields(
   value: unknown,
   keys: readonly string[],
   folder: string,
+  optional: readonly string[] = [],
 ): { record: Record<string, unknown> | null; problems: string[] } {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return { record: null, problems: ["manifest.json must contain a JSON object"] };
@@ -147,7 +154,7 @@ export function checkCommonFields(
   for (const key of keys) {
     if (!(key in m)) problems.push(`missing field "${key}"`);
   }
-  const allowed = [...keys, ...OPTIONAL_KEYS];
+  const allowed = [...keys, ...OPTIONAL_KEYS, ...optional];
   for (const key of Object.keys(m)) {
     if (!allowed.includes(key))
       problems.push(`unknown field "${key}" (allowed: ${allowed.join(", ")})`);
@@ -211,17 +218,21 @@ export function checkFiles(expected: readonly string[], files: readonly string[]
  * Checks one building sprite: canvas size (§4.2), no drawing below the footprint
  * (§4.1), hard alpha (§4.3) and palette colors (§6). Returns problems, each with
  * the first offending pixel and how many pixels share the problem. `flat` allows
- * a sprite no taller than its footprint, for low plants and props.
+ * a sprite no taller than its footprint, for low plants and props. A sprite of
+ * `density` 2 is drawn at twice the detail: every size doubles, and its colours
+ * are free (§4.4), so only density-1 sprites are held to the palette.
  */
 export function checkSprite(
   image: RgbaImage,
   footprint: number,
   palette: ReadonlySet<number>,
-  { flat = false }: { flat?: boolean } = {},
+  { flat = false, density = 1 }: { flat?: boolean; density?: number } = {},
 ): string[] {
   const { width, height, data } = image;
-  const expectedWidth = footprint * TILE_WIDTH;
-  const diamond = footprint * TILE_HEIGHT;
+  const HEIGHT_STEP = HEIGHT_UNIT * density;
+  const OVERHANG = OVERHANG_UNIT * density;
+  const expectedWidth = footprint * TILE_WIDTH * density;
+  const diamond = footprint * TILE_HEIGHT * density;
   const tooShort = flat ? height < diamond : height <= diamond;
   if (width !== expectedWidth || tooShort || (height - diamond) % HEIGHT_STEP !== 0) {
     const valid = `${expectedWidth} × (${diamond} + a multiple of ${HEIGHT_STEP})`;
@@ -250,7 +261,8 @@ export function checkSprite(
       }
       firstOpaqueRow = Math.min(firstOpaqueRow, y);
       const rgb = (data[i]! << 16) | (data[i + 1]! << 8) | data[i + 2]!;
-      if (!palette.has(rgb)) issues.color.add(x, y, `#${rgb.toString(16).padStart(6, "0")}`);
+      if (density === 1 && !palette.has(rgb))
+        issues.color.add(x, y, `#${rgb.toString(16).padStart(6, "0")}`);
       if (y > height - 1 - diamondTop(x, width) + OVERHANG) issues.outside.add(x, y);
     }
   }

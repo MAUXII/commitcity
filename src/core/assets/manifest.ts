@@ -29,6 +29,8 @@ export interface BuildingManifest {
   aiAssisted: boolean;
   /** Where third-party art was taken from (required unless the licence is CC-BY-SA-4.0). */
   source?: string;
+  /** Sprite pixels per world pixel: 2 for high-detail art (ART_DIRECTION.md §4.4). Default 1. */
+  density?: 1 | 2;
 }
 
 export interface AssetCatalog {

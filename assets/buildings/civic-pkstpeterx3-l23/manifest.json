@@ -1,0 +1,14 @@
+{
+  "id": "civic-pkstpeterx3-l23",
+  "family": "civic",
+  "footprint": 3,
+  "levels": [2, 3],
+  "views": [0],
+  "symmetric": false,
+  "variants": ["default", "abandoned"],
+  "authors": ["MiP", "mEGa"],
+  "license": "Artistic-2.0",
+  "aiAssisted": false,
+  "source": "https://github.com/simutrans/pak128",
+  "density": 2
+}

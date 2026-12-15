@@ -13,8 +13,10 @@ import {
   clearKey,
   fillDiamond,
   crop,
+  fitDense,
   fitToFootprint,
   flipX,
+  grade,
   floodKey,
   half,
   padBottom,
@@ -26,6 +28,10 @@ import {
   trim,
   writePng,
 } from "./image";
+import { PAK128 } from "./pak128";
+import { lotCanvas, lotColour, lotGround, place } from "./lots";
+import { clearSimutransKey, composeObject, parseDat } from "./simutrans";
+import { hash53 } from "../../src/core/random";
 import { type BuildingSpec, ENV_SOURCES, SOURCES, type Source, TILE_SOURCES } from "./sources";
 
 const ROOT = "assets";
@@ -108,7 +114,7 @@ for (const source of SOURCES) {
   const sheetFor = (spec: BuildingSpec) => {
     const url = spec.file ? source.url + spec.file : source.url;
     if (!sheets.has(url))
-      sheets.set(url, readPng(download(encodeURI(url), spec.sha256 ?? source.sha256)));
+      sheets.set(url, readPng(download(encodeURI(decodeURI(url)), spec.sha256 ?? source.sha256)));
     return sheets.get(url)!;
   };
   const ids: string[] = [];
@@ -139,6 +145,148 @@ for (const source of SOURCES) {
     ids.push(id);
     console.log(`  ${id}  ${fitted.width}×${fitted.height}`);
   }
+  imported.push({
+    source: source.title,
+    page: source.page,
+    authors: [...authors],
+    license: source.license,
+    ids,
+  });
+}
+
+// Simutrans pak128 at its native resolution: high-detail sprites in their own colours.
+{
+  const source = PAK128;
+  console.log(`${source.title} (${source.license})`);
+  const density = 2;
+  const ids: string[] = [];
+  const authors = new Set<string>();
+  const built: { spec: (typeof source.buildings)[number]; fitted: Img; levels: number[] }[] = [];
+  const writeDense = (
+    id: string,
+    family: string,
+    footprint: number,
+    levels: number[],
+    img: Img,
+    credited: string[],
+  ) => {
+    const out = join(ROOT, "buildings", id);
+    mkdirSync(out, { recursive: true });
+    writeFileSync(join(out, "view-0.png"), writePng(img));
+    writeFileSync(
+      join(out, "view-0.abandoned.png"),
+      writePng(grade(img, { saturation: 0.35, brightness: 0.78 })),
+    );
+    const manifest = {
+      id,
+      family,
+      footprint,
+      levels,
+      views: [0],
+      symmetric: false,
+      variants: ["default", "abandoned"],
+      authors: credited,
+      license: source.license,
+      aiAssisted: false,
+      source: source.page,
+      density,
+    };
+    writeFileSync(join(out, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
+  };
+  for (const spec of source.buildings) {
+    const dir = spec.dat.slice(0, spec.dat.lastIndexOf("/") + 1);
+    const dat = download(source.url + spec.dat, "").toString("latin1");
+    const object = parseDat(dat, spec.name);
+    const sheets = new Map<string, Img>();
+    const load = (file: string) => {
+      if (!sheets.has(file)) {
+        const sha = spec.images[`${file}.png`] ?? "";
+        sheets.set(
+          file,
+          clearSimutransKey(readPng(download(source.url + dir + file + ".png", sha))),
+        );
+      }
+      return sheets.get(file)!;
+    };
+    const footprint = object.dims * 2;
+    if (footprint > 4) throw new Error(`${spec.name}: ${object.dims} tiles is too large`);
+    const fitted = fitDense(composeObject(object, load), footprint, density);
+    const level = levelFor({ ...fitted, height: fitted.height / density }, footprint);
+    // Houses and public buildings serve a level either side, so suburbs and small
+    // towns (which ask for level 1) still find them.
+    const levels =
+      spec.family === "residential" || spec.family === "civic"
+        ? level === 3
+          ? [2, 3]
+          : [1, 2]
+        : [level];
+    const id = `${spec.family}-${spec.model}-l${levels.join("")}`;
+    writeDense(id, spec.family, footprint, levels, fitted, spec.authors);
+    spec.authors.forEach((a) => authors.add(a));
+    ids.push(id);
+    if (footprint === 2) built.push({ spec, fitted, levels });
+  }
+
+  // Larger lots from the 2 × 2 buildings: one building on a 3 × 3 lot, or a 4 × 4
+  // block of four (two towers on a plaza for offices). A fixed, hashed choice
+  // keeps the set stable when buildings are added.
+  const pick = <T extends { spec: { model: string } }>(list: T[], salt: string, n: number) =>
+    [...list].sort((a, b) => hash53(salt + a.spec.model) - hash53(salt + b.spec.model)).slice(0, n);
+  const families = [...new Set(built.map((b) => b.spec.family))];
+  // Landmarks stay unique: never repeated on larger lots.
+  const LANDMARKS = ["pktvtower1", "pkrussiancathedral", "pktriumph", "pkpagoda01", "pkrmaxmosque"];
+  for (const family of families) {
+    const members = built.filter(
+      (b) => b.spec.family === family && !LANDMARKS.includes(b.spec.model),
+    );
+    // 3 × 3: the taller half of the family, each on its own lot.
+    const tall = [...members].sort((a, b) => b.fitted.height - a.fitted.height);
+    for (const b of pick(tall.slice(0, Math.ceil(tall.length / 2)), "lot3", 14)) {
+      const canvas = lotCanvas(3, b.fitted.height - 64);
+      place(canvas, 3, lotGround(3, lotColour(b.fitted), b.spec.model), 3, 0, 0);
+      place(canvas, 3, b.fitted, 2, 0.5, 0.5);
+      const id = `${family}-${b.spec.model}x3-l${b.levels.join("")}`;
+      writeDense(id, family, 3, b.levels, fitDense(canvas, 3, density), b.spec.authors);
+      ids.push(id);
+    }
+    // 4 × 4: four neighbours, or for offices two towers left and right of a plaza.
+    // Offices pair two of the family's tallest towers; other families mix freely.
+    const byHeight = [...members].sort((a, b) => b.fitted.height - a.fitted.height);
+    const quads =
+      family === "modern"
+        ? pick(byHeight.slice(0, 16), "lot4", 16).flatMap((b, i, all) =>
+            i % 2 === 0 ? [b, all[(i + 5) % all.length]!, b, b] : [],
+          )
+        : pick(members, "lot4", 40);
+    // Public buildings stand alone: pak128 has 4 × 4 ones of its own.
+    for (let q = 0; family !== "civic" && q + 3 < quads.length && q < 4 * 8; q += 4) {
+      const four = quads.slice(q, q + 4);
+      const above = Math.max(...four.map((b) => b.fitted.height)) - 32;
+      const canvas = lotCanvas(4, above);
+      place(canvas, 4, lotGround(4, lotColour(four[0]!.fitted), `${family}${q}`), 4, 0, 0);
+      const slots: [number, number][] =
+        family === "modern"
+          ? [
+              [2, 0],
+              [0, 2],
+            ]
+          : [
+              [0, 0],
+              [2, 0],
+              [0, 2],
+              [2, 2],
+            ];
+      slots.forEach(([a, b], i) => place(canvas, 4, four[i]!.fitted, 2, a, b));
+      const levels = [Math.max(...four.slice(0, slots.length).flatMap((b) => b.levels))];
+      const used = four.slice(0, slots.length);
+      const id = `${family}-pkblock${q / 4}${used.map((b) => b.spec.model.slice(2)).join("")}-l${levels[0]}`;
+      writeDense(id, family, 4, levels, fitDense(canvas, 4, density), [
+        ...new Set(used.flatMap((b) => b.spec.authors)),
+      ]);
+      ids.push(id);
+    }
+  }
+  console.log(`  ${ids.length} buildings`);
   imported.push({
     source: source.title,
     page: source.page,

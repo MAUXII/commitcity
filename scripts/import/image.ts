@@ -366,3 +366,40 @@ export function padBottom(img: Img, rows: number): Img {
   out.data.set(img.data);
   return out;
 }
+
+/** Colour adjustment without palette mapping, for high-detail sprites (hard alpha kept). */
+export function grade(img: Img, tweak: Adjust): Img {
+  const data = img.data.slice();
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i + 3]! < 128) {
+      data.set([0, 0, 0, 0], i);
+      continue;
+    }
+    const [r, g, b] = adjust(data[i]!, data[i + 1]!, data[i + 2]!, tweak);
+    data.set([r, g, b, 255], i);
+  }
+  return { ...img, data };
+}
+
+/**
+ * Fits a sprite that is already `footprint × 32 × density` wide with its
+ * footprint diamond on the bottom rows: crops empty rows above to the height step
+ * (§4.2, scaled by density) and clears pixels below the footprint's lower edges
+ * beyond the overhang.
+ */
+export function fitDense(img: Img, footprint: number, density: number): Img {
+  const width = footprint * 32 * density;
+  if (img.width !== width) throw new Error(`fitDense: ${img.width} px wide, expected ${width}`);
+  const diamond = footprint * 16 * density;
+  const step = 4 * density;
+  const box = bbox(img);
+  if (!box) throw new Error("fitDense: empty sprite");
+  const content = img.height - box.y0;
+  const height = diamond + Math.ceil(Math.max(content - diamond, step) / step) * step;
+  const out = crop(img, 0, img.height - height, width, height);
+  for (let y = 0; y < height; y++)
+    for (let x = 0; x < width; x++)
+      if (y > height - 1 - diamondTop(x, width) + 2 * density)
+        out.data.fill(0, (y * width + x) * 4, (y * width + x) * 4 + 4);
+  return out;
+}

@@ -12,7 +12,10 @@ const packed = JSON.parse(
 ) as PackedAssets;
 const catalog = createCatalog(withPlaceholders(packed.buildings));
 const byId = new Map(catalog.buildings.map((m) => [m.id, m]));
-const height = (id: string) => packed.frames[`building/${id}/view-0/default`]?.height ?? 0;
+const height = (id: string) => {
+  const frame = packed.frames[`building/${id}/view-0/default`];
+  return frame ? frame.height / (frame.density ?? 1) : 0;
+};
 const origin = (id: string) => {
   const m = byId.get(id);
   if (!m) return "?";

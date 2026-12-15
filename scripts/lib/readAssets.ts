@@ -107,7 +107,9 @@ export function readAssets(root: string): AssetReport {
       const path = join(dir, file);
       const image = existsSync(path) ? readImage(path) : null;
       if (!image) continue;
-      checkSprite(image, manifest.footprint, palette).forEach((p) => at(path, p));
+      checkSprite(image, manifest.footprint, palette, { density: manifest.density ?? 1 }).forEach(
+        (p) => at(path, p),
+      );
       sprites.push({ view, variant, image });
     }
     if (problems.length === before) buildings.push({ manifest, sprites });

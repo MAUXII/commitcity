@@ -3343,7 +3343,9 @@ function draw(model: Model, level: number, scheme: string, abandoned: boolean): 
 const root = join("assets", "buildings");
 let count = 0;
 const shapes = new Set<string>();
-for (const model of MODELS) {
+// Larger city buildings now come from the detailed pak128 set (scripts/import);
+// these models only draw 1 × 1 lots and the village family.
+for (const model of MODELS.filter((m) => m.footprint === 1 || m.family === "village")) {
   for (const level of model.levels) {
     for (const scheme of model.schemes ?? ["default"]) {
       const suffix = model.schemes ? `-${scheme.replace("/", "-")}` : "";

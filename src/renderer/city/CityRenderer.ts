@@ -50,7 +50,10 @@ export class CityRenderer {
   onTap: (repoId: string | null) => void = () => {};
 
   set onZoomChange(handler: (zoom: number) => void) {
-    this.stage.onZoomChange = handler;
+    this.stage.onZoomChange = (zoom) => {
+      this.textures?.setZoom(zoom);
+      handler(zoom);
+    };
   }
 
   async init(parent: HTMLElement): Promise<boolean> {
@@ -124,6 +127,7 @@ export class CityRenderer {
       this.textures = new CityTextures(scene.catalog, scene.tile, scene.assets);
     }
     const textures = this.textures;
+    textures.setZoom(this.stage.getZoom());
     const { tile } = scene;
     const list = buildRenderList(scene.model, scene.orientation, tile);
 
@@ -153,8 +157,15 @@ export class CityRenderer {
     this.stage.tileCount = list.ground.length + list.roads.length;
     for (const item of list.objects) {
       const sprite = new Sprite(textures.texture(item.textureKey));
+      // High-detail art has several sprite pixels per world pixel.
+      const density = textures.density(item.textureKey);
+      sprite.scale.set(1 / density);
       // Bottom-center anchor at the footprint's front vertex, in whole pixels.
-      const origin = spriteOrigin(item, sprite.texture.width, sprite.texture.height);
+      const origin = spriteOrigin(
+        item,
+        sprite.texture.width / density,
+        sprite.texture.height / density,
+      );
       sprite.position.set(origin.x, origin.y);
       sprite.cullable = true;
       this.stage.objectLayer.addChild(sprite);

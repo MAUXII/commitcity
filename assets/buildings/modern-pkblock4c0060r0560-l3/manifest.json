@@ -1,0 +1,14 @@
+{
+  "id": "modern-pkblock4c0060r0560-l3",
+  "family": "modern",
+  "footprint": 4,
+  "levels": [3],
+  "views": [0],
+  "symmetric": false,
+  "variants": ["default", "abandoned"],
+  "authors": ["Joker", "Patrick", "Fabio Gonella"],
+  "license": "Artistic-2.0",
+  "aiAssisted": false,
+  "source": "https://github.com/simutrans/pak128",
+  "density": 2
+}
