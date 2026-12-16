@@ -34,8 +34,8 @@ export const THIRD_PARTY_LICENSES: readonly string[] = [
 
 /** Optional on every manifest; required when the licence is not ASSET_LICENSE. */
 const OPTIONAL_KEYS = ["source"] as const;
-/** Optional on building manifests only. */
-const BUILDING_OPTIONAL_KEYS = ["density"] as const;
+/** Optional on building and tile manifests: high-detail art (§4.4). */
+export const DENSITY_KEYS = ["density"] as const;
 /** Sprite pixels per world pixel a building may be drawn at (ART_DIRECTION.md §4.4). */
 export const DENSITIES: readonly number[] = [1, 2];
 
@@ -98,7 +98,7 @@ export function parseManifest(
   value: unknown,
   folder: string,
 ): { manifest: BuildingManifest | null; problems: string[] } {
-  const fields = checkCommonFields(value, MANIFEST_KEYS, folder, BUILDING_OPTIONAL_KEYS);
+  const fields = checkCommonFields(value, MANIFEST_KEYS, folder, DENSITY_KEYS);
   if (!fields.record) return { manifest: null, problems: fields.problems };
   const { record: m, problems } = fields;
   const has = (key: string) => key in m;
@@ -277,13 +277,19 @@ export function checkSprite(
 }
 
 /**
- * Checks a ground or road tile: exactly one 32 × 16 diamond, fully covered so
- * neighbors meet without gaps, nothing outside it, hard alpha, palette colors.
+ * Checks a ground or road tile: exactly one 32 × 16 diamond (64 × 32 at density
+ * 2), fully covered so neighbors meet without gaps, nothing outside it, hard
+ * alpha, and palette colors at density 1 (§4.4).
  */
-export function checkFlatTile(image: RgbaImage, palette: ReadonlySet<number>): string[] {
+export function checkFlatTile(
+  image: RgbaImage,
+  palette: ReadonlySet<number>,
+  density = 1,
+): string[] {
   const { width, height, data } = image;
-  if (width !== TILE_WIDTH || height !== TILE_HEIGHT)
-    return [`canvas is ${width} × ${height} px; tiles must be ${TILE_WIDTH} × ${TILE_HEIGHT}`];
+  const [tileWidth, tileHeight] = [TILE_WIDTH * density, TILE_HEIGHT * density];
+  if (width !== tileWidth || height !== tileHeight)
+    return [`canvas is ${width} × ${height} px; tiles must be ${tileWidth} × ${tileHeight}`];
   const issues = {
     gap: new Issue("transparent pixel inside the diamond", "fill the whole tile"),
     outside: new Issue("pixel outside the diamond", "tiles may not draw outside it"),
@@ -306,7 +312,8 @@ export function checkFlatTile(image: RgbaImage, palette: ReadonlySet<number>): s
         continue;
       }
       const rgb = (data[i]! << 16) | (data[i + 1]! << 8) | data[i + 2]!;
-      if (!palette.has(rgb)) issues.color.add(x, y, `#${rgb.toString(16).padStart(6, "0")}`);
+      if (density === 1 && !palette.has(rgb))
+        issues.color.add(x, y, `#${rgb.toString(16).padStart(6, "0")}`);
     }
   }
   return Object.values(issues).flatMap((issue) => issue.report());

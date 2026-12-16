@@ -1,4 +1,11 @@
-import { type RgbaImage, checkCommonFields, checkFlatTile, checkSprite } from "./validate";
+import {
+  DENSITY_KEYS,
+  DENSITIES,
+  type RgbaImage,
+  checkCommonFields,
+  checkFlatTile,
+  checkSprite,
+} from "./validate";
 
 // Ground, road and vegetation assets (ART_DIRECTION.md §10, §12). Each is a folder
 // with a manifest and a fixed set of PNGs; the file names match the variants and
@@ -37,6 +44,7 @@ const TILE_IDS: Record<TileKind, readonly string[] | null> = {
     "autumn",
     "blossom",
     "bush",
+    "hedge",
     "flowers",
     "weeds",
     "dead-tree",
@@ -54,6 +62,8 @@ export interface TileManifest {
   aiAssisted: boolean;
   /** Where third-party art was taken from (required unless the licence is CC-BY-SA-4.0). */
   source?: string;
+  /** Sprite pixels per world pixel: 2 for high-detail art (ART_DIRECTION.md §4.4). Default 1. */
+  density?: 1 | 2;
 }
 
 const TILE_KEYS = ["id", "kind", "authors", "license", "aiAssisted"] as const;
@@ -63,7 +73,7 @@ export function parseTileManifest(
   folder: string,
   kind: TileKind,
 ): { manifest: TileManifest | null; problems: string[] } {
-  const fields = checkCommonFields(value, TILE_KEYS, folder);
+  const fields = checkCommonFields(value, TILE_KEYS, folder, DENSITY_KEYS);
   if (!fields.record) return { manifest: null, problems: fields.problems };
   const { record: m, problems } = fields;
   if ("kind" in m && m.kind !== kind)
@@ -71,6 +81,8 @@ export function parseTileManifest(
   const ids = TILE_IDS[kind];
   if (ids && typeof m.id === "string" && !ids.includes(m.id))
     problems.push(`${kind} folders must be named one of: ${ids.join(", ")}`);
+  if ("density" in m && !DENSITIES.includes(m.density as number))
+    problems.push(`"density" must be ${DENSITIES.join(" or ")} (sprite pixels per world pixel)`);
   if (problems.length > 0) return { manifest: null, problems };
   return { manifest: m as unknown as TileManifest, problems };
 }
@@ -110,8 +122,9 @@ export function checkTile(
   image: RgbaImage,
   kind: TileKind,
   palette: ReadonlySet<number>,
+  density = 1,
 ): string[] {
   return kind === "vegetation"
-    ? checkSprite(image, 1, palette, { flat: true })
-    : checkFlatTile(image, palette);
+    ? checkSprite(image, 1, palette, { flat: true, density })
+    : checkFlatTile(image, palette, density);
 }

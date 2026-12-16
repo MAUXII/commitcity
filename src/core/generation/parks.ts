@@ -90,6 +90,7 @@ export function parkBlock(owner: string, rect: BlockRect, blockIndex: number): P
           else if (pick <= 2) put(x, y, "tree");
           else if (pick === 3) put(x, y, "bush");
           else if (pick === 4) put(x, y, "flowers");
+          else if (pick === 5) put(x, y, "hedge", 1);
         }
       } else if (style === "plaza") {
         pavement.push({ x, y });
@@ -98,14 +99,18 @@ export function parkBlock(owner: string, rect: BlockRect, blockIndex: number): P
         else if (edge && r(x, y, 4) === 0) put(x, y, "bench", bench);
         else if (edge && r(x, y, 5) === 0) put(x, y, "blossom", bloom);
       } else {
+        // Clipped hedges line the edges, topiaries and autumn trees stand inside.
         const pick = r(x, y, 10);
         if (x === cx && y === cy) put(x, y, "fountain", 0);
         else if (corner) put(x, y, "lamp", 2);
         else if (pick === 1) put(x, y, "blossom", bloom);
         else if (pick === 2) put(x, y, "tree");
-        else if (pick <= 4) put(x, y, "flowers");
+        else if (pick === 3) put(x, y, edge ? "tree" : "autumn");
+        else if (pick === 4) put(x, y, "flowers");
         else if (pick === 5) put(x, y, "bush");
         else if (pick === 6 && edge) put(x, y, "bench", bench);
+        else if (pick >= 7 && edge) put(x, y, "hedge", 0);
+        else if (pick === 9) put(x, y, "hedge", 1 + r(x, y + 1, 2));
       }
     }
   }

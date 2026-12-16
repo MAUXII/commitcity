@@ -25,8 +25,8 @@ const sprites = [
       density: manifest.density ?? 1,
     })),
   ),
-  ...tiles.flatMap(({ sprites }) =>
-    sprites.map((s) => ({ key: s.textureKey, image: s.image, density: 1 })),
+  ...tiles.flatMap(({ manifest, sprites }) =>
+    sprites.map((s) => ({ key: s.textureKey, image: s.image, density: manifest.density ?? 1 })),
   ),
 ];
 // High-detail sprites get pages of their own, so the renderer can sample them

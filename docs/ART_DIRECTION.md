@@ -102,6 +102,7 @@ City buildings are drawn at twice the detail, to match the reference set (`docs/
 | Colors | Free (any RGB), hard alpha still required. Shading comes from materials and light, not from palette ramps. | Rule |
 | Rendering | Shown at 1 screen pixel per sprite pixel at zoom 2; sampled smoothly below that, crisp above. | Rule |
 | Sources | Simutrans pak128 buildings at their native resolution (`pnpm import-assets`, `scripts/import/pak128.ts`), and 1 × 1 buildings drawn by `scripts/art/hdmodels.ts` with the renderer in `scripts/art/hd.ts`. | Confirmed |
+| Land and vegetation | Natural ground, water, trees, bushes, hedges and flower beds are density 2 too (`"density": 2` in the tile manifest; ground and water tiles 64 × 32). Trees come from Simutrans pak128 (halved) and OpenGFX (native 64 px tiles), lifted out of their dark originals, with their dithered drop shadows replaced by an opaque darker-grass shadow inside the tile (`scripts/import/nature.ts`). Grass, water, hedges and flowers are drawn in `scripts/art/terrain.ts`. Paving, roads and props stay at density 1. Confirmed December 2026: bright, natural, semi-realistic, matching the pak128 buildings. | Rule |
 
 ## 5. Light and shading
 

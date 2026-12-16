@@ -11,7 +11,6 @@ import {
   Palette,
   bbox,
   clearKey,
-  fillDiamond,
   crop,
   fitDense,
   fitToFootprint,
@@ -19,7 +18,6 @@ import {
   grade,
   floodKey,
   half,
-  padBottom,
   largestRegion,
   readPng,
   repaintBase,
@@ -32,7 +30,15 @@ import { PAK128 } from "./pak128";
 import { lotCanvas, lotColour, lotGround, place } from "./lots";
 import { clearSimutransKey, composeObject, parseDat } from "./simutrans";
 import { hash53 } from "../../src/core/random";
-import { type BuildingSpec, ENV_SOURCES, SOURCES, type Source, TILE_SOURCES } from "./sources";
+import { type BuildingSpec, SOURCES, type Source, TILE_SOURCES } from "./sources";
+import {
+  type NatureSource,
+  OPENGFX_TREES,
+  PAK128_TREES,
+  PLANTS,
+  composePlants,
+  cutPlant,
+} from "./nature";
 
 const ROOT = "assets";
 const CACHE = join(".cache", "import");
@@ -296,63 +302,68 @@ for (const source of SOURCES) {
   });
 }
 
-for (const env of ENV_SOURCES) {
-  console.log(`${env.title} (${env.license})`);
-  const load = (file: string) => {
-    let img = readPng(download(env.url + file, ""));
-    for (const key of env.clear) img = clearKey(img, key);
-    return img;
+// Trees and bushes at high detail (nature.ts).
+{
+  const cache = new Map<string, Img>();
+  const opengfx = (file: string) => {
+    if (!cache.has(file)) cache.set(file, readPng(download(OPENGFX_TREES.url + file, "")));
+    return cache.get(file)!;
   };
-  const ids: string[] = [];
-  const credit = {
-    authors: env.authors,
-    license: env.license,
-    aiAssisted: false,
-    source: env.page,
+  const dats = new Map<string, string>();
+  const pakTree = (name: string) => {
+    if (!cache.has(name)) {
+      cache.set(name, readPng(download(PAK128_TREES.url + name + ".png", "")));
+      dats.set(name, download(PAK128_TREES.url + name + ".dat", "").toString("latin1"));
+    }
+    return { sheet: cache.get(name)!, dat: dats.get(name)! };
   };
-  for (const [kind, files] of Object.entries(env.ground)) {
-    // The first tile of each strip is the flat one: 64 × 32 at (1, 1).
-    const faces = files.map((file) =>
-      toPalette(fillDiamond(half(crop(load(file), 1, 1, 64, 32))), palette, {
-        brightness: env.brightness?.[kind] ?? env.groundBrightness,
-        saturation: env.saturation?.[kind],
-      }),
-    );
-    const variants =
-      faces.length === 1
-        ? [faces[0]!, flipX(faces[0]!), shift(faces[0]!), flipX(shift(faces[0]!))]
-        : faces;
-    const out = join(ROOT, "ground", kind);
-    rmSync(out, { recursive: true, force: true });
-    mkdirSync(out, { recursive: true });
-    variants.forEach((v, i) => writeFileSync(join(out, `variant-${i}.png`), writePng(v)));
-    const manifest = { id: kind, kind: "ground", ...credit };
-    writeFileSync(join(out, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
-    ids.push(`ground/${kind}`);
-    console.log(`  ground/${kind}`);
-  }
-  for (const [kind, cells] of Object.entries(env.vegetation)) {
+  const used = { opengfx: new Set<string>(), pak: new Set<string>() };
+  const pakAuthors = new Set<string>();
+  for (const [kind, variants] of Object.entries(PLANTS)) {
     const out = join(ROOT, "vegetation", kind);
     rmSync(out, { recursive: true, force: true });
     mkdirSync(out, { recursive: true });
-    cells.forEach(([file, stage], i) => {
-      const sprite = trim(crop(load(file), stage * 50, 0, 45, 80));
-      // Stand the trunk near the middle of the tile, not on its lowest corner.
-      const fitted = fitToFootprint(toPalette(padBottom(sprite, 5), palette), 1, { flat: true });
-      writeFileSync(join(out, `variant-${i}.png`), writePng(fitted));
+    const sources = new Set<NatureSource>();
+    const authors = new Set<string>();
+    variants.forEach((group, i) => {
+      const parts = group.map(([plant, dx, dy]) => {
+        sources.add("pak" in plant ? PAK128_TREES : OPENGFX_TREES);
+        if ("pak" in plant) used.pak.add(`vegetation/${kind}`);
+        else used.opengfx.add(`vegetation/${kind}`);
+        const cut = cutPlant(plant, opengfx, pakTree);
+        cut.authors.forEach((a) => authors.add(a));
+        if ("pak" in plant) cut.authors.forEach((a) => pakAuthors.add(a));
+        return { ...cut, dx, dy };
+      });
+      writeFileSync(join(out, `variant-${i}.png`), writePng(composePlants(parts)));
     });
-    const manifest = { id: kind, kind: "vegetation", ...credit };
+    // A folder has one licence, so each draws from one source only.
+    const [source, ...others] = sources;
+    if (!source || others.length) throw new Error(`vegetation/${kind}: needs exactly one source`);
+    const manifest = {
+      id: kind,
+      kind: "vegetation",
+      authors: [...authors].sort(),
+      license: source.license,
+      aiAssisted: false,
+      source: source.page,
+      density: 2,
+    };
     writeFileSync(join(out, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
-    ids.push(`vegetation/${kind}`);
     console.log(`  vegetation/${kind}`);
   }
-  imported.push({
-    source: env.title,
-    page: env.page,
-    authors: env.authors,
-    license: env.license,
-    ids,
-  });
+  for (const [source, ids] of [
+    [OPENGFX_TREES, used.opengfx],
+    [PAK128_TREES, used.pak],
+  ] as const)
+    if (ids.size)
+      imported.push({
+        source: source.title,
+        page: source.page,
+        authors: source === PAK128_TREES ? [...pakAuthors].sort() : source.authors,
+        license: source.license,
+        ids: [...ids],
+      });
 }
 
 for (const tiles of TILE_SOURCES) {

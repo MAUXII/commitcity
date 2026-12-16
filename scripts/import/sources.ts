@@ -76,37 +76,3 @@ export const TILE_SOURCES: TileSource[] = [
     },
   },
 ];
-
-/** Ground tiles and one-tile vegetation cut from strips of 64 × 32 tiles. */
-export interface EnvSource {
-  title: string;
-  page: string;
-  /** Folder that holds the files. */
-  url: string;
-  authors: string[];
-  license: string;
-  /** Colours that are background in every file. */
-  clear: RGB[];
-  /**
-   * Ground kind → one file (four variants made by mirroring and shifting it) or
-   * four files (one variant each). Each file's first tile is the flat one; it is
-   * halved to our 32 × 16 tile.
-   */
-  ground: Record<string, string[]>;
-  /** Brightness factor for ground before palette mapping (our sprites are lighter). */
-  groundBrightness?: number;
-  /** Per-kind brightness, overriding `groundBrightness`. */
-  brightness?: Record<string, number>;
-  /** Per-kind saturation factor. */
-  saturation?: Record<string, number>;
-  /**
-   * Vegetation kind → three sprites: a file of growth stages (cells 50 px apart)
-   * and the stage to take. Kept at native scale.
-   */
-  vegetation: Record<string, [file: string, stage: number][]>;
-}
-
-// The OpenGFX trees and terrain tried in December 2026 were replaced by
-// code-drawn ones (scripts/art/terrain.ts): mauricio chose a stylized look
-// with clear silhouettes over their dense, grainy texture.
-export const ENV_SOURCES: EnvSource[] = [];

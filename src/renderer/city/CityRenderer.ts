@@ -135,25 +135,44 @@ export class CityRenderer {
     // chunks of the map that are each cached as one texture: the GPU then draws a
     // handful of quads instead of thousands of tiles, and off-screen chunks are culled.
     const chunks = new Map<string, Container>();
-    const chunkFor = (item: RenderItem) => {
-      const key = `${Math.floor(item.screenX / CHUNK_WIDTH)},${Math.floor(item.screenY / CHUNK_HEIGHT)}`;
-      let chunk = chunks.get(key);
-      if (!chunk) {
-        chunk = new Container();
-        chunk.cullable = true;
-        chunks.set(key, chunk);
-        this.stage.groundLayer.addChild(chunk);
+    const chunk = (key: string) => {
+      let c = chunks.get(key);
+      if (!c) {
+        c = new Container();
+        c.cullable = true;
+        chunks.set(key, c);
+        this.stage.groundLayer.addChild(c);
       }
-      return chunk;
+      return c;
+    };
+    // A tile goes into every chunk its diamond touches: at zooms that are not a
+    // whole multiple of the texture resolution, each cached chunk can lose its
+    // outermost texels, which would open a seam between chunks.
+    const chunksFor = (item: RenderItem) => {
+      const x0 = Math.floor((item.screenX - tile.width / 2 - 1) / CHUNK_WIDTH);
+      const x1 = Math.floor((item.screenX + tile.width / 2 + 1) / CHUNK_WIDTH);
+      const y0 = Math.floor((item.screenY - 1) / CHUNK_HEIGHT);
+      const y1 = Math.floor((item.screenY + tile.height + 1) / CHUNK_HEIGHT);
+      const out: Container[] = [];
+      for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) out.push(chunk(`${x},${y}`));
+      return out;
     };
     // Every chunk gets its ground first and its roads after, so roads stay on top.
+    let dense = false;
     for (const items of [list.ground, list.roads])
       for (const item of items) {
-        const sprite = new Sprite(textures.texture(item.textureKey));
-        sprite.position.set(item.screenX - tile.width / 2, item.screenY);
-        chunkFor(item).addChild(sprite);
+        const density = textures.density(item.textureKey);
+        if (density !== 1) dense = true;
+        for (const target of chunksFor(item)) {
+          const sprite = new Sprite(textures.texture(item.textureKey));
+          sprite.scale.set(1 / density);
+          sprite.position.set(item.screenX - tile.width / 2, item.screenY);
+          target.addChild(sprite);
+        }
       }
-    for (const chunk of chunks.values()) chunk.cacheAsTexture({ scaleMode: "nearest" });
+    // High-detail ground keeps its detail in the cache: two texels per world pixel.
+    for (const chunk of chunks.values())
+      chunk.cacheAsTexture({ scaleMode: "nearest", resolution: dense ? 2 : 1 });
     this.stage.tileCount = list.ground.length + list.roads.length;
     for (const item of list.objects) {
       const sprite = new Sprite(textures.texture(item.textureKey));
