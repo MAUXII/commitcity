@@ -225,31 +225,38 @@ export function wildness(owner: string, x: number, y: number, distance: number):
 export function distanceFrom(
   built: ReadonlySet<string>,
   bounds: { minX: number; minY: number; maxX: number; maxY: number },
-): Map<string, number> {
-  const distance = new Map<string, number>();
-  const queue: [number, number][] = [];
+): (x: number, y: number) => number {
+  const cols = bounds.maxX - bounds.minX + 1;
+  const rows = bounds.maxY - bounds.minY + 1;
+  const distance = new Int32Array(cols * rows).fill(-1);
+  const queue = new Int32Array(cols * rows);
+  let tail = 0;
   for (const k of built) {
     const [x, y] = k.split(",").map(Number) as [number, number];
-    distance.set(k, 0);
-    queue.push([x, y]);
+    if (x < bounds.minX || x > bounds.maxX || y < bounds.minY || y > bounds.maxY) continue;
+    const i = (y - bounds.minY) * cols + (x - bounds.minX);
+    if (distance[i] === 0) continue;
+    distance[i] = 0;
+    queue[tail++] = i;
   }
-  for (let i = 0; i < queue.length; i++) {
-    const [x, y] = queue[i]!;
-    const d = distance.get(at(x, y))!;
-    for (const [nx, ny] of [
-      [x + 1, y],
-      [x, y + 1],
-      [x - 1, y],
-      [x, y - 1],
-    ] as const) {
-      if (nx < bounds.minX || nx > bounds.maxX || ny < bounds.minY || ny > bounds.maxY) continue;
-      const k = at(nx, ny);
-      if (distance.has(k)) continue;
-      distance.set(k, d + 1);
-      queue.push([nx, ny]);
-    }
+  for (let head = 0; head < tail; head++) {
+    const i = queue[head]!;
+    const x = i % cols;
+    const d = distance[i]! + 1;
+    const visit = (j: number) => {
+      if (distance[j] !== -1) return;
+      distance[j] = d;
+      queue[tail++] = j;
+    };
+    if (x + 1 < cols) visit(i + 1);
+    if (x > 0) visit(i - 1);
+    if (i + cols < cols * rows) visit(i + cols);
+    if (i >= cols) visit(i - cols);
   }
-  return distance;
+  return (x, y) => {
+    if (x < bounds.minX || x > bounds.maxX || y < bounds.minY || y > bounds.maxY) return 0;
+    return Math.max(0, distance[(y - bounds.minY) * cols + (x - bounds.minX)]!);
+  };
 }
 
 /**
@@ -290,6 +297,8 @@ export function decorateFree(
         track: [0, 0, 0],
         // Reeds along river and lake banks (below), a tree or bush now and then.
         bank: [8, 14, 14],
+        beach: [0, 0, 0],
+        quay: [0, 0, 0],
         // Chance out of 100 of a tree, then of a bush, then of flowers.
         forest: [64, 72, 72],
         // Open land keeps single trees and small groups, as in the references.

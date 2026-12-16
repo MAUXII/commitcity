@@ -68,6 +68,8 @@ export type Land =
   | "track"
   | "hedgerow"
   | "bank"
+  | "beach"
+  | "quay"
   | "grass";
 
 /** The nearest natural water within a few steps of a land tile. */
@@ -128,7 +130,6 @@ export class Parcels {
  */
 /** The noise fields of one account's countryside, made once per account. */
 interface LandFields {
-  bank: Field;
   crag: Field;
   highWood: Field;
   wood: Field;
@@ -144,7 +145,6 @@ function fieldsOf(owner: string): LandFields {
   if (!f) {
     if (FIELDS.size > 50) FIELDS.clear();
     f = {
-      bank: noiseField(`${owner}:bank`, 3),
       crag: fractalField(`${owner}:crag`, 6),
       highWood: fractalField(`${owner}:wood`, 8),
       wood: fractalField(`${owner}:wood`, 9),
@@ -169,15 +169,13 @@ export function landAt(
   rim = Infinity,
 ): Land {
   const f = fieldsOf(owner);
+  // Shores are drawn by the renderer's water painter over plain ground: beaches
+  // on the sea, sandy, muddy, grassy or rocky banks on lakes and rivers, walled
+  // quays along a canal. Here they only keep woods and fields back from the water.
   if (shore) {
-    const r = f.bank(x, y);
-    if (shore.kind === "sea") {
-      if (shore.d <= 1 || (shore.d === 2 && r > 0.4)) return r > 0.86 ? "rocks" : "sand";
-    } else if (shore.d === 1) {
-      if (r > 0.78) return "rocks";
-      if (shore.kind === "lake" && r < 0.18) return "sand";
-      return "bank";
-    }
+    if (shore.kind === "sea" && shore.d <= 2) return "beach";
+    if (shore.kind === "canal" && shore.d === 1) return "quay";
+    if (shore.d === 1) return "bank";
   }
   const high = geo.highland(x, y);
   if (high > 0) {

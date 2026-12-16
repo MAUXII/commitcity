@@ -57,6 +57,13 @@ export interface RoadTile {
 export type GroundKind =
   "grass" | "meadow" | "forest" | "dirt" | "pavement" | "water" | "field" | "rocks" | "sand";
 
+/**
+ * What a water tile belongs to, stored as its ground `variant` (the index here):
+ * the renderer draws each with its own shores.
+ */
+export const WATER_BODIES = ["sea", "lake", "river", "canal", "pond"] as const;
+export type WaterBody = (typeof WATER_BODIES)[number];
+
 export interface GroundTile {
   x: number;
   y: number;

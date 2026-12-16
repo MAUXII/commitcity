@@ -309,8 +309,9 @@ describe("generateCity", () => {
       }
     expect(big.length).toBeGreaterThan(20);
     // Within 10 tiles a model repeats only when all six are already close by:
-    // 3 pairs here, against 7 when big buildings only avoid their next-door models.
-    expect(close).toBeLessThanOrEqual(3);
+    // 4 pairs here (the river packs the valley town tighter), against 7 when big
+    // buildings only avoid their next-door models.
+    expect(close).toBeLessThanOrEqual(4);
   });
 
   it("never puts a building or decoration on water, and roads only as bridges over the river", () => {

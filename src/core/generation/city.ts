@@ -6,6 +6,7 @@ import {
   type Decoration,
   type GroundKind,
   MONTH_PREFIX,
+  WATER_BODIES,
 } from "@/core/model";
 import { hash53, repoStream } from "@/core/random";
 import { GENERATOR_VERSION } from "@/core/version";
@@ -67,6 +68,8 @@ const LAND_GROUND: Record<Land, GroundKind> = {
   track: "dirt",
   hedgerow: "grass",
   bank: "grass",
+  beach: "grass",
+  quay: "grass",
   grass: "grass",
 };
 
@@ -286,8 +289,12 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
   for (const b of buildings)
     for (let dx = 0; dx < b.footprint; dx++)
       for (let dy = 0; dy < b.footprint; dy++) blocked.add(key(b.origin.x + dx, b.origin.y + dy));
+  const variants = new Map<string, number>();
   for (const p of parks) {
-    for (const t of p.layout.water) kinds.set(key(t.x, t.y), "water");
+    for (const t of p.layout.water) {
+      kinds.set(key(t.x, t.y), "water");
+      variants.set(key(t.x, t.y), WATER_BODIES.indexOf("pond"));
+    }
     for (const t of p.layout.pavement) kinds.set(key(t.x, t.y), "pavement");
   }
   for (const b of buildings)
@@ -328,7 +335,6 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
   const groves: NonNullable<Parameters<typeof inGrove>[4]> = new Map();
   const meadows: NonNullable<Parameters<typeof inMeadow>[3]> = new Map();
   const free: Parameters<typeof decorateFree>[1][number][] = [];
-  const variants = new Map<string, number>();
   // Natural water, and how far each land tile is from it (up to three steps).
   const shores = new Map<string, Shore>();
   const queue: [number, number][] = [];
@@ -337,7 +343,10 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
       const w = geo.water(x, y);
       if (!w) continue;
       const k = key(x, y);
-      if (!kinds.has(k)) kinds.set(k, "water");
+      if (!kinds.has(k)) {
+        kinds.set(k, "water");
+        variants.set(k, WATER_BODIES.indexOf(w));
+      }
       shores.set(k, { kind: w, d: 0 });
       queue.push([x, y]);
     }
@@ -376,7 +385,7 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
         free.push({ x, y, garden, dirt: false, density: 0, wild: 0, downtown: true });
         continue;
       }
-      const d = distance.get(k) ?? 0;
+      const d = distance(x, y);
       // Out of town the land follows the landscape: shores, woods, farms, rocks.
       const shore = shores.get(k) ?? null;
       if (!inBlock.has(k) && !garden && !kinds.has(k) && (d >= 2 || (d >= 1 && shore))) {

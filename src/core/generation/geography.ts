@@ -22,7 +22,8 @@ export const ARCHETYPES: readonly Archetype[] = [
   "valley",
 ];
 
-export type WaterKind = "sea" | "lake" | "river";
+/** Kinds of natural water; a canal is the river's straight, walled stretch through town. */
+export type WaterKind = "sea" | "lake" | "river" | "canal";
 
 /** A straight river channel through town: tiles `lo..hi` across `axis`'s perpendicular. */
 export interface RiverBand {
@@ -114,8 +115,9 @@ export function geographyFor(
   };
 
   /**
-   * A river along `axis`, straight through town in the grid row or column `index`
-   * (its streets become the embankments), meandering once it leaves town.
+   * A river along `axis`. In town it is a canal: a straight channel down the grid
+   * row or column `index`, its streets the embankments. Past the town it leaves
+   * the band and turns into a natural river that meanders, narrows and widens.
    */
   const river = (axis: "x" | "y", index: number, town: number) => {
     const across = axis === "x" ? "y" : "x";
@@ -124,23 +126,22 @@ export function geographyFor(
     band = { axis, lo, hi };
     const middle = (lo + hi) / 2;
     const room = (hi - lo + 1) / 2;
-    // In town the river bends gently inside its band, leaving green banks that
-    // widen and narrow; out of town it meanders freely.
-    const widest = Math.max(1.2, room - 0.9);
-    const inTownWidth = fractalField(`${owner}:width`, 7);
-    const outWidth = fractalField(`${owner}:width`, 8);
-    const meander = fractalField(`${owner}:meander`, 9);
-    return (x: number, y: number): boolean => {
+    // The canal leaves a strip of embankment between the water and each street.
+    const canal = Math.max(0.9, room - 1.1);
+    const width = fractalField(`${owner}:width`, 9);
+    const meander = fractalField(`${owner}:meander`, 16);
+    const wiggle = fractalField(`${owner}:wiggle`, 5);
+    return (x: number, y: number): WaterKind | null => {
       const t = axis === "x" ? x : y;
       const c = axis === "x" ? y : x;
       const out = Math.max(0, Math.abs(t) - town);
-      // In town the channel narrows and widens and drifts from bank to bank, so
-      // the green embankments between it and the streets come and go.
-      const inTown = 1.1 + inTownWidth(t, 0) * (widest - 1.1);
-      const half = out > 0 ? Math.max(1 + outWidth(t, 0) * 1.5, inTown - out / 4) : inTown;
-      const swing = Math.max(room - 0.6 - half, 0) + Math.min(7, out / 3);
-      const centre = middle + (meander(t, 0) * 2 - 1) * swing;
-      return Math.abs(c - centre) <= half;
+      if (out === 0) return Math.abs(c - middle) <= canal ? "canal" : null;
+      // Leaving town the channel eases out of the band into broad bends.
+      const ease = Math.min(1, out / 8);
+      const natural = 1 + width(t, 0) * 2.2;
+      const half = canal + (natural - canal) * ease;
+      const swing = ease * (9 * (meander(t, 0) * 2 - 1) + 1.5 * (wiggle(t, 0) * 2 - 1));
+      return Math.abs(c - (middle + swing)) <= half ? "river" : null;
     };
   };
 
@@ -166,9 +167,9 @@ export function geographyFor(
       break;
     }
     case "river": {
-      const r = river(axis, riverIndex, 14);
+      const r = river(axis, riverIndex, 10);
       const l = lakes(1, 3, 5, 18, 26);
-      water = (x, y) => (r(x, y) ? "river" : l(x, y) ? "lake" : null);
+      water = (x, y) => r(x, y) ?? (l(x, y) ? "lake" : null);
       farms = 0.5;
       break;
     }
@@ -202,8 +203,8 @@ export function geographyFor(
     }
     case "valley": {
       // A river down the valley floor, rocky pine-clad highland on both sides.
-      const r = river(axis, riverIndex, 12);
-      water = (x, y) => (r(x, y) ? "river" : null);
+      const r = river(axis, riverIndex, 9);
+      water = r;
       woods = 0.04;
       farms = 0.3;
       const rise = 12 + h("rise", 5);

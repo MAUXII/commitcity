@@ -266,26 +266,21 @@ function water2(mask: number): Canvas {
     corners.forEach(([cu, cv], i) => {
       if (mask & (16 << i)) d = Math.min(d, Math.hypot(u - cu, v - cv) - 0.3);
     });
-    const ripple = smooth(`water:${mask & 15}`, x, y, 12);
     let color: Rgb;
     if (d < 0.02) color = LAND.sand;
     else if (d < 0.07) color = LAND.wetSand;
     else if (d < 0.36) color = mix(LAND.shallow, LAND.water, ((d - 0.07) / 0.29) ** 0.8);
     else {
-      color = scale(LAND.water, 0.97 + ripple * 0.06);
+      // Open water is flat, like the shore painter's deep water (src/renderer/city/shores.ts).
+      color = LAND.water;
       open.add(y * W2 + x);
     }
     c.set(x, y, hex(color));
   });
-  // Ripples: two short, faint strokes along the 2:1 axis, inside open water.
-  for (let i = 0; i < 2; i++) {
-    const x = 16 + Math.floor(noise("ripple-x", mask & 15, i) * 28);
-    const y = 9 + Math.floor(noise("ripple-y", mask & 15, i) * 12);
-    for (let k = 0; k < 6; k++) {
-      const [px, py] = [x + k, y + Math.floor(k / 2)];
-      if (open.has(py * W2 + px)) c.set(px, py, hex(mix(LAND.water, LAND.wave, k % 5 ? 0.6 : 0.3)));
-    }
-  }
+  // Glints: a few lighter pixels, as the shore painter scatters on its water.
+  for (const i of open)
+    if (noise("glint", mask & 15, i) > 0.985)
+      c.set(i % W2, Math.floor(i / W2), hex(mix(LAND.water, [230, 240, 240], 0.35)));
   return c;
 }
 

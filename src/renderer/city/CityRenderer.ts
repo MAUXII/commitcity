@@ -1,4 +1,4 @@
-import { Container, Sprite } from "pixi.js";
+import { Container, Sprite, Texture } from "pixi.js";
 import type { AssetCatalog } from "@/core/assets";
 import type { CityModel } from "@/core/model";
 import {
@@ -16,6 +16,7 @@ import type { Rgb } from "../pixels";
 import { PixelStage } from "../stage";
 import type { LoadedAssets } from "./loadAssets";
 import { buildBackdrop } from "./backdrop";
+import { SHORE_DENSITY, shorePainter } from "./shores";
 import { CityTextures } from "./textures";
 
 export interface CityScene {
@@ -42,6 +43,8 @@ export class CityRenderer {
   private textures: CityTextures | null = null;
   private scene: CityScene | null = null;
   private objects: RenderItem[] = [];
+  /** Painted shore textures of the current scene, freed with it. */
+  private shoreTextures: Texture[] = [];
   private hovered: string | null = null;
   private selected: string | null = null;
 
@@ -118,6 +121,8 @@ export class CityRenderer {
     this.scene = scene;
     // Sprites go first: they reference the textures that may be replaced below.
     this.stage.clear();
+    for (const texture of this.shoreTextures) texture.destroy(true);
+    this.shoreTextures = [];
     if (
       !this.textures ||
       previous?.catalog !== scene.catalog ||
@@ -164,19 +169,56 @@ export class CityRenderer {
         textures.pattern(c === "water" ? "water/15" : "ground/grass/0"),
       ),
     );
-    // Every chunk gets its ground first and its roads after, so roads stay on top.
+    // Shores are painted over the ground of the tiles near water (shores.ts); a
+    // water tile there gets plain grass below, for the land the shore takes.
+    const shores = shorePainter(scene.model, scene.orientation, tile);
+    const inZone = (item: RenderItem) => {
+      const p = screenToWorld({ x: item.screenX, y: item.screenY }, tile);
+      return shores.zone.has(`${Math.round(p.x)},${Math.round(p.y)}`);
+    };
+    // Every chunk gets its ground first, then its shores, then its roads on top.
     let dense = false;
-    for (const items of [list.ground, list.roads])
-      for (const item of items) {
-        const density = textures.density(item.textureKey);
-        if (density !== 1) dense = true;
-        for (const target of chunksFor(item)) {
-          const sprite = new Sprite(textures.texture(item.textureKey));
-          sprite.scale.set(1 / density);
-          sprite.position.set(item.screenX - tile.width / 2, item.screenY);
-          target.addChild(sprite);
-        }
+    const place = (item: RenderItem, key: string) => {
+      const density = textures.density(key);
+      if (density !== 1) dense = true;
+      for (const target of chunksFor(item)) {
+        const sprite = new Sprite(textures.texture(key));
+        sprite.scale.set(1 / density);
+        sprite.position.set(item.screenX - tile.width / 2, item.screenY);
+        target.addChild(sprite);
       }
+    };
+    for (const item of list.ground)
+      place(
+        item,
+        item.textureKey.startsWith("water/") && inZone(item) ? "ground/grass/0" : item.textureKey,
+      );
+    for (const [key, target] of chunks) {
+      const [cx, cy] = key.split(",").map(Number) as [number, number];
+      // The overlay reaches as far as the tiles drawn into the chunk (each goes
+      // into every chunk it touches), so a neighbour's ground never covers it.
+      const left = cx * CHUNK_WIDTH - tile.width - 1;
+      const top = cy * CHUNK_HEIGHT - tile.height - 1;
+      const image = shores.paint(
+        left,
+        top,
+        CHUNK_WIDTH + 2 * tile.width + 2,
+        CHUNK_HEIGHT + 2 * tile.height + 2,
+      );
+      if (!image) continue;
+      const canvas = document.createElement("canvas");
+      canvas.width = image.width;
+      canvas.height = image.height;
+      canvas.getContext("2d")!.putImageData(image, 0, 0);
+      const texture = Texture.from(canvas);
+      texture.source.scaleMode = "nearest";
+      this.shoreTextures.push(texture);
+      const sprite = new Sprite(texture);
+      sprite.scale.set(1 / SHORE_DENSITY);
+      sprite.position.set(left, top);
+      target.addChild(sprite);
+    }
+    for (const item of list.roads) place(item, item.textureKey);
     // High-detail ground keeps its detail in the cache: two texels per world pixel.
     for (const chunk of chunks.values())
       chunk.cacheAsTexture({ scaleMode: "nearest", resolution: dense ? 2 : 1 });
@@ -243,6 +285,7 @@ export class CityRenderer {
 
   destroy() {
     this.stage.destroy();
+    for (const texture of this.shoreTextures) texture.destroy(true);
     this.textures?.destroy();
   }
 }
