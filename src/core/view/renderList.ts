@@ -52,8 +52,16 @@ export function buildRenderList(
       .sort((a, b) => a.view.y - b.view.y || a.view.x - b.view.x);
 
   const groundTiles = flat(model.ground);
-  // Water is auto-tiled like roads: shores face the neighbors that are not water.
-  const waterSet = new Set(
+  // Water is auto-tiled like roads: shores face the neighbors that are land. Past
+  // the edge of the map the sea goes on (the renderer's backdrop), so only land
+  // tiles of the map make a shore.
+  const land = new Set(
+    groundTiles
+      .filter(({ item }) => item.kind !== "water")
+      .map(({ view }) => `${view.x},${view.y}`),
+  );
+  const waterSet: TileSet = { has: (k) => !land.has(k) };
+  const waterTiles = new Set(
     groundTiles
       .filter(({ item }) => item.kind === "water")
       .map(({ view }) => `${view.x},${view.y}`),
@@ -64,7 +72,7 @@ export function buildRenderList(
       layer: "ground",
       textureKey:
         item.kind === "water"
-          ? waterKey(roadMask(view, waterSet))
+          ? waterKey(waterMask(view, waterSet))
           : `ground/${item.kind}/${item.variant}`,
       screenX: screen.x,
       screenY: screen.y,
@@ -76,9 +84,11 @@ export function buildRenderList(
   const roadSet = new Set(roadTiles.map(({ view }) => `${view.x},${view.y}`));
   const roads = roadTiles.map(({ view }, depth): RenderItem => {
     const screen = worldToScreen(view, tile);
+    const mask = roadMask(view, roadSet);
     return {
       layer: "road",
-      textureKey: roadKey(roadMask(view, roadSet)),
+      // A road over water is a bridge.
+      textureKey: waterTiles.has(`${view.x},${view.y}`) ? bridgeKey(mask) : roadKey(mask),
       screenX: screen.x,
       screenY: screen.y,
       depth,
@@ -124,7 +134,10 @@ export function buildRenderList(
 }
 
 /** Which of the four view-space neighbors are also roads. */
-export function roadMask(view: { x: number; y: number }, roads: ReadonlySet<string>): RoadMask {
+/** A set of tiles, as far as the masks need one. */
+type TileSet = Pick<ReadonlySet<string>, "has">;
+
+export function roadMask(view: { x: number; y: number }, roads: TileSet): RoadMask {
   let mask = 0;
   SIDE_OFFSETS.forEach((offset, side) => {
     if (roads.has(`${view.x + offset.x},${view.y + offset.y}`)) mask |= 1 << side;
@@ -132,8 +145,31 @@ export function roadMask(view: { x: number; y: number }, roads: ReadonlySet<stri
   return mask;
 }
 
+/**
+ * Water's neighbour mask: the four sides as for roads, and bits 16, 32, 64, 128
+ * for the diagonal neighbours (+x+y, -x+y, -x-y, +x-y) that are land while both
+ * sides next to them are water: the inner corners of a shore.
+ */
+export function waterMask(view: { x: number; y: number }, water: TileSet): number {
+  let mask = roadMask(view, water);
+  const corners: [number, number, number, number][] = [
+    [1, 1, 1, 2],
+    [-1, 1, 2, 4],
+    [-1, -1, 4, 8],
+    [1, -1, 8, 1],
+  ];
+  corners.forEach(([dx, dy, a, b], i) => {
+    if (mask & a && mask & b && !water.has(`${view.x + dx},${view.y + dy}`)) mask |= 16 << i;
+  });
+  return mask;
+}
+
 export function roadKey(mask: RoadMask): string {
   return `road/${mask}`;
+}
+
+export function bridgeKey(mask: RoadMask): string {
+  return `bridge/${mask}`;
 }
 
 /** Water tiles use the same neighbor mask as roads, counting water neighbors. */

@@ -28,7 +28,11 @@ const FIXTURE_DATA: Record<FixtureName, unknown> = {
  */
 export function CityView({ initial }: { initial: CityParams }) {
   const [fixture, setFixture] = useState<FixtureName>(initial.fixture);
-  const input = useMemo(() => parseCityInput(FIXTURE_DATA[fixture]), [fixture]);
+  const owner = initial.owner ?? null;
+  const input = useMemo(() => {
+    const parsed = parseCityInput(FIXTURE_DATA[fixture]);
+    return owner ? { ...parsed, owner } : parsed;
+  }, [fixture, owner]);
   const {
     hostRef,
     buildingCount,
@@ -45,9 +49,9 @@ export function CityView({ initial }: { initial: CityParams }) {
   } = useCity(input, initial);
 
   useEffect(() => {
-    const query = cityQuery({ fixture, orientation, repo: selected?.name ?? null });
+    const query = cityQuery({ fixture, orientation, repo: selected?.name ?? null, owner });
     window.history.replaceState(null, "", `?${query}`);
-  }, [fixture, orientation, selected]);
+  }, [fixture, orientation, selected, owner]);
 
   return (
     <div

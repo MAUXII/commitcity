@@ -9,6 +9,8 @@ import { type CityInput, type CityModel, parseCityInput } from "@/core/model";
 import { hash53 } from "@/core/random";
 import { GENERATOR_VERSION } from "@/core/version";
 import { generateCity } from "./city";
+import { geographyFor } from "./geography";
+import { StreetGrid } from "./grid";
 import { findCollisions } from "./invariants";
 
 const FIXTURES: Record<string, CityInput> = {
@@ -217,16 +219,26 @@ describe("generateCity", () => {
         Math.min(...roads.map(([rx, ry]) => Math.abs(rx - x) + Math.abs(ry - y)));
       const share = (tiles: [number, number][]) =>
         tiles.filter(([x, y]) => trees.has(`${x},${y}`)).length / tiles.length;
-      // The countryside also holds lakes, fields and clearings, so woods cover
-      // only part of it, but far more of it than of the land along the streets.
+      // The countryside also holds rivers, lakes, farmland and clearings, so woods
+      // cover only part of it, but far more of it than of the land along the streets.
       const far: [number, number][] = [];
       const street: [number, number][] = [];
+      const xs = model.ground.map((t) => t.x);
+      const ys = model.ground.map((t) => t.y);
+      const [minX, maxX, minY, maxY] = [
+        Math.min(...xs),
+        Math.max(...xs),
+        Math.min(...ys),
+        Math.max(...ys),
+      ];
+      // Woods thin out toward the edge of the map, into the open land beyond it.
+      const inner = (x: number, y: number) => Math.min(x - minX, maxX - x, y - minY, maxY - y) >= 8;
       for (const t of model.ground) {
         const g = gap(t.x, t.y);
-        if (g >= 6) far.push([t.x, t.y]);
+        if (g >= 6 && inner(t.x, t.y)) far.push([t.x, t.y]);
         else if (g <= 1) street.push([t.x, t.y]);
       }
-      expect(share(far)).toBeGreaterThan(0.3);
+      expect(share(far)).toBeGreaterThan(0.2);
       expect(share(street)).toBeLessThan(0.1);
     }
   });
@@ -301,14 +313,22 @@ describe("generateCity", () => {
     expect(close).toBeLessThanOrEqual(3);
   });
 
-  it("never puts a building, road or decoration on water", () => {
+  it("never puts a building or decoration on water, and roads only as bridges over the river", () => {
     for (const input of Object.values(FIXTURES)) {
       const model = generateCity(input, PLACEHOLDER_CATALOG);
       const water = new Set(
         model.ground.filter((g) => g.kind === "water").map((g) => `${g.x},${g.y}`),
       );
+      const band = geographyFor(input.owner, new StreetGrid(input.owner)).band;
       for (const d of model.decorations) expect(water.has(`${d.x},${d.y}`)).toBe(false);
-      for (const r of model.roads) expect(water.has(`${r.x},${r.y}`)).toBe(false);
+      for (const r of model.roads) {
+        if (!water.has(`${r.x},${r.y}`)) continue;
+        // A bridge: a straight deck across the river's channel through town.
+        expect(band).not.toBeNull();
+        const across = band!.axis === "x" ? r.y : r.x;
+        expect(across).toBeGreaterThanOrEqual(band!.lo);
+        expect(across).toBeLessThanOrEqual(band!.hi);
+      }
       for (const b of model.buildings)
         for (let dx = 0; dx < b.footprint; dx++)
           for (let dy = 0; dy < b.footprint; dy++)

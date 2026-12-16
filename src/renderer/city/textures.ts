@@ -29,6 +29,11 @@ export class CityTextures {
     return this.atlas?.texture(textureKey) ? this.atlas.density(textureKey) : 1;
   }
 
+  /** A seamlessly repeating texture of a ground tile, if the atlas has it. */
+  pattern(textureKey: string) {
+    return this.atlas?.pattern(textureKey);
+  }
+
   /** Tells high-detail art the current screen pixels per world pixel. */
   setZoom(zoom: number) {
     this.atlas?.setScreenPixelsPerWorldPixel(zoom);

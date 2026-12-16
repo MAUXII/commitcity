@@ -282,8 +282,14 @@ export function decorateFree(
     const pick = roll(key, 100);
     let kind: string | null = null;
     if (land) {
-      const tree = () => treeAt(owner, x, y, edge);
+      const tree = () => treeAt(owner, x, y, edge, land === "highland");
       const odds: Record<Land, [number, number, number]> = {
+        highland: [56, 62, 62],
+        // Hedgerows between fields: a line of trees and bushes, with gaps.
+        hedgerow: [22, 48, 48],
+        track: [0, 0, 0],
+        // Reeds along river and lake banks (below), a tree or bush now and then.
+        bank: [8, 14, 14],
         // Chance out of 100 of a tree, then of a bush, then of flowers.
         forest: [64, 72, 72],
         // Open land keeps single trees and small groups, as in the references.
@@ -297,8 +303,12 @@ export function decorateFree(
       };
       const [t, b, f] = odds[land];
       // Woods are mostly small groups of trees (the last variant), open land single trees.
+      if (land === "bank" && roll(`${key}:reeds`, 100) < 45) {
+        decorations.push({ x, y, kind: "reeds", variant, repoId: "nature" });
+        continue;
+      }
       const v =
-        land === "forest" && roll(`${key}:group`, 100) < 60
+        (land === "forest" || land === "highland") && roll(`${key}:group`, 100) < 60
           ? DECORATION_VARIANT_COUNT - 1
           : variant;
       kind =

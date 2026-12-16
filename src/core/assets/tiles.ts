@@ -28,8 +28,11 @@ export const GROUND_VARIANT_COUNT = 4;
 /** Variants per decoration kind; the generator picks one per decoration. */
 export const DECORATION_VARIANT_COUNT = 3;
 export const ROAD_SHAPE_COUNT = 16;
-/** Water tiles are auto-tiled like roads: one shape per neighbor mask. */
-export const WATER_SHAPE_COUNT = 16;
+/**
+ * Water tiles are auto-tiled like roads, with four more bits for the diagonal
+ * neighbours, so inner corners of a shore curve too: one shape per mask.
+ */
+export const WATER_SHAPE_COUNT = 256;
 
 /** Folder ids each kind accepts: the names the generator uses. */
 const TILE_IDS: Record<TileKind, readonly string[] | null> = {
@@ -45,6 +48,7 @@ const TILE_IDS: Record<TileKind, readonly string[] | null> = {
     "blossom",
     "bush",
     "hedge",
+    "reeds",
     "flowers",
     "weeds",
     "dead-tree",
@@ -99,7 +103,8 @@ export function tileFiles(manifest: TileManifest): { file: string; textureKey: s
     case "road":
       return range(ROAD_SHAPE_COUNT).map((mask) => ({
         file: `mask-${mask}.png`,
-        textureKey: `road/${mask}`,
+        // Bridges carry streets over water: the same shapes, with parapets.
+        textureKey: `${manifest.id === "bridge" ? "bridge" : "road"}/${mask}`,
       }));
     case "water":
       return range(WATER_SHAPE_COUNT).map((mask) => ({

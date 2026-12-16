@@ -11,6 +11,8 @@ export interface CityParams {
   zoom: number | null;
   /** Name of the selected repository. */
   repo: string | null;
+  /** Dev only: generate the fixture as if it belonged to this login, to preview its geography. */
+  owner?: string | null;
 }
 
 /** Reads the initial settings from the query string, so screenshots are reproducible. */
@@ -27,6 +29,7 @@ export function parseCityParams(query: Record<string, string | string[] | undefi
     orientation: (ORIENTATIONS.includes(o as Orientation) ? o : 0) as Orientation,
     zoom: Number.isInteger(zoom) && zoom > 0 ? zoom : null,
     repo: get("repo") || null,
+    owner: get("owner") || null,
   };
 }
 
@@ -35,6 +38,7 @@ export function cityQuery(params: Omit<CityParams, "zoom">): string {
   const query = new URLSearchParams({ fixture: params.fixture });
   if (params.orientation !== 0) query.set("o", String(params.orientation));
   if (params.repo) query.set("repo", params.repo);
+  if (params.owner) query.set("owner", params.owner);
   return query.toString();
 }
 

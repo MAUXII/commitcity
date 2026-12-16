@@ -2,6 +2,7 @@ import { DECORATION_VARIANT_COUNT } from "@/core/assets";
 import type { Decoration } from "@/core/model";
 import { hash53 } from "@/core/random";
 import type { BlockRect } from "./grid";
+import { noiseField } from "./landscape";
 import { MAIN_STREET_BLOCK } from "./packing";
 
 // Parks (ARCHITECTURE.md §6.6): now and then a whole block holds no repository
@@ -67,6 +68,7 @@ export function parkBlock(owner: string, rect: BlockRect, blockIndex: number): P
   const bloom = roll(`${owner}:park:${blockIndex}:bloom`, DECORATION_VARIANT_COUNT);
 
   const { x: x0, y: y0, w, h } = rect;
+  const shore = noiseField(`${owner}:pond:${blockIndex}`, 2.5);
   const cx = x0 + Math.floor((w - 1) / 2);
   const cy = y0 + Math.floor((h - 1) / 2);
   for (let y = y0; y < y0 + h; y++) {
@@ -78,12 +80,12 @@ export function parkBlock(owner: string, rect: BlockRect, blockIndex: number): P
       // Benches on the edges look along the edge, toward the park.
       const bench = edgeX ? 1 : 0;
       if (style === "pond") {
-        // Water inside a one-tile shore, with its corners rounded off.
-        const ix = x - x0 - 1;
-        const iy = y - y0 - 1;
-        const pondCorner = (ix === 0 || ix === w - 3) && (iy === 0 || iy === h - 3);
-        if (!edge && !(pondCorner && w > 4 && h > 4)) water.push({ x, y });
+        // An oval pond with a ragged shore, inside at least one tile of bank.
+        const ex = (x - (x0 + (w - 1) / 2)) / ((w - 2) / 2);
+        const ey = (y - (y0 + (h - 1) / 2)) / ((h - 2) / 2);
+        if (!edge && ex * ex + ey * ey < 0.75 + 0.55 * shore(x, y)) water.push({ x, y });
         else if (corner) put(x, y, "tree");
+        else if (!edge && r(x, y, 3) === 0) put(x, y, "reeds");
         else {
           const pick = r(x, y, 9);
           if (pick === 0) put(x, y, "bench", bench);

@@ -1,8 +1,8 @@
 {
   "id": "dirt",
   "kind": "ground",
-  "authors": ["acasas"],
-  "license": "CC0-1.0",
-  "aiAssisted": false,
-  "source": "https://opengameart.org/content/pixel-art-isometric-terrain-tiles"
+  "authors": ["CommitCity contributors"],
+  "license": "CC-BY-SA-4.0",
+  "aiAssisted": true,
+  "density": 2
 }

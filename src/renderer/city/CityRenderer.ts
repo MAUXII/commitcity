@@ -15,6 +15,7 @@ import {
 import type { Rgb } from "../pixels";
 import { PixelStage } from "../stage";
 import type { LoadedAssets } from "./loadAssets";
+import { buildBackdrop } from "./backdrop";
 import { CityTextures } from "./textures";
 
 export interface CityScene {
@@ -157,6 +158,12 @@ export class CityRenderer {
       for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) out.push(chunk(`${x},${y}`));
       return out;
     };
+    // The land and water at the map's edges run on beyond it.
+    this.stage.groundLayer.addChild(
+      buildBackdrop(list.ground, tile, (c) =>
+        textures.pattern(c === "water" ? "water/15" : "ground/grass/0"),
+      ),
+    );
     // Every chunk gets its ground first and its roads after, so roads stay on top.
     let dense = false;
     for (const items of [list.ground, list.roads])

@@ -63,16 +63,5 @@ export interface TileSource {
   ground: Record<string, string>;
 }
 
-export const TILE_SOURCES: TileSource[] = [
-  {
-    title: "Pixel Art Isometric Terrain Tiles",
-    page: "https://opengameart.org/content/pixel-art-isometric-terrain-tiles",
-    url: "https://opengameart.org/sites/default/files/pixel_art_isometric_terrain_-_thegameassetsmine.com-.zip",
-    sha256: "6eb20ec28b588b4f9e09a25f9e08580e6e0e71af27c9d9fcf337a0bb5a3739cd",
-    authors: ["acasas"],
-    license: "CC0-1.0",
-    ground: {
-      dirt: "Pixel Art Isometric terrain - thegameassetsmine.com-/PNG/earth tile.png",
-    },
-  },
-];
+// The acasas dirt tile was replaced by high-detail dirt drawn in scripts/art/terrain.ts.
+export const TILE_SOURCES: TileSource[] = [];

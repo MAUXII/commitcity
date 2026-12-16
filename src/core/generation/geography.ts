@@ -1,0 +1,243 @@
+import { hash53 } from "@/core/random";
+import type { StreetGrid } from "./grid";
+import { fractalField, noiseField } from "./landscape";
+
+// The geography a city is built in (ADR 0001: pure and deterministic). Every
+// account gets one of a few archetypes, from a hash of its login: a coast with a
+// bay, a cape between two seas, a river through town, a lake district, a forest
+// settlement, open farmland, or a valley between rocky highlands. Water is a
+// function of world position, so it never depends on the repositories; the city
+// then grows around it (blocks that would stand in water are skipped) and
+// bridges carry its streets over a river.
+
+export type Archetype = "coast" | "cape" | "river" | "lakes" | "forest" | "plains" | "valley";
+
+export const ARCHETYPES: readonly Archetype[] = [
+  "coast",
+  "river",
+  "lakes",
+  "plains",
+  "cape",
+  "forest",
+  "valley",
+];
+
+export type WaterKind = "sea" | "lake" | "river";
+
+/** A straight river channel through town: tiles `lo..hi` across `axis`'s perpendicular. */
+export interface RiverBand {
+  /** The river runs along this axis. */
+  axis: "x" | "y";
+  /** First and last tile of the band across the river (the grid row or column). */
+  lo: number;
+  hi: number;
+}
+
+export interface Geography {
+  archetype: Archetype;
+  /** Natural water at a tile, or null for land. */
+  water(x: number, y: number): WaterKind | null;
+  /** The river's straight stretch through town, where streets cross on bridges. */
+  band: RiverBand | null;
+  /** Added to the woods noise: more forest (forest settlement) or less (plains). */
+  woods: number;
+  /** Share of open land near town that is farmland, 0..1. */
+  farms: number;
+  /** 0..1: how far a tile is into rocky highland (valley archetype). */
+  highland(x: number, y: number): number;
+}
+
+/** Sides as in the model: 0 = +x, 1 = +y, 2 = -x, 3 = -y. */
+const DIRS = [
+  [1, 0],
+  [0, 1],
+  [-1, 0],
+  [0, -1],
+] as const;
+
+/** The archetype of an account. */
+export function archetypeOf(owner: string): Archetype {
+  return ARCHETYPES[hash53(`${owner}:geography`) % ARCHETYPES.length]!;
+}
+
+export function geographyFor(
+  owner: string,
+  grid: StreetGrid,
+  archetype = archetypeOf(owner),
+): Geography {
+  const h = (salt: string, n: number) => hash53(`${owner}:geo:${salt}`) % n;
+  const none = () => 0;
+  let water: (x: number, y: number) => WaterKind | null = () => null;
+  let band: RiverBand | null = null;
+  let woods = 0;
+  let farms = 0.45;
+  let highland: (x: number, y: number) => number = none;
+
+  /** Sea beyond a ragged coast `near` tiles from the center on `side`, with a bay. */
+  const sea = (side: number, near: number) => {
+    const [dx, dy] = DIRS[side]!;
+    const bayAt = (h(`bay-at:${side}`, 2) ? 1 : -1) * (6 + h(`bay-off:${side}`, 10));
+    const bayDepth = 4 + h(`bay-depth:${side}`, 5);
+    const bayWidth = 4 + h(`bay-width:${side}`, 4);
+    const coastLine = fractalField(`${owner}:coast:${side}`, 14);
+    const shore = noiseField(`${owner}:shore:${side}`, 3);
+    const island = fractalField(`${owner}:island:${side}`, 11);
+    return (x: number, y: number): boolean => {
+      const along = x * dx + y * dy;
+      const t = dx !== 0 ? y : x;
+      const coast =
+        near +
+        (coastLine(t, 0) * 2 - 1) * 4 -
+        bayDepth * Math.exp(-(((t - bayAt) / bayWidth) ** 2)) +
+        (shore(x, y) - 0.5) * 2;
+      if (along <= coast) return false;
+      // Wooded islands out in the bay.
+      return !(along > coast + 7 && island(x, y) > 0.74);
+    };
+  };
+
+  /** Lakes: blobs of water with ragged shores, away from the center. */
+  const lakes = (count: number, minR: number, maxR: number, minD: number, maxD: number) => {
+    const list = Array.from({ length: count }, (_, i) => {
+      const angle = (h(`lake-a:${i}`, 360) * Math.PI) / 180;
+      const dist = minD + h(`lake-d:${i}`, maxD - minD + 1);
+      const r = minR + h(`lake-r:${i}`, maxR - minR + 1);
+      const shoreline = fractalField(`${owner}:lake:${i}`, 4);
+      return { cx: Math.cos(angle) * dist, cy: Math.sin(angle) * dist, r, shoreline };
+    });
+    return (x: number, y: number): boolean =>
+      list.some(({ cx, cy, r, shoreline }) => {
+        const d = Math.hypot((x - cx) * 0.9, y - cy);
+        if (d > r + 3) return false;
+        return d < r * (0.75 + 0.5 * shoreline(x, y));
+      });
+  };
+
+  /**
+   * A river along `axis`, straight through town in the grid row or column `index`
+   * (its streets become the embankments), meandering once it leaves town.
+   */
+  const river = (axis: "x" | "y", index: number, town: number) => {
+    const across = axis === "x" ? "y" : "x";
+    const lo = grid.start(across, index);
+    const hi = lo + grid.span(across, index) - 1;
+    band = { axis, lo, hi };
+    const middle = (lo + hi) / 2;
+    const room = (hi - lo + 1) / 2;
+    // In town the river bends gently inside its band, leaving green banks that
+    // widen and narrow; out of town it meanders freely.
+    const widest = Math.max(1.2, room - 0.9);
+    const inTownWidth = fractalField(`${owner}:width`, 7);
+    const outWidth = fractalField(`${owner}:width`, 8);
+    const meander = fractalField(`${owner}:meander`, 9);
+    return (x: number, y: number): boolean => {
+      const t = axis === "x" ? x : y;
+      const c = axis === "x" ? y : x;
+      const out = Math.max(0, Math.abs(t) - town);
+      // In town the channel narrows and widens and drifts from bank to bank, so
+      // the green embankments between it and the streets come and go.
+      const inTown = 1.1 + inTownWidth(t, 0) * (widest - 1.1);
+      const half = out > 0 ? Math.max(1 + outWidth(t, 0) * 1.5, inTown - out / 4) : inTown;
+      const swing = Math.max(room - 0.6 - half, 0) + Math.min(7, out / 3);
+      const centre = middle + (meander(t, 0) * 2 - 1) * swing;
+      return Math.abs(c - centre) <= half;
+    };
+  };
+
+  const side = h("side", 4);
+  const axis = h("axis", 2) ? "x" : "y";
+  // Rows 0 and 1 hold the main street; a river runs a block or two away from it.
+  const riverIndex = axis === "x" ? [2, -1, 3, -2][h("row", 4)]! : [1, -1, 2, -2][h("row", 4)]!;
+
+  switch (archetype) {
+    case "coast": {
+      const s = sea(side, 9 + h("near", 5));
+      const l = lakes(1, 2, 4, 16, 24);
+      water = (x, y) => (s(x, y) ? "sea" : l(x, y) ? "lake" : null);
+      farms = 0.35;
+      break;
+    }
+    case "cape": {
+      const a = sea(side, 8 + h("near", 4));
+      const b = sea((side + 1) % 4, 11 + h("near2", 5));
+      water = (x, y) => (a(x, y) || b(x, y) ? "sea" : null);
+      woods = 0.04;
+      farms = 0.25;
+      break;
+    }
+    case "river": {
+      const r = river(axis, riverIndex, 14);
+      const l = lakes(1, 3, 5, 18, 26);
+      water = (x, y) => (r(x, y) ? "river" : l(x, y) ? "lake" : null);
+      farms = 0.5;
+      break;
+    }
+    case "lakes": {
+      const l = lakes(4, 3, 7, 10, 26);
+      water = (x, y) => (l(x, y) ? "lake" : null);
+      woods = 0.06;
+      farms = 0.3;
+      break;
+    }
+    case "forest": {
+      const l = lakes(2, 2, 4, 12, 22);
+      water = (x, y) => (l(x, y) ? "lake" : null);
+      woods = 0.16;
+      farms = 0.12;
+      break;
+    }
+    case "plains": {
+      // Open farmland with a small river winding past, well out of town.
+      const offset = (h("plains-river", 2) ? 1 : -1) * (16 + h("plains-off", 6));
+      const brook = fractalField(`${owner}:brook`, 12);
+      water = (x, y) => {
+        const t = axis === "x" ? x : y;
+        const c = axis === "x" ? y : x;
+        const centre = offset + (brook(t, 0) * 2 - 1) * 6;
+        return Math.abs(c - centre) <= 1 ? "river" : null;
+      };
+      woods = -0.06;
+      farms = 0.72;
+      break;
+    }
+    case "valley": {
+      // A river down the valley floor, rocky pine-clad highland on both sides.
+      const r = river(axis, riverIndex, 12);
+      water = (x, y) => (r(x, y) ? "river" : null);
+      woods = 0.04;
+      farms = 0.3;
+      const rise = 12 + h("rise", 5);
+      const ridge = fractalField(`${owner}:ridge`, 9);
+      highland = (x, y) => {
+        const c = axis === "x" ? y : x;
+        const t = axis === "x" ? x : y;
+        const edge = rise + (ridge(t, 0) * 2 - 1) * 4;
+        return Math.max(0, Math.min(1, (Math.abs(c) - edge) / 6));
+      };
+      break;
+    }
+  }
+
+  // The center block and the block across the main street are always dry land:
+  // the first buildings stand there whatever the geography.
+  const keep = [grid.rect({ x: 0, y: 0 }), grid.rect({ x: 0, y: 1 })];
+  const dry = (x: number, y: number) =>
+    keep.some((r) => x >= r.x - 1 && x <= r.x + r.w && y >= r.y - 1 && y <= r.y + r.h);
+  const cache = new Map<number, WaterKind | null>();
+  return {
+    archetype,
+    band,
+    woods,
+    farms,
+    highland,
+    water(x, y) {
+      const k = (x + 4096) * 8192 + (y + 4096);
+      let v = cache.get(k);
+      if (v === undefined) {
+        v = dry(x, y) ? null : water(x, y);
+        cache.set(k, v);
+      }
+      return v;
+    },
+  };
+}

@@ -1,6 +1,10 @@
 // Ground, road and vegetation art (ART_DIRECTION.md §10). Run: pnpm art
 import { join } from "node:path";
-import { DECORATION_VARIANT_COUNT, GROUND_VARIANT_COUNT } from "../../src/core/assets";
+import {
+  DECORATION_VARIANT_COUNT,
+  GROUND_VARIANT_COUNT,
+  WATER_SHAPE_COUNT,
+} from "../../src/core/assets";
 import {
   COLORS,
   CREDITS,
@@ -17,7 +21,7 @@ import { type Material, box, cylinder, dome, render } from "./solids";
 const W = 32;
 const H = 16;
 
-type GroundArt = "grass" | "meadow" | "forest" | "sand" | "field" | "rocks" | "pavement";
+type GroundArt = "grass" | "meadow" | "forest" | "dirt" | "sand" | "field" | "rocks" | "pavement";
 
 /** Paving slabs: joints on the 2:1 grid repeat every half tile, so they line up across tiles. */
 function pavement(variant: number): Canvas {
@@ -69,9 +73,11 @@ const LAND = {
     [166, 162, 150],
     [202, 198, 186],
   ],
-  water: [62, 116, 172],
-  shallow: [92, 152, 184],
-  wave: [128, 182, 212],
+  water: [50, 118, 150],
+  shallow: [92, 168, 172],
+  wave: [150, 204, 212],
+  wetSand: [172, 158, 116],
+  dirt: [146, 112, 76],
   crops: [
     [
       [112, 84, 52],
@@ -159,6 +165,25 @@ function land(kind: GroundArt, variant: number): Canvas {
       c.set(x, y, hex(leaf));
       c.set(x + 1, y, hex(scale(leaf, 0.9)));
     }
+  } else if (kind === "dirt") {
+    // Bare earth: worn tracks and yards, with pebbles and a few tufts at the edge.
+    eachDiamondPixel(W2, (x, y) => {
+      const v = smooth(seed, x, y, 5);
+      c.set(x, y, hex(scale(LAND.dirt, 0.92 + v * 0.14)));
+    });
+    for (let i = 0; i < 14; i++) {
+      const x = 3 + Math.floor(n("pebble-x", i) * (W2 - 6));
+      const y = 2 + Math.floor(n("pebble-y", i) * (H2 - 4));
+      c.paint(x, y, hex(scale(LAND.dirt, i % 3 ? 0.8 : 1.18)));
+    }
+    for (let i = 0; i < 6; i++) {
+      const x = 3 + Math.floor(n("tuft-x", i) * (W2 - 6));
+      const y = 2 + Math.floor(n("tuft-y", i) * (H2 - 4));
+      if (c.opaque(x, y - 1)) {
+        c.set(x, y, hex(scale(LAND.grass, 0.85)));
+        c.set(x, y - 1, hex(LAND.grass));
+      }
+    }
   } else if (kind === "sand") {
     eachDiamondPixel(W2, (x, y) => {
       const v = smooth(seed, x, y, 6);
@@ -206,43 +231,66 @@ function land(kind: GroundArt, variant: number): Canvas {
 }
 
 /**
- * One water shape at high detail. Sides without water get the shore: grass, a
- * sandy rim, then light shallows fading into the body, which carries a few
- * soft ripples. Mask bits as for roads.
+ * One water shape at high detail. Sides without water get the shore: a thin
+ * sandy rim, wet sand, then clear shallows that deepen into the body, with soft
+ * ripples. Where two land sides meet, the shore curves round instead of making
+ * a square corner, so coasts and banks read as natural lines. Mask bits as for
+ * roads: 1 = +x, 2 = +y, 4 = -x, 8 = -y.
  */
 function water2(mask: number): Canvas {
   const c = new Canvas(W2, H2);
-  const has = (side: number) => (mask & (1 << side)) !== 0;
+  const land = (side: number) => (mask & (1 << side)) === 0;
+  const R = 0.42;
   const open = new Set<number>();
-  eachDiamondPixel(W2, (x, y, { top, bottom }) => {
-    const right = x >= W2 / 2;
-    const shore = (side: number, d: number) => (has(side) ? Infinity : d);
-    const d = Math.min(shore(right ? 3 : 2, y - top), shore(right ? 0 : 1, bottom - y));
-    const v = smooth(`water:${mask}`, x, y, 10);
+  eachDiamondPixel(W2, (x, y) => {
+    // Position in the tile: u along +x, v along +y, both 0..1.
+    const a = (x + 0.5 - W2 / 2) / (W2 / 2);
+    const b = (y + 0.5) / (H2 / 2);
+    const u = (a + b) / 2;
+    const v = (b - a) / 2;
+    const side = [1 - u, 1 - v, u, v];
+    let d = Infinity;
+    for (let s = 0; s < 4; s++) if (land(s)) d = Math.min(d, side[s]!);
+    for (let s = 0; s < 4; s++) {
+      const t = (s + 1) % 4;
+      if (land(s) && land(t) && side[s]! < R && side[t]! < R)
+        d = Math.min(d, R - Math.hypot(R - side[s]!, R - side[t]!));
+    }
+    // Inner corners: land on a diagonal only, a small rounded cape of shore.
+    const corners: [number, number][] = [
+      [1, 1],
+      [0, 1],
+      [0, 0],
+      [1, 0],
+    ];
+    corners.forEach(([cu, cv], i) => {
+      if (mask & (16 << i)) d = Math.min(d, Math.hypot(u - cu, v - cv) - 0.3);
+    });
+    const ripple = smooth(`water:${mask & 15}`, x, y, 12);
     let color: Rgb;
-    if (d <= 1) color = scale(LAND.grass, 0.92);
-    else if (d <= 3) color = scale(LAND.sand, d === 2 ? 0.92 : 1);
-    else if (d <= 8) color = mix(LAND.shallow, LAND.water, (d - 4) / 5);
+    if (d < 0.02) color = LAND.sand;
+    else if (d < 0.07) color = LAND.wetSand;
+    else if (d < 0.36) color = mix(LAND.shallow, LAND.water, ((d - 0.07) / 0.29) ** 0.8);
     else {
-      color = scale(LAND.water, 0.96 + v * 0.08);
+      color = scale(LAND.water, 0.97 + ripple * 0.06);
       open.add(y * W2 + x);
     }
     c.set(x, y, hex(color));
   });
-  // Ripples: short light strokes along the 2:1 axis, well inside the tile.
-  for (let i = 0; i < 3; i++) {
-    const x = 18 + Math.floor(noise("ripple-x", mask, i) * 24);
-    const y = 9 + Math.floor(noise("ripple-y", mask, i) * 12);
+  // Ripples: two short, faint strokes along the 2:1 axis, inside open water.
+  for (let i = 0; i < 2; i++) {
+    const x = 16 + Math.floor(noise("ripple-x", mask & 15, i) * 28);
+    const y = 9 + Math.floor(noise("ripple-y", mask & 15, i) * 12);
     for (let k = 0; k < 6; k++) {
       const [px, py] = [x + k, y + Math.floor(k / 2)];
-      if (open.has(py * W2 + px)) c.set(px, py, hex(LAND.wave));
+      if (open.has(py * W2 + px)) c.set(px, py, hex(mix(LAND.water, LAND.wave, k % 5 ? 0.6 : 0.3)));
     }
   }
   return c;
 }
 
 /** Flower beds and tall grass at high detail: low plants that stay inside their tile. */
-function lowPlants(kind: "flowers" | "weeds", variant: number): Canvas {
+function lowPlants(kind: "flowers" | "weeds" | "reeds", variant: number): Canvas {
   const c = new Canvas(W2, H2);
   const seed = `low:${kind}:${variant}`;
   const n = (...p: (string | number)[]) => noise(seed, ...p);
@@ -282,6 +330,24 @@ function lowPlants(kind: "flowers" | "weeds", variant: number): Canvas {
       c.set(x, y - 1, hex(petal));
       c.set(x - 1, y - 1, hex(scale(petal, 0.85)));
       c.set(x, y - 2, hex(mix(petal, [255, 255, 255], 0.35)));
+    }
+  } else if (kind === "reeds") {
+    // Reeds on a bank: clumps of tall stalks, some with a brown cattail head.
+    for (const i of order(7)) {
+      const [x, y] = at(i);
+      for (let b = 0; b < 5; b++) {
+        const h = 7 + Math.floor(n("h", i, b) * 8);
+        const lean = (b - 2) * 0.5;
+        for (let j = 0; j < h; j++) {
+          const t = j / h;
+          const color: Rgb = t > 0.75 ? [150, 168, 84] : t > 0.35 ? [104, 142, 58] : [70, 104, 44];
+          c.set(x + Math.round(lean * t * 2), y - j, hex(color));
+        }
+        if (b % 2 === 0 && n("head", i, b) < 0.5) {
+          const hx = x + Math.round(lean * 2);
+          for (let j = h - 4; j < h - 1; j++) c.set(hx, y - j, hex([110, 72, 44]));
+        }
+      }
     }
   } else {
     for (const i of order(9)) {
@@ -346,7 +412,7 @@ function hedge(variant: number): Canvas {
  * without a neighbor get a sidewalk and a curb; lane dashes run toward the others
  * and line up across tiles (dashes sit at tile edges, gaps at tile centers).
  */
-function road(mask: number): Canvas {
+function road(mask: number, bridge = false): Canvas {
   const c = new Canvas(W, H);
   const has = (side: number) => (mask & (1 << side)) !== 0;
   const [, asphalt, speck] = RAMPS.asphalt;
@@ -359,6 +425,8 @@ function road(mask: number): Canvas {
     const bottomSide = right ? 0 : 1;
     const d = edge(topSide, fromTop) ? fromTop : edge(bottomSide, fromBottom) ? fromBottom : -1;
     if (d === -1) c.set(x, y, noise("road", x, y) < 0.08 ? speck : asphalt);
+    // A bridge has a stone parapet where a road has its sidewalk.
+    else if (bridge) c.set(x, y, ["3e3546", "7f708a", "c7dcd0"][d]!);
     else if (d === 2) c.set(x, y, COLORS.curb);
     else c.set(x, y, (x + y) % 6 === 0 ? COLORS.sidewalkJoint : COLORS.sidewalk);
   });
@@ -461,9 +529,18 @@ function prop(kind: string, variant: number): Canvas {
 }
 
 const root = "assets";
-// Dirt comes from a third-party tile (pnpm import-assets). Natural ground is
-// drawn at high detail; paving stays at the roads' density so they meet cleanly.
-for (const kind of ["grass", "meadow", "forest", "sand", "field", "rocks", "pavement"] as const) {
+// Natural ground is drawn at high detail; paving stays at the roads' density so
+// they meet cleanly.
+for (const kind of [
+  "grass",
+  "meadow",
+  "forest",
+  "dirt",
+  "sand",
+  "field",
+  "rocks",
+  "pavement",
+] as const) {
   const files: Record<string, Canvas> = {};
   const dense = kind !== "pavement";
   for (let v = 0; v < GROUND_VARIANT_COUNT; v++)
@@ -485,7 +562,16 @@ for (const kind of ["grass", "meadow", "forest", "sand", "field", "rocks", "pave
 }
 {
   const files: Record<string, Canvas> = {};
-  for (let mask = 0; mask < 16; mask++) files[`mask-${mask}.png`] = water2(mask);
+  for (let mask = 0; mask < 16; mask++) files[`mask-${mask}.png`] = road(mask, true);
+  writeFolder({
+    dir: join(root, "roads", "bridge"),
+    manifest: { id: "bridge", kind: "road", ...CREDITS },
+    files,
+  });
+}
+{
+  const files: Record<string, Canvas> = {};
+  for (let mask = 0; mask < WATER_SHAPE_COUNT; mask++) files[`mask-${mask}.png`] = water2(mask);
   writeFolder({
     dir: join(root, "water", "water"),
     manifest: { id: "water", kind: "water", ...CREDITS, density: D },
@@ -493,9 +579,9 @@ for (const kind of ["grass", "meadow", "forest", "sand", "field", "rocks", "pave
   });
 }
 // Trees and bushes are imported at high detail (pnpm import-assets, nature.ts).
-for (const kind of ["flowers", "weeds", "hedge", "fountain", "bench", "lamp"]) {
+for (const kind of ["flowers", "weeds", "reeds", "hedge", "fountain", "bench", "lamp"]) {
   const files: Record<string, Canvas> = {};
-  const low = kind === "flowers" || kind === "weeds";
+  const low = kind === "flowers" || kind === "weeds" || kind === "reeds";
   const dense = low || kind === "hedge";
   for (let v = 0; v < DECORATION_VARIANT_COUNT; v++)
     files[`variant-${v}.png`] = low

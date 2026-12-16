@@ -9,6 +9,7 @@ export class AtlasTextures {
   private readonly manifests;
   private readonly textures = new Map<string, Texture>();
   private readonly masks = new Map<string, HitMask>();
+  private readonly patterns = new Map<string, { texture: Texture; density: number }>();
 
   constructor(private readonly assets: LoadedAssets) {
     this.manifests = new Map(assets.packed.buildings.map((m) => [m.id, m]));
@@ -40,6 +41,51 @@ export class AtlasTextures {
   /** Sprite pixels per world pixel of a key's texture: 2 for high-detail art. */
   density(textureKey: string): number {
     return this.frame(textureKey)?.density ?? 1;
+  }
+
+  /**
+   * A texture that repeats a ground tile seamlessly: the tile's diamond in the
+   * middle and its four neighbours' quarters in the corners, one tile step
+   * (`width × height` sprite pixels) per repeat. For the land beyond the map.
+   */
+  pattern(textureKey: string): { texture: Texture; density: number } | undefined {
+    const cached = this.patterns.get(textureKey);
+    if (cached) return cached;
+    const frame = this.frame(textureKey);
+    const atlas = frame && this.assets.atlases[frame.page ?? 0];
+    if (!frame || !atlas) return undefined;
+    const { x, y, width, height } = frame;
+    const tile = document.createElement("canvas");
+    tile.width = width;
+    tile.height = height;
+    const pixels = new ImageData(width, height);
+    for (let row = 0; row < height; row++)
+      pixels.data.set(
+        atlas.data.subarray(
+          ((y + row) * atlas.width + x) * 4,
+          ((y + row) * atlas.width + x + width) * 4,
+        ),
+        row * width * 4,
+      );
+    tile.getContext("2d")!.putImageData(pixels, 0, 0);
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d")!;
+    for (const [dx, dy] of [
+      [0, 0],
+      [-width / 2, -height / 2],
+      [width / 2, -height / 2],
+      [-width / 2, height / 2],
+      [width / 2, height / 2],
+    ] as const)
+      ctx.drawImage(tile, dx, dy);
+    const texture = Texture.from(canvas);
+    texture.source.scaleMode = "nearest";
+    texture.source.addressMode = "repeat";
+    const made = { texture, density: frame.density ?? 1 };
+    this.patterns.set(textureKey, made);
+    return made;
   }
 
   /**
@@ -85,6 +131,8 @@ export class AtlasTextures {
   destroy() {
     for (const texture of this.textures.values()) texture.destroy();
     this.textures.clear();
+    for (const { texture } of this.patterns.values()) texture.destroy(true);
+    this.patterns.clear();
     for (const texture of this.sources) texture.destroy(true);
   }
 

@@ -25,7 +25,9 @@ import { StreetGrid } from "./grid";
 import { sortRepos } from "./order";
 import { MAIN_STREET_BLOCK, packBuildings } from "./packing";
 import { isParkBlock, parkBlock } from "./parks";
-import { fieldVariant, landAt, landscapeMargin, outsideOutline, riverTiles } from "./landscape";
+import { geographyFor } from "./geography";
+import { type Land, Parcels, type Shore, landAt, landscapeMargin } from "./landscape";
+import { blockAt } from "./spiral";
 import {
   GROUND_MARGIN,
   connectRoads,
@@ -52,6 +54,22 @@ const MODEL_RADIUS = 3;
  * repeated within this many tiles while any other model fits.
  */
 const LANDMARK_RADIUS = 14;
+/** Ground under each kind of countryside. */
+const LAND_GROUND: Record<Land, GroundKind> = {
+  forest: "forest",
+  highland: "forest",
+  clearing: "meadow",
+  meadow: "meadow",
+  lake: "water",
+  sand: "sand",
+  rocks: "rocks",
+  field: "field",
+  track: "dirt",
+  hedgerow: "grass",
+  bank: "grass",
+  grass: "grass",
+};
+
 /** Downtown pavement reaches this many tiles from a building, within its block. */
 const PAVED_REACH = 2;
 
@@ -102,10 +120,26 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
       })),
   ].sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const parts = groups.flatMap((g) => g.parts);
+  const key = (x: number, y: number) => `${x},${y}`;
+  // The city grows around the water: a block whose lot or streets would stand in
+  // the sea, a lake or the river is left to nature.
+  const geo = geographyFor(owner, grid);
+  const wetBlocks = new Map<number, boolean>();
+  const wet = (k: number) => {
+    let w = wetBlocks.get(k);
+    if (w === undefined) {
+      const r = grid.rect(blockAt(k));
+      w = false;
+      for (let x = r.x - 1; x <= r.x + r.w && !w; x++)
+        for (let y = r.y - 1; y <= r.y + r.h && !w; y++) if (geo.water(x, y)) w = true;
+      wetBlocks.set(k, w);
+    }
+    return w;
+  };
   const { placements, blocks } = packBuildings(
     grid,
     parts.map((p) => ({ footprint: p.traits.footprint, gap: p.gap })),
-    (k) => isParkBlock(owner, k),
+    (k) => isParkBlock(owner, k) || wet(k),
   );
 
   // Zones: the inner third of the built rings is the core, the next third
@@ -181,7 +215,7 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
     ...used.filter((b) => b.index !== MAIN_STREET_BLOCK).map((b) => b.index),
   );
   const parks = blocks
-    .filter((b) => b.index < last && isParkBlock(owner, b.index))
+    .filter((b) => b.index < last && isParkBlock(owner, b.index) && !wet(b.index))
     .map((b) => ({ rect: b.rect, layout: parkBlock(owner, b.rect, b.index) }));
   const sides = [0, 1, 2, 3] as const;
   const pieces = [
@@ -194,6 +228,29 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
   const edges = [...used.map((b) => b.rect), ...parks.map((p) => p.rect)].flatMap((r) =>
     sides.flatMap((s) => roadAlong(r, s)),
   );
+  // Streets cross the river on bridges: where a street reaches both banks, every
+  // few blocks, and anywhere the network needs one to join up.
+  const band = geo.band;
+  if (band) {
+    const along = band.axis;
+    const ends = new Set(pieces.map((t) => key(t.x, t.y)));
+    const tile = (a: number, c: number) => (along === "x" ? { x: a, y: c } : { x: c, y: a });
+    let lastBridge = -Infinity;
+    const streets: number[] = [];
+    for (const r of [...used.map((b) => b.rect), ...parks.map((p) => p.rect)])
+      streets.push(r[along] - 1, r[along] + (along === "x" ? r.w : r.h));
+    for (const a of [...new Set(streets)].sort((p, q) => Math.abs(p) - Math.abs(q) || p - q)) {
+      const deck = [];
+      for (let c = band.lo; c <= band.hi; c++) deck.push(tile(a, c));
+      edges.push(...deck);
+      const lo = tile(a, band.lo - 1);
+      const hi = tile(a, band.hi + 1);
+      if (!ends.has(key(lo.x, lo.y)) || !ends.has(key(hi.x, hi.y))) continue;
+      if (Math.abs(a - lastBridge) < 10) continue;
+      lastBridge = a;
+      pieces.push(...deck);
+    }
+  }
   const roads = uniqueRoads(connectRoads(pieces, edges));
 
   // Bounds: everything built, plus a margin of countryside.
@@ -211,16 +268,7 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
     xs.length === 0
       ? 0
       : Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
-  const margin = Math.max(village ? GROUND_MARGIN + 1 : GROUND_MARGIN, landscapeMargin(span));
-  const builtExtent =
-    xs.length === 0
-      ? { minX: 0, minY: 0, maxX: 0, maxY: 0 }
-      : {
-          minX: Math.min(...xs),
-          minY: Math.min(...ys),
-          maxX: Math.max(...xs),
-          maxY: Math.max(...ys),
-        };
+  const margin = Math.max(GROUND_MARGIN, landscapeMargin(span));
   const bounds =
     xs.length === 0
       ? { minX: -margin, minY: -margin, maxX: margin - 1, maxY: margin - 1 }
@@ -234,7 +282,6 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
   // Ground kinds and the tiles nothing stands on.
   const kinds = new Map<string, GroundKind>();
   const blocked = new Set<string>();
-  const key = (x: number, y: number) => `${x},${y}`;
   for (const r of roads) blocked.add(key(r.x, r.y));
   for (const b of buildings)
     for (let dx = 0; dx < b.footprint; dx++)
@@ -282,22 +329,46 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
   const meadows: NonNullable<Parameters<typeof inMeadow>[3]> = new Map();
   const free: Parameters<typeof decorateFree>[1][number][] = [];
   const variants = new Map<string, number>();
-  const outside = new Set<string>();
-  // A river runs past the city on one side, well clear of anything built.
-  const river = riverTiles(
-    owner,
-    bounds,
-    builtExtent,
-    (x, y) => (distance.get(key(x, y)) ?? 0) >= 3,
-  );
+  // Natural water, and how far each land tile is from it (up to three steps).
+  const shores = new Map<string, Shore>();
+  const queue: [number, number][] = [];
+  for (let y = bounds.minY; y <= bounds.maxY; y++)
+    for (let x = bounds.minX; x <= bounds.maxX; x++) {
+      const w = geo.water(x, y);
+      if (!w) continue;
+      const k = key(x, y);
+      if (!kinds.has(k)) kinds.set(k, "water");
+      shores.set(k, { kind: w, d: 0 });
+      queue.push([x, y]);
+    }
+  for (let i = 0; i < queue.length; i++) {
+    const [x, y] = queue[i]!;
+    const here = shores.get(key(x, y))!;
+    if (here.d >= 3) continue;
+    for (const [nx, ny] of [
+      [x + 1, y],
+      [x - 1, y],
+      [x, y + 1],
+      [x, y - 1],
+    ] as const) {
+      const n = key(nx, ny);
+      if (
+        shores.has(n) ||
+        nx < bounds.minX ||
+        nx > bounds.maxX ||
+        ny < bounds.minY ||
+        ny > bounds.maxY
+      )
+        continue;
+      shores.set(n, { kind: here.kind, d: here.d + 1 });
+      queue.push([nx, ny]);
+    }
+  }
+  const parcels = new Parcels(owner);
 
   for (let y = bounds.minY; y <= bounds.maxY; y++) {
     for (let x = bounds.minX; x <= bounds.maxX; x++) {
       const k = key(x, y);
-      if (outsideOutline(owner, x, y, bounds)) {
-        outside.add(k);
-        continue;
-      }
       if (blocked.has(k) || inPark.has(k) || kinds.get(k) === "water") continue;
       const garden = gardens.has(k);
       if (downtown.has(k) && kinds.get(k) !== "dirt") {
@@ -306,15 +377,16 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
         continue;
       }
       const d = distance.get(k) ?? 0;
-      // Out of town the land follows the landscape: woods, clearings, lakes, fields.
-      if (!inBlock.has(k) && !garden && !kinds.has(k) && d >= 2) {
-        const land = river.has(k) ? "lake" : landAt(owner, x, y, d);
-        if (land === "lake") {
-          kinds.set(k, "water");
-          continue;
+      // Out of town the land follows the landscape: shores, woods, farms, rocks.
+      const shore = shores.get(k) ?? null;
+      if (!inBlock.has(k) && !garden && !kinds.has(k) && (d >= 2 || (d >= 1 && shore))) {
+        const rim = Math.min(x - bounds.minX, bounds.maxX - x, y - bounds.minY, bounds.maxY - y);
+        const land = landAt(owner, x, y, d, geo, shore, parcels, rim);
+        kinds.set(k, LAND_GROUND[land]);
+        if (land === "field") {
+          const p = parcels.at(x, y);
+          variants.set(k, parcels.crop(p.col, p.row, GROUND_VARIANT_COUNT));
         }
-        kinds.set(k, land === "clearing" ? "meadow" : land === "forest" ? "forest" : land);
-        if (land === "field") variants.set(k, fieldVariant(owner, x, y, GROUND_VARIANT_COUNT));
         free.push({ x, y, garden, dirt: false, density: 0, wild: 0, land, edge: d <= 5 });
         continue;
       }
@@ -331,7 +403,7 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
     }
   }
   const decorations = [...parkDecorations, ...decorateFree(owner, free)];
-  const ground = fillGround(owner, bounds, kinds, variants, outside);
+  const ground = fillGround(owner, bounds, kinds, variants);
 
   return {
     generatorVersion: GENERATOR_VERSION,

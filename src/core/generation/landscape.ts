@@ -1,42 +1,45 @@
 import { hash53 } from "@/core/random";
+import type { Geography, WaterKind } from "./geography";
+import { StreetGrid } from "./grid";
 
-// The countryside around a city: woods with ragged edges and clearings, lakes, a
-// river, fields and rocky ground, all from position hashes so it never depends
-// on repository order (ADR 0001).
+// The countryside around a city: woods with ragged edges and clearings, shores,
+// farm parcels and rocky ground, all from position hashes so it never depends
+// on repository order (ADR 0001). Water comes from the geography (geography.ts).
 
-type Bounds = { minX: number; minY: number; maxX: number; maxY: number };
+/** A noise field over the world: a function of the tile position. */
+export type Field = (x: number, y: number) => number;
 
 /** Smooth value noise in [0, 1): hashed lattice values every `cell` tiles, blended. */
-export function valueNoise(seed: string, x: number, y: number, cell: number): number {
+export function noiseField(seed: string, cell: number): Field {
+  const h = hash53(seed) | 0;
+  return (x, y) => sample(h, x, y, cell);
+}
+
+/** Two octaves of value noise, still in [0, 1). */
+export function fractalField(seed: string, cell: number): Field {
+  const a = hash53(`${seed}:a`) | 0;
+  const b = hash53(`${seed}:b`) | 0;
+  const fine = cell / 2.5;
+  return (x, y) => 0.65 * sample(a, x, y, cell) + 0.35 * sample(b, x, y, fine);
+}
+
+function sample(h: number, x: number, y: number, cell: number): number {
   const fx = x / cell;
   const fy = y / cell;
   const x0 = Math.floor(fx);
   const y0 = Math.floor(fy);
   const sx = smooth(fx - x0);
   const sy = smooth(fy - y0);
-  const h = seedHash(seed);
-  const v = (ix: number, iy: number) => lattice(h, ix, iy);
-  const top = v(x0, y0) * (1 - sx) + v(x0 + 1, y0) * sx;
-  const bottom = v(x0, y0 + 1) * (1 - sx) + v(x0 + 1, y0 + 1) * sx;
+  const top = lattice(h, x0, y0) * (1 - sx) + lattice(h, x0 + 1, y0) * sx;
+  const bottom = lattice(h, x0, y0 + 1) * (1 - sx) + lattice(h, x0 + 1, y0 + 1) * sx;
   return top * (1 - sy) + bottom * sy;
 }
 
 const smooth = (t: number) => t * t * (3 - 2 * t);
 
 // Lattice values come from an integer hash of the seed's hash and the lattice
-// point: the string hash runs once per seed, not once per point, which keeps a
+// point: the string hash runs once per field, not once per point, which keeps a
 // large city's landscape within the generation budget.
-const SEEDS = new Map<string, number>();
-function seedHash(seed: string): number {
-  let h = SEEDS.get(seed);
-  if (h === undefined) {
-    if (SEEDS.size > 1000) SEEDS.clear();
-    h = hash53(seed) | 0;
-    SEEDS.set(seed, h);
-  }
-  return h;
-}
-
 function lattice(seed: number, ix: number, iy: number): number {
   let h = seed ^ Math.imul(ix, 0x27d4eb2d) ^ Math.imul(iy, 0x165667b1);
   h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d);
@@ -45,106 +48,184 @@ function lattice(seed: number, ix: number, iy: number): number {
   return ((h >>> 0) % 1024) / 1024;
 }
 
-/** Two octaves of value noise, still in [0, 1). */
-export function fractal(seed: string, x: number, y: number, cell: number): number {
-  return (
-    0.65 * valueNoise(`${seed}:a`, x, y, cell) + 0.35 * valueNoise(`${seed}:b`, x, y, cell / 2.5)
-  );
-}
-
 /**
- * Margin of countryside around the built area: a village or a town gets a
- * belt of land a few tiles deep, a large city a wider one, so the woods,
- * lakes and fields have room.
+ * Margin of countryside around the built area: wide enough that the land, its
+ * water and its farms fill the view around a town, and wider for a large city.
  */
 export function landscapeMargin(span: number): number {
-  return 6 + Math.min(6, Math.max(2, Math.round(span / 6)));
+  return 12 + Math.min(6, Math.round(span / 8));
+}
+
+export type Land =
+  | "forest"
+  | "highland"
+  | "clearing"
+  | "meadow"
+  | "lake"
+  | "sand"
+  | "rocks"
+  | "field"
+  | "track"
+  | "hedgerow"
+  | "bank"
+  | "grass";
+
+/** The nearest natural water within a few steps of a land tile. */
+export interface Shore {
+  kind: WaterKind;
+  /** Steps to it: 1 for a tile right on the shore. */
+  d: number;
 }
 
 /**
- * The land does not end in a straight line: near the bounds a tile is left out
- * where a noise value says so, giving the map a ragged, wooded outline.
+ * Farm parcels: a grid of rectangles of varied sizes in world space, like the
+ * street grid, so a field is a whole parcel of one crop. The 1-tile lines
+ * between parcels are tracks and hedgerows.
  */
-export function outsideOutline(owner: string, x: number, y: number, bounds: Bounds): boolean {
-  const edge = Math.min(x - bounds.minX, bounds.maxX - x, y - bounds.minY, bounds.maxY - y);
-  if (edge >= 4) return false;
-  return edge < Math.floor(valueNoise(`${owner}:outline`, x, y, 4) * 5);
-}
+export class Parcels {
+  private readonly grid: StreetGrid;
+  private readonly index = {
+    x: new Map<number, [number, boolean]>(),
+    y: new Map<number, [number, boolean]>(),
+  };
 
-/**
- * A river three tiles wide that runs the whole length of the map on one side of
- * the city, meandering, never closer than `clearance` tiles to anything built.
- * `built` holds the extents of the built area.
- */
-export function riverTiles(
-  owner: string,
-  bounds: Bounds,
-  built: Bounds,
-  isClear: (x: number, y: number) => boolean,
-): Set<string> {
-  const tiles = new Set<string>();
-  const side = hash53(`${owner}:river:side`) % 4;
-  // Along x (sides 0 and 2: above or below the city) or along y.
-  const alongX = side % 2 === 0;
-  const room = alongX
-    ? side === 0
-      ? [bounds.minY, built.minY]
-      : [built.maxY, bounds.maxY]
-    : side === 1
-      ? [bounds.minX, built.minX]
-      : [built.maxX, bounds.maxX];
-  const depth = room[1]! - room[0]!;
-  if (depth < 7) return tiles;
-  // Close enough to town to be seen, far enough from the edge of the map.
-  const near = side < 2 ? room[1]! - 6 : room[0]! + 6;
-  const middle = Math.max(room[0]! + 5, Math.min(room[1]! - 5, near));
-  const swing = Math.min(3, Math.max(1, depth / 2 - 4));
-  const [from, to] = alongX ? [bounds.minX, bounds.maxX] : [bounds.minY, bounds.maxY];
-  let prev: number | null = null;
-  for (let t = from; t <= to; t++) {
-    const n = fractal(`${owner}:river`, t, 0, 9) * 2 - 1;
-    const centre = Math.round(middle + n * swing);
-    // Fill the gap from the previous centre so the river stays connected.
-    const lo = prev === null ? centre : Math.min(prev, centre);
-    const hi = prev === null ? centre : Math.max(prev, centre);
-    for (let c = lo - 1; c <= hi + 1; c++) {
-      const [x, y] = alongX ? [t, c] : [c, t];
-      if (isClear(x, y)) tiles.add(`${x},${y}`);
-    }
-    prev = centre;
+  constructor(private readonly owner: string) {
+    this.grid = new StreetGrid(`${owner}:farm`);
   }
-  return tiles;
+
+  /** Column (or row) of a coordinate, and whether it is the line after that parcel. */
+  private find(axis: "x" | "y", v: number): [number, boolean] {
+    const cache = this.index[axis];
+    const hit = cache.get(v);
+    if (hit) return hit;
+    let i = 0;
+    while (v < this.grid.start(axis, i)) i--;
+    while (v > this.grid.start(axis, i) + this.grid.span(axis, i)) i++;
+    const found: [number, boolean] = [i, v === this.grid.start(axis, i) + this.grid.span(axis, i)];
+    cache.set(v, found);
+    return found;
+  }
+
+  at(x: number, y: number) {
+    const [col, lineX] = this.find("x", x);
+    const [row, lineY] = this.find("y", y);
+    const cx = this.grid.start("x", col) + this.grid.span("x", col) / 2;
+    const cy = this.grid.start("y", row) + this.grid.span("y", row) / 2;
+    return { col, row, cx, cy, line: lineX || lineY, lineX, lineY };
+  }
+
+  /** One crop per parcel. */
+  crop(col: number, row: number, count: number): number {
+    return hash53(`${this.owner}:crop:${col},${row}`) % count;
+  }
 }
 
-export type Land = "forest" | "clearing" | "meadow" | "lake" | "sand" | "rocks" | "field" | "grass";
-
 /**
- * What grows on an open tile `distance` steps from anything built. Woods follow
- * a noise field that thickens with distance, so their edges wander and they
- * open into clearings; lakes and rocky patches sit in the countryside; fields
- * lie near town, in patches of one crop.
+ * What grows on an open tile `distance` steps from anything built. Shores get
+ * beaches on the sea and grassy or rocky banks on lakes and rivers; highland is
+ * rock and pine; farmland comes in whole parcels near town (all over the plains);
+ * woods follow a noise field that thickens with distance, with clearings.
  */
-export function landAt(owner: string, x: number, y: number, distance: number): Land {
-  if (distance >= 4 && fractal(`${owner}:lake`, x, y, 11) > 0.69) return "lake";
-  const wood = fractal(`${owner}:wood`, x, y, 8) + Math.min(0.35, (distance - 2) * 0.06);
-  const rocky = fractal(`${owner}:rocks`, x, y, 6);
-  if (distance >= 3 && rocky > 0.78) return "rocks";
+/** The noise fields of one account's countryside, made once per account. */
+interface LandFields {
+  bank: Field;
+  crag: Field;
+  highWood: Field;
+  wood: Field;
+  rocks: Field;
+  farmland: Field;
+  meadow: Field;
+  stand: Field;
+}
+
+const FIELDS = new Map<string, LandFields>();
+function fieldsOf(owner: string): LandFields {
+  let f = FIELDS.get(owner);
+  if (!f) {
+    if (FIELDS.size > 50) FIELDS.clear();
+    f = {
+      bank: noiseField(`${owner}:bank`, 3),
+      crag: fractalField(`${owner}:crag`, 6),
+      highWood: fractalField(`${owner}:wood`, 8),
+      wood: fractalField(`${owner}:wood`, 9),
+      rocks: fractalField(`${owner}:rocks`, 7),
+      farmland: fractalField(`${owner}:farmland`, 18),
+      meadow: fractalField(`${owner}:meadow`, 12),
+      stand: noiseField(`${owner}:stand`, 7),
+    };
+    FIELDS.set(owner, f);
+  }
+  return f;
+}
+
+export function landAt(
+  owner: string,
+  x: number,
+  y: number,
+  distance: number,
+  geo: Geography,
+  shore: Shore | null,
+  parcels: Parcels,
+  rim = Infinity,
+): Land {
+  const f = fieldsOf(owner);
+  if (shore) {
+    const r = f.bank(x, y);
+    if (shore.kind === "sea") {
+      if (shore.d <= 1 || (shore.d === 2 && r > 0.4)) return r > 0.86 ? "rocks" : "sand";
+    } else if (shore.d === 1) {
+      if (r > 0.78) return "rocks";
+      if (shore.kind === "lake" && r < 0.18) return "sand";
+      return "bank";
+    }
+  }
+  const high = geo.highland(x, y);
+  if (high > 0) {
+    const crag = f.crag(x, y) + high * 0.12;
+    if (crag > 0.8) return "rocks";
+    if (f.highWood(x, y) + high * 0.5 - Math.max(0, 8 - rim) * 0.045 > 0.62) return "highland";
+  }
+  // Toward the edge of the map the woods thin out into open grass, raggedly, so
+  // the map meets the open land beyond it without a straight forest edge.
+  const wood =
+    f.wood(x, y) + Math.min(0.18, (distance - 2) * 0.03) + geo.woods - Math.max(0, 8 - rim) * 0.045;
+  // Rocky outcrops: a few clumps, not a scatter of single stones.
+  if (distance >= 4 && f.rocks(x, y) > 0.83) return "rocks";
+  const reach = geo.farms > 0.7 ? 80 : 26;
+  if (distance >= 2 && distance <= reach && wood < 0.8 && rim >= 3) {
+    const p = parcels.at(x, y);
+    // Farms crowd round town, thinning out with distance.
+    const near = Math.max(0, 0.2 - distance * 0.01);
+    const farmed = (cx: number, cy: number) => f.farmland(cx, cy) < geo.farms + near;
+    if (farmed(p.cx, p.cy)) {
+      if (!p.line) return "field";
+      // A line between two farmed parcels is a track or a hedgerow, chosen per
+      // parcel side so they don't run on for miles; at the edge of the farmland
+      // it is open grass.
+      const next = parcels.at(p.lineX ? x + 1 : x, p.lineX ? y : y + 1);
+      if (!farmed(next.cx, next.cy)) return "grass";
+      return hash53(`${owner}:track:${p.lineX ? "x" : "y"}${p.col},${p.row}`) % 4 === 0
+        ? "track"
+        : "hedgerow";
+    }
+  }
   if (wood > 0.72) return "forest";
   if (wood > 0.66) return "clearing";
-  if (distance >= 2 && distance <= 10 && fractal(`${owner}:farm`, x, y, 8) > 0.52) return "field";
   // Large light and dark patches of grass, like sunlit and shaded slopes.
-  return fractal(`${owner}:meadow`, x, y, 12) > 0.55 ? "meadow" : "grass";
-}
-
-/** One crop per field: fields are rectangles of 4 × 3 tiles, each with its own variant. */
-export function fieldVariant(owner: string, x: number, y: number, count: number): number {
-  return hash53(`${owner}:field:${Math.floor(x / 4)},${Math.floor(y / 3)}`) % count;
+  return f.meadow(x, y) > 0.55 ? "meadow" : "grass";
 }
 
 /** The tree that grows on a tile: pines and broadleaf woods in large stands, birches at the edges. */
-export function treeAt(owner: string, x: number, y: number, edge: boolean): string {
+export function treeAt(
+  owner: string,
+  x: number,
+  y: number,
+  edge: boolean,
+  conifer = false,
+): string {
   const roll = hash53(`${owner}:species:${x},${y}`) % 100;
+  if (conifer) return roll < 8 ? "birch" : "pine";
   if (roll < 7) return "autumn";
   if (edge && roll < 35) return "birch";
-  return valueNoise(`${owner}:stand`, x, y, 7) > 0.55 ? "pine" : roll < 20 ? "birch" : "tree";
+  return fieldsOf(owner).stand(x, y) > 0.55 ? "pine" : roll < 20 ? "birch" : "tree";
 }
