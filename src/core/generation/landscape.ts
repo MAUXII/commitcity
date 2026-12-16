@@ -1,4 +1,5 @@
 import { hash53 } from "@/core/random";
+import type { GroundKind } from "@/core/model";
 import type { Geography, WaterKind } from "./geography";
 import { StreetGrid } from "./grid";
 
@@ -72,6 +73,24 @@ export type Land =
   | "quay"
   | "grass";
 
+/** The ground each kind of land is drawn with. */
+export const LAND_GROUND: Record<Land, GroundKind> = {
+  forest: "forest",
+  highland: "forest",
+  clearing: "meadow",
+  meadow: "meadow",
+  lake: "water",
+  sand: "sand",
+  rocks: "rocks",
+  field: "field",
+  track: "dirt",
+  hedgerow: "grass",
+  bank: "grass",
+  beach: "grass",
+  quay: "grass",
+  grass: "grass",
+};
+
 /** The nearest natural water within a few steps of a land tile. */
 export interface Shore {
   kind: WaterKind;
@@ -116,6 +135,16 @@ export class Parcels {
     return { col, row, cx, cy, line: lineX || lineY, lineX, lineY };
   }
 
+  /** The tiles of a parcel inside its lines. */
+  rect(col: number, row: number) {
+    return {
+      x: this.grid.start("x", col),
+      y: this.grid.start("y", row),
+      w: this.grid.span("x", col),
+      h: this.grid.span("y", row),
+    };
+  }
+
   /** One crop per parcel. */
   crop(col: number, row: number, count: number): number {
     return hash53(`${this.owner}:crop:${col},${row}`) % count;
@@ -137,10 +166,12 @@ interface LandFields {
   farmland: Field;
   meadow: Field;
   stand: Field;
+  /** How close the trees of a wood stand: dense stands, open woodland, glades. */
+  canopy: Field;
 }
 
 const FIELDS = new Map<string, LandFields>();
-function fieldsOf(owner: string): LandFields {
+export function fieldsOf(owner: string): LandFields {
   let f = FIELDS.get(owner);
   if (!f) {
     if (FIELDS.size > 50) FIELDS.clear();
@@ -152,6 +183,7 @@ function fieldsOf(owner: string): LandFields {
       farmland: fractalField(`${owner}:farmland`, 18),
       meadow: fractalField(`${owner}:meadow`, 12),
       stand: noiseField(`${owner}:stand`, 7),
+      canopy: fractalField(`${owner}:canopy`, 5),
     };
     FIELDS.set(owner, f);
   }
@@ -223,7 +255,8 @@ export function treeAt(
 ): string {
   const roll = hash53(`${owner}:species:${x},${y}`) % 100;
   if (conifer) return roll < 8 ? "birch" : "pine";
-  if (roll < 7) return "autumn";
+  // A tree turning now and then, not a wood on fire.
+  if (roll < 2) return "autumn";
   if (edge && roll < 35) return "birch";
   return fieldsOf(owner).stand(x, y) > 0.55 ? "pine" : roll < 20 ? "birch" : "tree";
 }

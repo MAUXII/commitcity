@@ -2,7 +2,7 @@
 
 import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import { createCatalog, withPlaceholders } from "@/core/assets";
-import { generateCity } from "@/core/generation";
+import { generateCity, generateOutskirts } from "@/core/generation";
 import { type CityInput, MONTH_PREFIX, type MonthInput, type RepoInput } from "@/core/model";
 import { type Orientation, TILE_32 } from "@/core/view";
 import type { CityRenderer } from "@/renderer/city/CityRenderer";
@@ -67,6 +67,8 @@ export function useCity(input: CityInput, start: CityStart): City {
     [assets],
   );
   const model = useMemo(() => generateCity(input, catalog), [input, catalog]);
+  // The land around the map, so the world does not end at its edge.
+  const surroundings = useMemo(() => generateOutskirts(input.owner, model), [input, model]);
   const repos = useMemo(() => new Map(input.repos.map((r) => [r.id, r])), [input]);
   const months = useMemo(
     () => new Map((input.activity ?? []).map((m) => [`${MONTH_PREFIX}${m.month}`, m])),
@@ -134,13 +136,13 @@ export function useCity(input: CityInput, start: CityStart): City {
     if (!ready || !renderer || assets === undefined) return;
     const rotated = shownModel.current === model;
     shownModel.current = model;
-    renderer.setScene({ model, catalog, orientation, tile: TILE_32, assets });
+    renderer.setScene({ model, surroundings, catalog, orientation, tile: TILE_32, assets });
     // Keep the selection in view: on load from the URL, and after a rotation.
     if (selected && (focusPending.current || rotated)) renderer.focus(selected);
     focusPending.current = false;
     // `selected` is read only to keep it in view.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready, model, orientation, assets, catalog]);
+  }, [ready, model, surroundings, orientation, assets, catalog]);
 
   useEffect(() => {
     if (ready) rendererRef.current?.setSelected(selected);

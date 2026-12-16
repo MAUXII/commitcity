@@ -69,6 +69,8 @@ export interface GroundTile {
   y: number;
   kind: GroundKind;
   variant: number;
+  /** Height above sea level in world pixels; absent when 0 (generation/relief.ts). */
+  h?: number;
 }
 
 export interface Decoration {
@@ -78,6 +80,8 @@ export interface Decoration {
   variant: number;
   /** Repository whose lot the decoration belongs to. */
   repoId: string;
+  /** Side of the square of tiles it stands on, from (x, y); absent for one tile. */
+  size?: number;
 }
 
 export interface Aggregate {

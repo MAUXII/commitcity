@@ -35,6 +35,9 @@ import {
   type NatureSource,
   OPENGFX_TREES,
   PAK128_TREES,
+  PAK128_FARMS,
+  FARMS,
+  cutFarm,
   PLANTS,
   composePlants,
   cutPlant,
@@ -364,6 +367,57 @@ for (const source of SOURCES) {
         license: source.license,
         ids: [...ids],
       });
+}
+
+// Farm buildings at pak128's own detail (nature.ts), on 2 × 2 tiles.
+{
+  const sheets = new Map<string, { img: Img; author: string }>();
+  const sheetOf = (name: string) => {
+    let sheet = sheets.get(name);
+    if (!sheet) {
+      const dat = download(`${PAK128_FARMS.url}${name}.dat`, "").toString("latin1");
+      sheet = {
+        img: readPng(download(`${PAK128_FARMS.url}${name}.png`, "")),
+        author: /^copyright\s*=\s*(.+?)\s*$/im.exec(dat)?.[1] ?? "Simutrans pak128 team",
+      };
+      sheets.set(name, sheet);
+    }
+    return sheet;
+  };
+  const authors = new Set<string>();
+  const ids: string[] = [];
+  for (const [kind, variants] of Object.entries(FARMS)) {
+    const out = join(ROOT, "vegetation", kind);
+    rmSync(out, { recursive: true, force: true });
+    mkdirSync(out, { recursive: true });
+    const kindAuthors = new Set<string>();
+    variants.forEach(({ sheet, cells }, i) => {
+      const { img, author } = sheetOf(sheet);
+      kindAuthors.add(author);
+      authors.add(author);
+      writeFileSync(join(out, `variant-${i}.png`), writePng(cutFarm(img, cells)));
+    });
+    const manifest = {
+      id: kind,
+      kind: "vegetation",
+      authors: [...kindAuthors].sort(),
+      license: PAK128_FARMS.license,
+      aiAssisted: false,
+      source: PAK128_FARMS.page,
+      density: 2,
+      footprint: 2 * variants[0]!.cells.length,
+    };
+    writeFileSync(join(out, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
+    ids.push(`vegetation/${kind}`);
+    console.log(`  vegetation/${kind}`);
+  }
+  imported.push({
+    source: PAK128_FARMS.title,
+    page: PAK128_FARMS.page,
+    authors: [...authors].sort(),
+    license: PAK128_FARMS.license,
+    ids,
+  });
 }
 
 for (const tiles of TILE_SOURCES) {

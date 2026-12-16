@@ -1,9 +1,10 @@
-import { Container, Sprite, Texture } from "pixi.js";
+import { Container, MeshSimple, Sprite, Texture } from "pixi.js";
 import type { AssetCatalog } from "@/core/assets";
 import type { CityModel } from "@/core/model";
 import {
   type Orientation,
   type RenderItem,
+  type Surroundings,
   type TileSize,
   buildRenderList,
   pickAt,
@@ -21,6 +22,8 @@ import { CityTextures } from "./textures";
 
 export interface CityScene {
   model: CityModel;
+  /** Land drawn around the map, if any. */
+  surroundings?: Surroundings;
   catalog: AssetCatalog;
   orientation: Orientation;
   tile: TileSize;
@@ -135,7 +138,7 @@ export class CityRenderer {
     const textures = this.textures;
     textures.setZoom(this.stage.getZoom());
     const { tile } = scene;
-    const list = buildRenderList(scene.model, scene.orientation, tile);
+    const list = buildRenderList(scene.model, scene.orientation, tile, scene.surroundings);
 
     // Ground and roads never change between scenes, so they are drawn into a few
     // chunks of the map that are each cached as one texture: the GPU then draws a
@@ -157,10 +160,13 @@ export class CityRenderer {
     const chunksFor = (item: RenderItem) => {
       const x0 = Math.floor((item.screenX - tile.width / 2 - 1) / CHUNK_WIDTH);
       const x1 = Math.floor((item.screenX + tile.width / 2 + 1) / CHUNK_WIDTH);
-      const y0 = Math.floor((item.screenY - 1) / CHUNK_HEIGHT);
+      const y0 = Math.floor(
+        (item.screenY - Math.max(0, ...(item.corners ?? [0])) - 1) / CHUNK_HEIGHT,
+      );
       const y1 = Math.floor((item.screenY + tile.height + 1) / CHUNK_HEIGHT);
-      const out: Container[] = [];
-      for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) out.push(chunk(`${x},${y}`));
+      const out: [string, Container][] = [];
+      for (let x = x0; x <= x1; x++)
+        for (let y = y0; y <= y1; y++) out.push([`${x},${y}`, chunk(`${x},${y}`)]);
       return out;
     };
     // The land and water at the map's edges run on beyond it.
@@ -171,17 +177,62 @@ export class CityRenderer {
     );
     // Shores are painted over the ground of the tiles near water (shores.ts); a
     // water tile there gets plain grass below, for the land the shore takes.
-    const shores = shorePainter(scene.model, scene.orientation, tile);
+    const around = scene.surroundings;
+    const shores = shorePainter(
+      around
+        ? {
+            bounds: around.bounds,
+            ground: [...scene.model.ground, ...around.ground],
+          }
+        : scene.model,
+      scene.orientation,
+      tile,
+    );
     const inZone = (item: RenderItem) => {
       const p = screenToWorld({ x: item.screenX, y: item.screenY }, tile);
       return shores.zone.has(`${Math.round(p.x)},${Math.round(p.y)}`);
+    };
+    // The land around the map is seen from afar: its chunks keep one texel per
+    // world pixel (a level of detail), which halves their memory. Flat tiles there
+    // are drawn like slopes, reaching a pixel into their neighbours, because
+    // caching at that resolution drops every other texel and would open a seam
+    // at the edges of each diamond.
+    const mapView = viewRect(scene);
+    const near = new Map<string, boolean>();
+    const nearMap = (key: string) => {
+      let n = near.get(key);
+      if (n === undefined) {
+        const [cx, cy] = key.split(",").map(Number) as [number, number];
+        // Chunk corners back to view tiles; near the map if any falls in it, padded.
+        n = [
+          [cx * CHUNK_WIDTH, cy * CHUNK_HEIGHT],
+          [(cx + 1) * CHUNK_WIDTH, cy * CHUNK_HEIGHT],
+          [cx * CHUNK_WIDTH, (cy + 1) * CHUNK_HEIGHT],
+          [(cx + 1) * CHUNK_WIDTH, (cy + 1) * CHUNK_HEIGHT],
+        ].some(([x, y]) => {
+          const p = screenToWorld({ x: x!, y: y! }, tile);
+          return (
+            p.x >= mapView.lo.x - 2 &&
+            p.x <= mapView.hi.x + 2 &&
+            p.y >= mapView.lo.y - 2 &&
+            p.y <= mapView.hi.y + 2
+          );
+        });
+        near.set(key, n);
+      }
+      return n;
     };
     // Every chunk gets its ground first, then its shores, then its roads on top.
     let dense = false;
     const place = (item: RenderItem, key: string) => {
       const density = textures.density(key);
       if (density !== 1) dense = true;
-      for (const target of chunksFor(item)) {
+      for (const [chunkKey, target] of chunksFor(item)) {
+        if (item.corners || (density !== 1 && !nearMap(chunkKey))) {
+          for (const mesh of slopeMesh(textures.texture(key), textures.pattern(key), item, tile))
+            target.addChild(mesh);
+          continue;
+        }
         const sprite = new Sprite(textures.texture(key));
         sprite.scale.set(1 / density);
         sprite.position.set(item.screenX - tile.width / 2, item.screenY);
@@ -220,8 +271,37 @@ export class CityRenderer {
     }
     for (const item of list.roads) place(item, item.textureKey);
     // High-detail ground keeps its detail in the cache: two texels per world pixel.
-    for (const chunk of chunks.values())
-      chunk.cacheAsTexture({ scaleMode: "nearest", resolution: dense ? 2 : 1 });
+    for (const [key, chunk] of chunks) {
+      fixBounds(chunk);
+      chunk.cacheAsTexture({
+        scaleMode: "nearest",
+        resolution: dense && nearMap(key) ? 2 : 1,
+      });
+    }
+    // Trees and bushes of the land around the map, cached in chunks like the
+    // ground: thousands of them cost a few quads. They stand behind the map's own.
+    const farChunks = new Map<string, Container>();
+    for (const item of list.far) {
+      const texture = textures.texture(item.textureKey);
+      const density = textures.density(item.textureKey);
+      const key = `${Math.floor(item.screenX / CHUNK_WIDTH)},${Math.floor(item.screenY / CHUNK_HEIGHT)}`;
+      let c = farChunks.get(key);
+      if (!c) {
+        c = new Container();
+        c.cullable = true;
+        farChunks.set(key, c);
+        this.stage.groundLayer.addChild(c);
+      }
+      const sprite = new Sprite(texture);
+      sprite.scale.set(1 / density);
+      const origin = spriteOrigin(item, texture.width / density, texture.height / density);
+      sprite.position.set(origin.x, origin.y);
+      c.addChild(sprite);
+    }
+    for (const c of farChunks.values()) {
+      fixBounds(c);
+      c.cacheAsTexture({ scaleMode: "nearest", resolution: 1 });
+    }
     this.stage.tileCount = list.ground.length + list.roads.length;
     for (const item of list.objects) {
       const sprite = new Sprite(textures.texture(item.textureKey));
@@ -290,6 +370,17 @@ export class CityRenderer {
   }
 }
 
+/** The map's tiles in view space: a rectangle from `lo` to `hi` (exclusive). */
+function viewRect({ model, orientation }: CityScene) {
+  const { minX, minY, maxX, maxY } = model.bounds;
+  const a = rotatePoint({ x: minX, y: minY }, orientation);
+  const b = rotatePoint({ x: maxX + 1, y: maxY + 1 }, orientation);
+  return {
+    lo: { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y) },
+    hi: { x: Math.max(a.x, b.x), y: Math.max(a.y, b.y) },
+  };
+}
+
 /**
  * Keeps the canvas center over the ground diamond: the center is clamped in view
  * tile space, where the ground is a rectangle, so the city can never leave the view.
@@ -306,4 +397,66 @@ function groundClamp({ model, orientation, tile }: CityScene) {
     const y = Math.min(hi.y, Math.max(lo.y, view.y));
     return x === view.x && y === view.y ? point : worldToScreen({ x, y }, tile);
   };
+}
+
+/**
+ * A chunk's bounds are measured once: the culler then tests one rectangle per
+ * chunk instead of walking its thousand tiles every frame.
+ */
+function fixBounds(chunk: Container) {
+  chunk.boundsArea = chunk.getLocalBounds().rectangle;
+  chunk.cullableChildren = false;
+}
+
+/**
+ * A ground tile on a slope: its diamond with each corner raised to its height,
+ * as two textured triangles (the tile's texture is sampled across them, the way
+ * isometric terrain engines bend a flat tile over a slope). The diamond reaches
+ * one pixel past its edges into the repeating pattern of its own ground, so
+ * neighbouring slopes overlap instead of leaving hairline gaps. Light comes from
+ * the upper left: slopes facing it are brighter, slopes facing away darker.
+ */
+function slopeMesh(
+  texture: Texture,
+  pattern: { texture: Texture; density: number } | undefined,
+  item: RenderItem,
+  tile: TileSize,
+): MeshSimple[] {
+  const [top, right, bottom, left] = item.corners ?? [0, 0, 0, 0];
+  const { screenX: x, screenY: y } = item;
+  const w = tile.width / 2;
+  const h = tile.height / 2;
+  const e = pattern ? 1 : 0;
+  const vertices = new Float32Array([
+    x,
+    y - top - e,
+    x + w + e,
+    y + h - right,
+    x,
+    y + 2 * h - bottom + e,
+    x - w - e,
+    y + h - left,
+  ]);
+  // Mesh uvs are relative to the texture's frame: the diamond's four vertices,
+  // pushed out by the overlap where the pattern repeats.
+  const ex = e / tile.width;
+  const ey = e / tile.height;
+  const uvs = new Float32Array([0.5, -ey, 1 + ex, 0.5, 0.5, 1 + ey, -ex, 0.5]);
+  const indices = new Uint32Array([0, 1, 2, 0, 2, 3]);
+  const source = pattern?.texture ?? texture;
+  const mesh = new MeshSimple({ texture: source, vertices, uvs, indices });
+  // Rise along view x and y, in pixels per tile; light comes from -x and a little -y.
+  const [riseX, riseY] = item.slope ?? [0, 0];
+  const light = 1 + 0.03 * riseX + 0.012 * riseY;
+  if (light <= 1) {
+    if (light === 1) return [mesh];
+    const g = Math.round(255 * Math.max(0.76, light));
+    mesh.tint = (g << 16) | (g << 8) | g;
+    return [mesh];
+  }
+  // Brighter: the same tile again, added on top at a little opacity.
+  const glow = new MeshSimple({ texture: source, vertices, uvs, indices });
+  glow.blendMode = "add";
+  glow.alpha = Math.min(0.25, light - 1);
+  return [mesh, glow];
 }

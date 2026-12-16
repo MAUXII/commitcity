@@ -7,3 +7,4 @@ export * from "./buildings";
 export * from "./surroundings";
 export * from "./city";
 export * from "./invariants";
+export * from "./outskirts";

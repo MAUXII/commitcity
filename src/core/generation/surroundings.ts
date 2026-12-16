@@ -2,7 +2,7 @@ import { DECORATION_VARIANT_COUNT, GROUND_VARIANT_COUNT } from "@/core/assets";
 import type { Building, Decoration, Facing, GroundKind, GroundTile, RoadTile } from "@/core/model";
 import { hash53 } from "@/core/random";
 import type { BlockRect } from "./grid";
-import { type Land, treeAt } from "./landscape";
+import { type Land, fieldsOf, treeAt } from "./landscape";
 
 /** Margin of countryside around the city, in tiles: room for the woods to close in. */
 export const GROUND_MARGIN = 4;
@@ -114,6 +114,11 @@ export function uniqueRoads(tiles: readonly Tile[]): RoadTile[] {
   return [...map.values()].sort((a, b) => a.y - b.y || a.x - b.x);
 }
 
+const KEY_SPAN = 1 << 14;
+const KEY_OFFSET = 1 << 13;
+/** A tile as one small integer, a fast key for maps and sets (|x|, |y| < 8192). */
+export const tileKey = (x: number, y: number) => (x + KEY_OFFSET) * KEY_SPAN + (y + KEY_OFFSET);
+
 /**
  * Ground for every tile in the bounds. The variant comes from a position hash, so
  * ground never depends on repository order.
@@ -121,14 +126,14 @@ export function uniqueRoads(tiles: readonly Tile[]): RoadTile[] {
 export function fillGround(
   owner: string,
   bounds: { minX: number; minY: number; maxX: number; maxY: number },
-  kinds: ReadonlyMap<string, GroundKind>,
-  variants: ReadonlyMap<string, number> = new Map(),
-  outside: ReadonlySet<string> = new Set(),
+  kinds: ReadonlyMap<number, GroundKind>,
+  variants: ReadonlyMap<number, number> = new Map(),
+  outside: ReadonlySet<number> = new Set(),
 ): GroundTile[] {
   const ground: GroundTile[] = [];
   for (let y = bounds.minY; y <= bounds.maxY; y++) {
     for (let x = bounds.minX; x <= bounds.maxX; x++) {
-      const k = at(x, y);
+      const k = tileKey(x, y);
       if (outside.has(k)) continue;
       ground.push({
         x,
@@ -223,7 +228,7 @@ export function wildness(owner: string, x: number, y: number, distance: number):
 
 /** Distance in steps from each tile in the bounds to the nearest built tile. */
 export function distanceFrom(
-  built: ReadonlySet<string>,
+  built: ReadonlySet<number>,
   bounds: { minX: number; minY: number; maxX: number; maxY: number },
 ): (x: number, y: number) => number {
   const cols = bounds.maxX - bounds.minX + 1;
@@ -232,7 +237,8 @@ export function distanceFrom(
   const queue = new Int32Array(cols * rows);
   let tail = 0;
   for (const k of built) {
-    const [x, y] = k.split(",").map(Number) as [number, number];
+    const x = Math.floor(k / KEY_SPAN) - KEY_OFFSET;
+    const y = (k % KEY_SPAN) - KEY_OFFSET;
     if (x < bounds.minX || x > bounds.maxX || y < bounds.minY || y > bounds.maxY) continue;
     const i = (y - bounds.minY) * cols + (x - bounds.minX);
     if (distance[i] === 0) continue;
@@ -279,17 +285,25 @@ export function decorateFree(
     land?: Land;
     /** Near town, where birches mark the edge of the woods. */
     edge?: boolean;
+    /** High on a hill, where conifers grow. */
+    high?: boolean;
   }[],
 ): Decoration[] {
   const decorations: Decoration[] = [];
+  // Woods have an inside and an edge: trees thin out into scrub where they meet
+  // open land, so woods fade into fields and meadows instead of stopping at a line.
+  const wooded = new Set<number>();
+  for (const t of free)
+    if (t.land === "forest" || t.land === "highland") wooded.add(tileKey(t.x, t.y));
+  const canopy = fieldsOf(owner).canopy;
   const groves = new Map<string, ReturnType<typeof groveOf>>();
-  for (const { x, y, garden, dirt, density, wild, downtown, land, edge = false } of free) {
+  for (const { x, y, garden, dirt, density, wild, downtown, land, edge = false, high } of free) {
     const key = `${owner}:nature:${x},${y}`;
     const variant = roll(`${key}:v`, DECORATION_VARIANT_COUNT);
     const pick = roll(key, 100);
     let kind: string | null = null;
     if (land) {
-      const tree = () => treeAt(owner, x, y, edge, land === "highland");
+      const tree = () => treeAt(owner, x, y, edge, land === "highland" || high === true);
       const odds: Record<Land, [number, number, number]> = {
         highland: [56, 62, 62],
         // Hedgerows between fields: a line of trees and bushes, with gaps.
@@ -310,14 +324,27 @@ export function decorateFree(
         field: [0, 0, 0],
         lake: [0, 0, 0],
       };
-      const [t, b, f] = odds[land];
+      let [t, b, f] = odds[land];
+      if (land === "forest" || land === "highland") {
+        // Dense stands, open woodland and glades, and a scrubby edge.
+        const open = wooded.size
+          ? [tileKey(x + 1, y), tileKey(x - 1, y), tileKey(x, y + 1), tileKey(x, y - 1)].filter(
+              (k) => !wooded.has(k),
+            ).length
+          : 0;
+        const dense = canopy(x, y);
+        const shift = Math.round((dense - 0.5) * 50) - open * 14;
+        t = Math.max(12, Math.min(86, t + shift));
+        b = Math.max(t, Math.min(94, b + shift + 8 + open * 6));
+        f = Math.max(b, f);
+      }
       // Woods are mostly small groups of trees (the last variant), open land single trees.
       if (land === "bank" && roll(`${key}:reeds`, 100) < 45) {
         decorations.push({ x, y, kind: "reeds", variant, repoId: "nature" });
         continue;
       }
       const v =
-        (land === "forest" || land === "highland") && roll(`${key}:group`, 100) < 60
+        (land === "forest" || land === "highland") && roll(`${key}:group`, 100) < 25 + t * 0.5
           ? DECORATION_VARIANT_COUNT - 1
           : variant;
       kind =

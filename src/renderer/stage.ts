@@ -1,4 +1,4 @@
-import { Application, Container, CullerPlugin, TextureSource, extensions } from "pixi.js";
+import { Application, Container, Culler, TextureSource } from "pixi.js";
 
 export const MIN_ZOOM = 1;
 export const MAX_ZOOM = 8;
@@ -53,8 +53,6 @@ export class PixelStage {
   /** Resolves to false if the stage was destroyed while starting. */
   async init(parent: HTMLElement): Promise<boolean> {
     TextureSource.defaultOptions.scaleMode = "nearest";
-    // Skips sprites outside the canvas (objects and ground chunks set `cullable`).
-    extensions.add(CullerPlugin);
     this.dpr = window.devicePixelRatio || 1;
     this.zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(2 * this.dpr)));
     await this.app.init({
@@ -230,6 +228,11 @@ export class PixelStage {
     this.panStep();
     if (!this.dirty) return;
     this.dirty = false;
+    // Skips what is outside the canvas (objects and ground chunks set `cullable`).
+    // Transforms are measured afresh: Pixi updates cached chunks' transforms only
+    // while it renders, so its own culler would test where the camera was last frame
+    // and, with a frame drawn only on change, leave chunks culled that are in view.
+    Culler.shared.cull(this.app.stage, this.app.renderer.screen, false);
     this.app.render();
   };
 

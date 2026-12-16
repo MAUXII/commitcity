@@ -31,6 +31,113 @@ export const PAK128_TREES: NatureSource = {
   license: "Artistic-2.0",
 };
 
+export const PAK128_FARMS: NatureSource = {
+  title: "Simutrans pak128 farms",
+  page: "https://github.com/simutrans/pak128",
+  url: "https://raw.githubusercontent.com/simutrans/pak128/master/factories/",
+  // The .dat credits its artist (copyright=).
+  authors: [],
+  license: "Artistic-2.0",
+};
+
+/**
+ * Farm buildings from one pak128 farm's sheet, its summer views. A pak128 tile is
+ * 2 × 2 of ours at density 2. Each variant lists cells (row, column) by the pak
+ * tiles they fill, `[x][y]`: one cell stands on 2 × 2 tiles, a 2 × 2 block of
+ * cells (the whole farm, as Simutrans builds it) on 4 × 4.
+ */
+export const FARMS: Record<string, { sheet: string; cells: [number, number][][] }[]> = {
+  // The whole corn farm, seen from three sides: farmhouse, red barns, silos, windmill.
+  farmstead: [
+    {
+      sheet: "corn_farm",
+      cells: [
+        [
+          [2, 0],
+          [2, 1],
+        ],
+        [
+          [3, 0],
+          [3, 1],
+        ],
+      ],
+    },
+    {
+      sheet: "corn_farm",
+      cells: [
+        [
+          [0, 0],
+          [0, 1],
+        ],
+        [
+          [1, 0],
+          [1, 1],
+        ],
+      ],
+    },
+    {
+      sheet: "corn_farm",
+      cells: [
+        [
+          [0, 2],
+          [0, 3],
+        ],
+        [
+          [1, 2],
+          [1, 3],
+        ],
+      ],
+    },
+  ],
+  // A farmhouse alone, for the smaller holdings.
+  farmhouse: [
+    { sheet: "corn_farm", cells: [[[0, 0]]] },
+    { sheet: "corn_farm", cells: [[[1, 2]]] },
+    { sheet: "corn_farm", cells: [[[3, 3]]] },
+  ],
+};
+
+/**
+ * A farm variant at density 2 (pak128's own size): its cells laid out like
+ * Simutrans lays out a building's tiles, the key and the black dithered shadows
+ * cleared, its yard's grass turned to our grass (scripts/art/terrain.ts,
+ * LAND.grass) so the yard sits in the fields without a dark patch, the rest
+ * lifted a little like the trees.
+ */
+export function cutFarm(sheet: Img, cells: [number, number][][]): Img {
+  const n = cells.length;
+  const out = blank(128 * n, 64 * n + 64);
+  for (let x = 0; x < n; x++)
+    for (let y = 0; y < n; y++) {
+      // Back to front: a cell's diamond sits 64 px right and 32 down per x step,
+      // 64 left and 32 down per y step.
+      const [row, col] = cells[x]![y]!;
+      const left = 64 * (n - 1) + 64 * (x - y);
+      const top = 32 * (x + y);
+      const cell = crop(sheet, col * 128, row * 128, 128, 128);
+      for (let j = 0; j < 128; j++)
+        for (let i = 0; i < 128; i++) {
+          const k = (j * 128 + i) * 4;
+          const [r, g, b] = [cell.data[k]!, cell.data[k + 1]!, cell.data[k + 2]!];
+          if ((r === 231 && g === 255 && b === 255) || r + g + b === 0) continue;
+          out.data.set([r, g, b, 255], ((top + j) * out.width + left + i) * 4);
+        }
+    }
+  const data = out.data;
+  for (let i = 0; i < data.length; i += 4) {
+    if (!data[i + 3]) continue;
+    let [h, s, l] = rgbToHsl(data[i]!, data[i + 1]!, data[i + 2]!);
+    if (h >= 50 && h <= 150 && s > 0.1) {
+      // Grass and leaves: toward the grass hue, lighter and a little richer.
+      h = h + (88 - h) * 0.6;
+      l = Math.min(0.85, l * 1.35 + 0.05);
+      s = Math.min(1, s * 1.15);
+    } else l = Math.min(1, l * 1.08 + 0.02);
+    data.set([...hslToRgb(h, s, l), 255], i);
+  }
+  return trimTop(out);
+}
+
 /** A colour treatment: lightness gain and lift, saturation, and an optional new foliage hue. */
 export interface Grade {
   gain?: number;

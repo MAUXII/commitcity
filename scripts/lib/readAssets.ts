@@ -133,7 +133,9 @@ export function readAssets(root: string): AssetReport {
         const path = join(dir, file);
         const image = existsSync(path) ? readImage(path) : null;
         if (!image) continue;
-        checkTile(image, kind, palette, manifest.density ?? 1).forEach((p) => at(path, p));
+        checkTile(image, kind, palette, manifest.density ?? 1, manifest.footprint ?? 1).forEach(
+          (p) => at(path, p),
+        );
         sprites.push({ textureKey, image });
       }
       if (problems.length === before) tiles.push({ manifest, sprites });

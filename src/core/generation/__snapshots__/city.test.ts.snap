@@ -29,13 +29,13 @@ exports[`generateCity > is deterministic and matches its snapshot (edge-cases) 1
   "catalogVersion": "053cbeee7dbc51",
   "counts": {
     "buildings": 16,
-    "decorations": 261,
+    "decorations": 273,
     "dirt": 42,
     "ground": 1680,
     "roads": 32,
   },
-  "digest": "84b5cf676ca07",
-  "generatorVersion": 17,
+  "digest": "1ab47d5b5a5883",
+  "generatorVersion": 18,
 }
 `;
 
@@ -475,13 +475,13 @@ exports[`generateCity > is deterministic and matches its snapshot (large) 1`] = 
   "catalogVersion": "053cbeee7dbc51",
   "counts": {
     "buildings": 423,
-    "decorations": 3381,
+    "decorations": 3662,
     "dirt": 290,
     "ground": 10290,
     "roads": 853,
   },
-  "digest": "caf3818d63598",
-  "generatorVersion": 17,
+  "digest": "32a3e5306d750",
+  "generatorVersion": 18,
 }
 `;
 
@@ -534,13 +534,13 @@ exports[`generateCity > is deterministic and matches its snapshot (medium) 1`] =
   "catalogVersion": "053cbeee7dbc51",
   "counts": {
     "buildings": 36,
-    "decorations": 558,
+    "decorations": 577,
     "dirt": 60,
     "ground": 2700,
     "roads": 77,
   },
-  "digest": "34ddf17de035c",
-  "generatorVersion": 17,
+  "digest": "1afb99f8948175",
+  "generatorVersion": 18,
 }
 `;
 
@@ -559,13 +559,13 @@ exports[`generateCity > is deterministic and matches its snapshot (tiny) 1`] = `
   "catalogVersion": "053cbeee7dbc51",
   "counts": {
     "buildings": 2,
-    "decorations": 193,
+    "decorations": 199,
     "dirt": 65,
     "ground": 986,
     "roads": 8,
   },
-  "digest": "1180310a56940d",
-  "generatorVersion": 17,
+  "digest": "1f0ee64ff2a043",
+  "generatorVersion": 18,
 }
 `;
 
@@ -648,12 +648,12 @@ exports[`generateCity > is deterministic and matches its snapshot (typical) 1`] 
   "catalogVersion": "053cbeee7dbc51",
   "counts": {
     "buildings": 66,
-    "decorations": 599,
+    "decorations": 626,
     "dirt": 13,
     "ground": 2208,
     "roads": 88,
   },
-  "digest": "3c7909258b1ad",
-  "generatorVersion": 17,
+  "digest": "1a7a4b6de1f0ac",
+  "generatorVersion": 18,
 }
 `;

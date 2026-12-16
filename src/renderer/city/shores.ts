@@ -31,8 +31,8 @@ const RADIUS = 2.5;
 
 const DEEP: Rgb = [50, 118, 150];
 const WATER: Record<WaterBody, { shallow: Rgb; mid: Rgb; deep: Rgb; depth: number }> = {
-  sea: { shallow: [98, 192, 186], mid: [64, 150, 168], deep: DEEP, depth: 1.25 },
-  lake: { shallow: [96, 156, 140], mid: [62, 130, 150], deep: DEEP, depth: 1.0 },
+  sea: { shallow: [98, 192, 186], mid: [64, 150, 168], deep: DEEP, depth: 0.75 },
+  lake: { shallow: [96, 156, 140], mid: [62, 130, 150], deep: DEEP, depth: 0.7 },
   river: { shallow: [92, 150, 132], mid: [60, 128, 148], deep: [54, 120, 146], depth: 0.7 },
   canal: { shallow: [58, 118, 138], mid: [54, 114, 138], deep: [50, 110, 136], depth: 0.6 },
   pond: { shallow: [96, 150, 128], mid: [66, 132, 146], deep: [58, 124, 146], depth: 0.6 },
@@ -61,7 +61,7 @@ export interface ShorePainter {
 }
 
 export function shorePainter(
-  model: CityModel,
+  model: Pick<CityModel, "bounds" | "ground">,
   orientation: Orientation,
   tile: TileSize,
 ): ShorePainter {

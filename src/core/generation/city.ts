@@ -27,7 +27,9 @@ import { sortRepos } from "./order";
 import { MAIN_STREET_BLOCK, packBuildings } from "./packing";
 import { isParkBlock, parkBlock } from "./parks";
 import { geographyFor } from "./geography";
-import { type Land, Parcels, type Shore, landAt, landscapeMargin } from "./landscape";
+import { LAND_GROUND, Parcels, type Shore, landAt, landscapeMargin } from "./landscape";
+import { CLIFF, HIGH, reliefFor } from "./relief";
+import { farmsteads, tilesUnder } from "./farms";
 import { blockAt } from "./spiral";
 import {
   GROUND_MARGIN,
@@ -37,6 +39,7 @@ import {
   distanceFrom,
   downtownRadius,
   fillGround,
+  tileKey,
   inGrove,
   inMeadow,
   ringOf,
@@ -56,22 +59,6 @@ const MODEL_RADIUS = 3;
  */
 const LANDMARK_RADIUS = 14;
 /** Ground under each kind of countryside. */
-const LAND_GROUND: Record<Land, GroundKind> = {
-  forest: "forest",
-  highland: "forest",
-  clearing: "meadow",
-  meadow: "meadow",
-  lake: "water",
-  sand: "sand",
-  rocks: "rocks",
-  field: "field",
-  track: "dirt",
-  hedgerow: "grass",
-  bank: "grass",
-  beach: "grass",
-  quay: "grass",
-  grass: "grass",
-};
 
 /** Downtown pavement reaches this many tiles from a building, within its block. */
 const PAVED_REACH = 2;
@@ -123,7 +110,7 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
       })),
   ].sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const parts = groups.flatMap((g) => g.parts);
-  const key = (x: number, y: number) => `${x},${y}`;
+  const key = tileKey;
   // The city grows around the water: a block whose lot or streets would stand in
   // the sea, a lake or the river is left to nature.
   const geo = geographyFor(owner, grid);
@@ -283,13 +270,13 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
         };
 
   // Ground kinds and the tiles nothing stands on.
-  const kinds = new Map<string, GroundKind>();
-  const blocked = new Set<string>();
+  const kinds = new Map<number, GroundKind>();
+  const blocked = new Set<number>();
   for (const r of roads) blocked.add(key(r.x, r.y));
   for (const b of buildings)
     for (let dx = 0; dx < b.footprint; dx++)
       for (let dy = 0; dy < b.footprint; dy++) blocked.add(key(b.origin.x + dx, b.origin.y + dy));
-  const variants = new Map<string, number>();
+  const variants = new Map<number, number>();
   for (const p of parks) {
     for (const t of p.layout.water) {
       kinds.set(key(t.x, t.y), "water");
@@ -302,19 +289,19 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
 
   const parkDecorations: Decoration[] = parks.flatMap((p) => p.layout.decorations);
   for (const d of parkDecorations) blocked.add(key(d.x, d.y));
-  const inPark = new Set<string>();
+  const inPark = new Set<number>();
   for (const p of parks)
     for (let dx = 0; dx < p.rect.w; dx++)
       for (let dy = 0; dy < p.rect.h; dy++) inPark.add(key(p.rect.x + dx, p.rect.y + dy));
   const gardens = new Set(used.flatMap((b) => b.gardens.map((t) => key(t.x, t.y))));
-  const inBlock = new Set<string>();
+  const inBlock = new Set<number>();
   for (const b of used)
     for (let dx = 0; dx < b.rect.w; dx++)
       for (let dy = 0; dy < b.rect.h; dy++) inBlock.add(key(b.rect.x + dx, b.rect.y + dy));
   // Downtown: around the buildings of the blocks nearest the center the ground is
   // paved, like the dense core of a city builder, while the suburbs keep their
   // gardens and groves. A block still filling up keeps its empty part green.
-  const downtown = new Set<string>();
+  const downtown = new Set<number>();
   buildings.forEach((b, i) => {
     const space = byIndex.get(placements[i]!.blockIndex)!;
     // Both sides of the main street belong to downtown.
@@ -336,7 +323,7 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
   const meadows: NonNullable<Parameters<typeof inMeadow>[3]> = new Map();
   const free: Parameters<typeof decorateFree>[1][number][] = [];
   // Natural water, and how far each land tile is from it (up to three steps).
-  const shores = new Map<string, Shore>();
+  const shores = new Map<number, Shore>();
   const queue: [number, number][] = [];
   for (let y = bounds.minY; y <= bounds.maxY; y++)
     for (let x = bounds.minX; x <= bounds.maxX; x++) {
@@ -374,6 +361,8 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
     }
   }
   const parcels = new Parcels(owner);
+  const relief = reliefFor(owner, geo, bounds, distance);
+  const fieldTiles: { x: number; y: number }[] = [];
 
   for (let y = bounds.minY; y <= bounds.maxY; y++) {
     for (let x = bounds.minX; x <= bounds.maxX; x++) {
@@ -390,13 +379,27 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
       const shore = shores.get(k) ?? null;
       if (!inBlock.has(k) && !garden && !kinds.has(k) && (d >= 2 || (d >= 1 && shore))) {
         const rim = Math.min(x - bounds.minX, bounds.maxX - x, y - bounds.minY, bounds.maxY - y);
-        const land = landAt(owner, x, y, d, geo, shore, parcels, rim);
+        let land = landAt(owner, x, y, d, geo, shore, parcels, rim);
+        // Slopes too steep to farm or grow on are bare rock.
+        if (relief.steepness(x, y) >= CLIFF && land !== "forest" && land !== "highland")
+          land = "rocks";
         kinds.set(k, LAND_GROUND[land]);
         if (land === "field") {
           const p = parcels.at(x, y);
           variants.set(k, parcels.crop(p.col, p.row, GROUND_VARIANT_COUNT));
+          fieldTiles.push({ x, y });
         }
-        free.push({ x, y, garden, dirt: false, density: 0, wild: 0, land, edge: d <= 5 });
+        free.push({
+          x,
+          y,
+          garden,
+          dirt: false,
+          density: 0,
+          wild: 0,
+          land,
+          edge: d <= 5,
+          high: relief.at(x, y) >= HIGH,
+        });
         continue;
       }
       // Land nothing is built on yet, in a block or next to town, goes back to the woods.
@@ -411,8 +414,24 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
       free.push({ x, y, garden, dirt: kinds.get(k) === "dirt", density, wild });
     }
   }
-  const decorations = [...parkDecorations, ...decorateFree(owner, free)];
+  // Farms in the fields, on level ground; their yards are grass.
+  const farms = farmsteads(
+    owner,
+    parcels,
+    fieldTiles,
+    (x, y) => kinds.get(key(x, y)) === "field" && relief.steepness(x, y) < 6,
+  );
+  for (const farm of farms)
+    for (const t of tilesUnder(farm)) {
+      kinds.set(key(t.x, t.y), "grass");
+      variants.delete(key(t.x, t.y));
+    }
+  const decorations = [...parkDecorations, ...farms, ...decorateFree(owner, free)];
   const ground = fillGround(owner, bounds, kinds, variants);
+  for (const g of ground) {
+    const h = relief.at(g.x, g.y);
+    if (h) g.h = h;
+  }
 
   return {
     generatorVersion: GENERATOR_VERSION,
