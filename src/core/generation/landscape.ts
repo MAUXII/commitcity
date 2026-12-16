@@ -1,4 +1,4 @@
-import { hash53 } from "@/core/random";
+import { hash53, hashTile } from "@/core/random";
 import type { GroundKind } from "@/core/model";
 import type { Geography, WaterKind } from "./geography";
 import { StreetGrid } from "./grid";
@@ -168,6 +168,8 @@ interface LandFields {
   stand: Field;
   /** How close the trees of a wood stand: dense stands, open woodland, glades. */
   canopy: Field;
+  /** Seed of each tree's species (`treeAt`). */
+  species: number;
 }
 
 const FIELDS = new Map<string, LandFields>();
@@ -183,7 +185,8 @@ export function fieldsOf(owner: string): LandFields {
       farmland: fractalField(`${owner}:farmland`, 18),
       meadow: fractalField(`${owner}:meadow`, 12),
       stand: noiseField(`${owner}:stand`, 7),
-      canopy: fractalField(`${owner}:canopy`, 5),
+      canopy: noiseField(`${owner}:canopy`, 6),
+      species: hash53(`${owner}:species`) >>> 0,
     };
     FIELDS.set(owner, f);
   }
@@ -253,7 +256,7 @@ export function treeAt(
   edge: boolean,
   conifer = false,
 ): string {
-  const roll = hash53(`${owner}:species:${x},${y}`) % 100;
+  const roll = hashTile(fieldsOf(owner).species, x, y) % 100;
   if (conifer) return roll < 8 ? "birch" : "pine";
   // A tree turning now and then, not a wood on fire.
   if (roll < 2) return "autumn";

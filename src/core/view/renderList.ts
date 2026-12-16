@@ -24,11 +24,6 @@ export interface RenderItem {
    * and left corners. The renderer tilts the tile between them. Absent when flat.
    */
   corners?: [number, number, number, number];
-  /**
-   * How the ground rises around a sloped tile, in world pixels per tile along view
-   * x and y, measured over its neighbours too so the light changes smoothly.
-   */
-  slope?: [number, number];
 }
 
 export interface RenderList {
@@ -106,17 +101,6 @@ export function buildRenderList(
     ];
     return c.some((h) => h !== 0) ? c : null;
   };
-  const height = (x: number, y: number) => heights.get(`${x},${y}`) ?? 0;
-  /** Central differences over a 3 × 3 neighbourhood: a smooth gradient. */
-  const slopeAt = (x: number, y: number): [number, number] => {
-    let sx = 0;
-    let sy = 0;
-    for (let d = -1; d <= 1; d++) {
-      sx += height(x + 1, y + d) - height(x - 1, y + d);
-      sy += height(x + d, y + 1) - height(x + d, y - 1);
-    }
-    return [sx / 6, sy / 6];
-  };
   /** Height of the ground under a tile's center. */
   const lift = (x: number, y: number) => {
     const c = cornersOf(x, y);
@@ -134,7 +118,6 @@ export function buildRenderList(
         screenY: screen.y,
         depth,
         corners,
-        slope: slopeAt(view.x, view.y),
       };
     return {
       layer: "ground",

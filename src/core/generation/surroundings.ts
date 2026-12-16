@@ -1,6 +1,6 @@
 import { DECORATION_VARIANT_COUNT, GROUND_VARIANT_COUNT } from "@/core/assets";
 import type { Building, Decoration, Facing, GroundKind, GroundTile, RoadTile } from "@/core/model";
-import { hash53 } from "@/core/random";
+import { hash53, hashTile } from "@/core/random";
 import type { BlockRect } from "./grid";
 import { type Land, fieldsOf, treeAt } from "./landscape";
 
@@ -114,6 +114,12 @@ export function uniqueRoads(tiles: readonly Tile[]): RoadTile[] {
   return [...map.values()].sort((a, b) => a.y - b.y || a.x - b.x);
 }
 
+/** The seed of an account's ground variants (`groundVariant`). */
+export const groundSeedOf = (owner: string) => hash53(`${owner}:ground`) >>> 0;
+/** Which drawing of its ground a tile shows: from its position only. */
+export const groundVariant = (seed: number, x: number, y: number) =>
+  hashTile(seed, x, y) % GROUND_VARIANT_COUNT;
+
 const KEY_SPAN = 1 << 14;
 const KEY_OFFSET = 1 << 13;
 /** A tile as one small integer, a fast key for maps and sets (|x|, |y| < 8192). */
@@ -131,6 +137,7 @@ export function fillGround(
   outside: ReadonlySet<number> = new Set(),
 ): GroundTile[] {
   const ground: GroundTile[] = [];
+  const groundSeed = groundSeedOf(owner);
   for (let y = bounds.minY; y <= bounds.maxY; y++) {
     for (let x = bounds.minX; x <= bounds.maxX; x++) {
       const k = tileKey(x, y);
@@ -139,7 +146,7 @@ export function fillGround(
         x,
         y,
         kind: kinds.get(k) ?? "grass",
-        variant: variants.get(k) ?? hash53(`${owner}:ground:${x},${y}`) % GROUND_VARIANT_COUNT,
+        variant: variants.get(k) ?? groundVariant(groundSeed, x, y),
       });
     }
   }
@@ -297,10 +304,10 @@ export function decorateFree(
     if (t.land === "forest" || t.land === "highland") wooded.add(tileKey(t.x, t.y));
   const canopy = fieldsOf(owner).canopy;
   const groves = new Map<string, ReturnType<typeof groveOf>>();
+  const seed = hash53(`${owner}:nature`) >>> 0;
   for (const { x, y, garden, dirt, density, wild, downtown, land, edge = false, high } of free) {
-    const key = `${owner}:nature:${x},${y}`;
-    const variant = roll(`${key}:v`, DECORATION_VARIANT_COUNT);
-    const pick = roll(key, 100);
+    const variant = hashTile(seed, x, y, 1) % DECORATION_VARIANT_COUNT;
+    const pick = hashTile(seed, x, y) % 100;
     let kind: string | null = null;
     if (land) {
       const tree = () => treeAt(owner, x, y, edge, land === "highland" || high === true);
@@ -327,24 +334,24 @@ export function decorateFree(
       let [t, b, f] = odds[land];
       if (land === "forest" || land === "highland") {
         // Dense stands, open woodland and glades, and a scrubby edge.
-        const open = wooded.size
-          ? [tileKey(x + 1, y), tileKey(x - 1, y), tileKey(x, y + 1), tileKey(x, y - 1)].filter(
-              (k) => !wooded.has(k),
-            ).length
-          : 0;
+        let open = 0;
+        if (!wooded.has(tileKey(x + 1, y))) open++;
+        if (!wooded.has(tileKey(x - 1, y))) open++;
+        if (!wooded.has(tileKey(x, y + 1))) open++;
+        if (!wooded.has(tileKey(x, y - 1))) open++;
         const dense = canopy(x, y);
-        const shift = Math.round((dense - 0.5) * 50) - open * 14;
+        const shift = Math.round((dense - 0.4) * 50) - open * 14;
         t = Math.max(12, Math.min(86, t + shift));
         b = Math.max(t, Math.min(94, b + shift + 8 + open * 6));
         f = Math.max(b, f);
       }
       // Woods are mostly small groups of trees (the last variant), open land single trees.
-      if (land === "bank" && roll(`${key}:reeds`, 100) < 45) {
+      if (land === "bank" && hashTile(seed, x, y, 2) % 100 < 45) {
         decorations.push({ x, y, kind: "reeds", variant, repoId: "nature" });
         continue;
       }
       const v =
-        (land === "forest" || land === "highland") && roll(`${key}:group`, 100) < 25 + t * 0.5
+        (land === "forest" || land === "highland") && hashTile(seed, x, y, 3) % 100 < 25 + t * 0.5
           ? DECORATION_VARIANT_COUNT - 1
           : variant;
       kind =
@@ -376,7 +383,8 @@ export function decorateFree(
       kind = pick < 70 ? "tree" : pick < 85 ? "bush" : null;
     else kind = pick < 2 ? "bush" : pick < 3 ? "flowers" : null;
     // Some street and garden trees are flowering ones.
-    if (kind === "tree" && (downtown || garden) && roll(`${key}:bloom`, 3) === 0) kind = "blossom";
+    if (kind === "tree" && (downtown || garden) && hashTile(seed, x, y, 4) % 3 === 0)
+      kind = "blossom";
     if (kind) decorations.push({ x, y, kind, variant, repoId: "nature" });
   }
   return decorations;

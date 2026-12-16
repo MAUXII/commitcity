@@ -323,8 +323,12 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
   const meadows: NonNullable<Parameters<typeof inMeadow>[3]> = new Map();
   const free: Parameters<typeof decorateFree>[1][number][] = [];
   // Natural water, and how far each land tile is from it (up to three steps).
-  const shores = new Map<number, Shore>();
-  const queue: [number, number][] = [];
+  const cols = bounds.maxX - bounds.minX + 1;
+  const cells = cols * (bounds.maxY - bounds.minY + 1);
+  const shoreStep = new Int8Array(cells).fill(-1);
+  const shoreKind = new Uint8Array(cells);
+  const queue = new Int32Array(cells);
+  let tail = 0;
   for (let y = bounds.minY; y <= bounds.maxY; y++)
     for (let x = bounds.minX; x <= bounds.maxX; x++) {
       const w = geo.water(x, y);
@@ -334,32 +338,32 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
         kinds.set(k, "water");
         variants.set(k, WATER_BODIES.indexOf(w));
       }
-      shores.set(k, { kind: w, d: 0 });
-      queue.push([x, y]);
+      const i = (y - bounds.minY) * cols + (x - bounds.minX);
+      shoreStep[i] = 0;
+      shoreKind[i] = WATER_BODIES.indexOf(w);
+      queue[tail++] = i;
     }
-  for (let i = 0; i < queue.length; i++) {
-    const [x, y] = queue[i]!;
-    const here = shores.get(key(x, y))!;
-    if (here.d >= 3) continue;
-    for (const [nx, ny] of [
-      [x + 1, y],
-      [x - 1, y],
-      [x, y + 1],
-      [x, y - 1],
-    ] as const) {
-      const n = key(nx, ny);
-      if (
-        shores.has(n) ||
-        nx < bounds.minX ||
-        nx > bounds.maxX ||
-        ny < bounds.minY ||
-        ny > bounds.maxY
-      )
-        continue;
-      shores.set(n, { kind: here.kind, d: here.d + 1 });
-      queue.push([nx, ny]);
-    }
+  for (let head = 0; head < tail; head++) {
+    const i = queue[head]!;
+    const d = shoreStep[i]! + 1;
+    if (d > 3) continue;
+    const x = i % cols;
+    const visit = (j: number) => {
+      if (shoreStep[j] !== -1) return;
+      shoreStep[j] = d;
+      shoreKind[j] = shoreKind[i]!;
+      queue[tail++] = j;
+    };
+    if (x + 1 < cols) visit(i + 1);
+    if (x > 0) visit(i - 1);
+    if (i + cols < cells) visit(i + cols);
+    if (i >= cols) visit(i - cols);
   }
+  const shoreAt = (x: number, y: number): Shore | null => {
+    const i = (y - bounds.minY) * cols + (x - bounds.minX);
+    const d = shoreStep[i]!;
+    return d < 0 ? null : { kind: WATER_BODIES[shoreKind[i]!] as Shore["kind"], d };
+  };
   const parcels = new Parcels(owner);
   const relief = reliefFor(owner, geo, bounds, distance);
   const fieldTiles: { x: number; y: number }[] = [];
@@ -376,7 +380,7 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
       }
       const d = distance(x, y);
       // Out of town the land follows the landscape: shores, woods, farms, rocks.
-      const shore = shores.get(k) ?? null;
+      const shore = shoreAt(x, y);
       if (!inBlock.has(k) && !garden && !kinds.has(k) && (d >= 2 || (d >= 1 && shore))) {
         const rim = Math.min(x - bounds.minX, bounds.maxX - x, y - bounds.minY, bounds.maxY - y);
         let land = landAt(owner, x, y, d, geo, shore, parcels, rim);

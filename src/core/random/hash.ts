@@ -46,3 +46,20 @@ export function hash128(text: string): [number, number, number, number] {
   h4 ^= h1;
   return [h1 >>> 0, h2 >>> 0, h3 >>> 0, h4 >>> 0];
 }
+
+/**
+ * A hash of a tile position under a seed (from `hash53`) and a salt: a
+ * non-negative 32-bit integer. Much faster than hashing a string per tile, for
+ * the choices made on every tile of the countryside.
+ */
+export function hashTile(seed: number, x: number, y: number, salt = 0): number {
+  let h = (seed ^ Math.imul(salt + 1, 0x9e3779b1)) | 0;
+  h = Math.imul(h ^ (x | 0), 0x85ebca6b);
+  h = Math.imul(h ^ (h >>> 13) ^ (y | 0), 0xc2b2ae35);
+  h ^= h >>> 16;
+  h = Math.imul(h, 0x7feb352d);
+  h ^= h >>> 15;
+  h = Math.imul(h, 0x846ca68b);
+  h ^= h >>> 16;
+  return h >>> 0;
+}

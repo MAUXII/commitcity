@@ -131,17 +131,24 @@ export function geographyFor(
     const width = fractalField(`${owner}:width`, 9);
     const meander = fractalField(`${owner}:meander`, 16);
     const wiggle = fractalField(`${owner}:wiggle`, 5);
+    const courses = new Map<number, [center: number, half: number]>();
     return (x: number, y: number): WaterKind | null => {
       const t = axis === "x" ? x : y;
       const c = axis === "x" ? y : x;
       const out = Math.max(0, Math.abs(t) - town);
       if (out === 0) return Math.abs(c - middle) <= canal ? "canal" : null;
-      // Leaving town the channel eases out of the band into broad bends.
-      const ease = Math.min(1, out / 8);
-      const natural = 1 + width(t, 0) * 2.2;
-      const half = canal + (natural - canal) * ease;
-      const swing = ease * (9 * (meander(t, 0) * 2 - 1) + 1.5 * (wiggle(t, 0) * 2 - 1));
-      return Math.abs(c - (middle + swing)) <= half ? "river" : null;
+      // The course depends on t alone: measured once per step along the river.
+      let course = courses.get(t);
+      if (!course) {
+        // Leaving town the channel eases out of the band into broad bends.
+        const ease = Math.min(1, out / 8);
+        const natural = 1 + width(t, 0) * 2.2;
+        const half = canal + (natural - canal) * ease;
+        const swing = ease * (9 * (meander(t, 0) * 2 - 1) + 1.5 * (wiggle(t, 0) * 2 - 1));
+        course = [middle + swing, half];
+        courses.set(t, course);
+      }
+      return Math.abs(c - course[0]) <= course[1] ? "river" : null;
     };
   };
 

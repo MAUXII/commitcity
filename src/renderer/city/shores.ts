@@ -113,6 +113,8 @@ export function shorePainter(
   const bankField = fractalField("shore:bank", 2.6);
   const rockField = fractalField("shore:rock", 1.3);
   const bank = new Float32Array(lw * lh);
+  /** Depth of the water: from the land only, so it does not ripple tile by tile. */
+  const deep = new Float32Array(lw * lh);
   const rock = new Float32Array(lw * lh);
 
   const sample = (i: number, j: number) => {
@@ -141,10 +143,11 @@ export function shorePainter(
         }
       const dw = sw > 0 ? -k * Math.log(sw) : RADIUS;
       const dl = sl > 0 ? -k * Math.log(sl) : RADIUS;
-      return { f: (dw - dl) / 2, kind, wet: sw > 0 };
+      return { f: (dw - dl) / 2, dl, kind, wet: sw > 0 };
     };
     const soft = softmin(0.3);
     let f = soft.f;
+    let depth = soft.dl - 0.5;
     const kind = soft.wet ? soft.kind : classAt(Math.floor(u), Math.floor(v));
     const b = WATER_BODIES[Math.max(0, kind)]!;
     if (b === "canal") {
@@ -154,9 +157,12 @@ export function shorePainter(
       // Natural shores wander: bays and spits at the scale of a tile, a ragged
       // edge below it. Small water (ponds, rivers) wanders less.
       const amount = b === "sea" ? 0.3 : b === "lake" ? 0.22 : 0.14;
-      f += (coarse(u, v) - 0.5) * 2 * amount + (fine(u, v) - 0.5) * 0.12;
+      const wander = (coarse(u, v) - 0.5) * 2 * amount + (fine(u, v) - 0.5) * 0.12;
+      f += wander;
+      depth -= wander;
     }
     field[at] = f;
+    deep[at] = Math.max(-f, depth);
     body[at] = Math.max(0, kind);
     bank[at] = bankField(u, v);
     rock[at] = rockField(u, v);
@@ -168,6 +174,7 @@ export function shorePainter(
   let F = 0;
   let B = 0;
   let R = 0;
+  let D = 0;
   let K: WaterBody = "sea";
   const lookup = (u: number, v: number) => {
     const fi = (u - minX + M) * STEPS;
@@ -187,6 +194,7 @@ export function shorePainter(
     F = field[p00]! * w00 + field[p10]! * w10 + field[p01]! * w01 + field[p11]! * w11;
     B = bank[p00]! * w00 + bank[p10]! * w10 + bank[p01]! * w01 + bank[p11]! * w11;
     R = rock[p00]! * w00 + rock[p10]! * w10 + rock[p01]! * w01 + rock[p11]! * w11;
+    D = deep[p00]! * w00 + deep[p10]! * w10 + deep[p01]! * w01 + deep[p11]! * w11;
     K = WATER_BODIES[body[a < 0.5 ? (c < 0.5 ? p00 : p01) : c < 0.5 ? p10 : p11]!]!;
   };
 
@@ -209,7 +217,7 @@ export function shorePainter(
       // Surf on the sea, a faint lighter line on still water.
       if (kind === "sea" && f > -0.05 - (b - 0.5) * 0.04) return shade(SURF, grain, 5);
       if (kind !== "sea" && f > -0.025) return shade(mixRgb(w.shallow, SURF, 0.25), grain, 4);
-      return water(w, -f, grain, dither, true);
+      return water(w, D, grain, dither, true);
     }
     // The bank: its kind and width wander along the shore.
     const rocky = r > (kind === "sea" ? 0.64 : 0.68);

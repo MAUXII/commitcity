@@ -17,6 +17,7 @@ import type { Rgb } from "../pixels";
 import { PixelStage } from "../stage";
 import type { LoadedAssets } from "./loadAssets";
 import { buildBackdrop } from "./backdrop";
+import { shading } from "./shading";
 import { SHORE_DENSITY, shorePainter } from "./shores";
 import { CityTextures } from "./textures";
 
@@ -109,6 +110,18 @@ export class CityRenderer {
     const { width, height } = this.textures.mask(item.textureKey);
     const origin = spriteOrigin(item, width, height);
     this.stage.centerOn(origin.x + Math.floor(width / 2), origin.y + Math.floor(height / 2));
+  }
+
+  /** A texture of painted pixels, destroyed with the scene. */
+  private canvasTexture(image: ImageData): Texture {
+    const canvas = document.createElement("canvas");
+    canvas.width = image.width;
+    canvas.height = image.height;
+    canvas.getContext("2d")!.putImageData(image, 0, 0);
+    const texture = Texture.from(canvas);
+    texture.source.scaleMode = "nearest";
+    this.shoreTextures.push(texture);
+    return texture;
   }
 
   /** The building with a visible pixel at a 1× world point, if any. */
@@ -224,10 +237,16 @@ export class CityRenderer {
     };
     // Every chunk gets its ground first, then its shores, then its roads on top.
     let dense = false;
+    const groundOf = new Map<Container, RenderItem[]>();
     const place = (item: RenderItem, key: string) => {
       const density = textures.density(key);
       if (density !== 1) dense = true;
       for (const [chunkKey, target] of chunksFor(item)) {
+        if (item.layer === "ground") {
+          let items = groundOf.get(target);
+          if (!items) groundOf.set(target, (items = []));
+          items.push(item);
+        }
         if (item.corners || (density !== 1 && !nearMap(chunkKey))) {
           for (const mesh of slopeMesh(textures.texture(key), textures.pattern(key), item, tile))
             target.addChild(mesh);
@@ -244,6 +263,22 @@ export class CityRenderer {
         item,
         item.textureKey.startsWith("water/") && inZone(item) ? "ground/grass/0" : item.textureKey,
       );
+    // Light on the hills, over the ground and under the shores and roads.
+    const shade = shading(list.ground, tile);
+    for (const target of chunks.values()) {
+      const painted = shade.paint(groundOf.get(target) ?? []);
+      if (!painted) continue;
+      for (const [image, blendMode] of [
+        [painted.shade, "multiply"],
+        [painted.light, "add"],
+      ] as const) {
+        if (!image) continue;
+        const sprite = new Sprite(this.canvasTexture(image));
+        sprite.position.set(painted.left, painted.top);
+        sprite.blendMode = blendMode;
+        target.addChild(sprite);
+      }
+    }
     for (const [key, target] of chunks) {
       const [cx, cy] = key.split(",").map(Number) as [number, number];
       // The overlay reaches as far as the tiles drawn into the chunk (each goes
@@ -257,50 +292,40 @@ export class CityRenderer {
         CHUNK_HEIGHT + 2 * tile.height + 2,
       );
       if (!image) continue;
-      const canvas = document.createElement("canvas");
-      canvas.width = image.width;
-      canvas.height = image.height;
-      canvas.getContext("2d")!.putImageData(image, 0, 0);
-      const texture = Texture.from(canvas);
-      texture.source.scaleMode = "nearest";
-      this.shoreTextures.push(texture);
-      const sprite = new Sprite(texture);
+      const sprite = new Sprite(this.canvasTexture(image));
       sprite.scale.set(1 / SHORE_DENSITY);
       sprite.position.set(left, top);
       target.addChild(sprite);
     }
     for (const item of list.roads) place(item, item.textureKey);
     // High-detail ground keeps its detail in the cache: two texels per world pixel.
+    // Trees and bushes of the land around the map go into the ground's chunks,
+    // after the ground, into every chunk they overlap: thousands of them cost no
+    // more than the ground. They stand behind the map's own objects.
+    for (const item of list.far) {
+      const texture = textures.texture(item.textureKey);
+      const density = textures.density(item.textureKey);
+      const width = texture.width / density;
+      const height = texture.height / density;
+      const origin = spriteOrigin(item, width, height);
+      const x0 = Math.floor(origin.x / CHUNK_WIDTH);
+      const x1 = Math.floor((origin.x + width) / CHUNK_WIDTH);
+      const y0 = Math.floor(origin.y / CHUNK_HEIGHT);
+      const y1 = Math.floor((origin.y + height) / CHUNK_HEIGHT);
+      for (let cx = x0; cx <= x1; cx++)
+        for (let cy = y0; cy <= y1; cy++) {
+          const sprite = new Sprite(texture);
+          sprite.scale.set(1 / density);
+          sprite.position.set(origin.x, origin.y);
+          chunk(`${cx},${cy}`).addChild(sprite);
+        }
+    }
     for (const [key, chunk] of chunks) {
       fixBounds(chunk);
       chunk.cacheAsTexture({
         scaleMode: "nearest",
         resolution: dense && nearMap(key) ? 2 : 1,
       });
-    }
-    // Trees and bushes of the land around the map, cached in chunks like the
-    // ground: thousands of them cost a few quads. They stand behind the map's own.
-    const farChunks = new Map<string, Container>();
-    for (const item of list.far) {
-      const texture = textures.texture(item.textureKey);
-      const density = textures.density(item.textureKey);
-      const key = `${Math.floor(item.screenX / CHUNK_WIDTH)},${Math.floor(item.screenY / CHUNK_HEIGHT)}`;
-      let c = farChunks.get(key);
-      if (!c) {
-        c = new Container();
-        c.cullable = true;
-        farChunks.set(key, c);
-        this.stage.groundLayer.addChild(c);
-      }
-      const sprite = new Sprite(texture);
-      sprite.scale.set(1 / density);
-      const origin = spriteOrigin(item, texture.width / density, texture.height / density);
-      sprite.position.set(origin.x, origin.y);
-      c.addChild(sprite);
-    }
-    for (const c of farChunks.values()) {
-      fixBounds(c);
-      c.cacheAsTexture({ scaleMode: "nearest", resolution: 1 });
     }
     this.stage.tileCount = list.ground.length + list.roads.length;
     for (const item of list.objects) {
@@ -406,6 +431,9 @@ function groundClamp({ model, orientation, tile }: CityScene) {
 function fixBounds(chunk: Container) {
   chunk.boundsArea = chunk.getLocalBounds().rectangle;
   chunk.cullableChildren = false;
+  // Nothing in a chunk is picked: hit tests skip its thousand tiles.
+  chunk.eventMode = "none";
+  chunk.interactiveChildren = false;
 }
 
 /**
@@ -413,8 +441,7 @@ function fixBounds(chunk: Container) {
  * as two textured triangles (the tile's texture is sampled across them, the way
  * isometric terrain engines bend a flat tile over a slope). The diamond reaches
  * one pixel past its edges into the repeating pattern of its own ground, so
- * neighbouring slopes overlap instead of leaving hairline gaps. Light comes from
- * the upper left: slopes facing it are brighter, slopes facing away darker.
+ * neighbouring slopes overlap instead of leaving hairline gaps.
  */
 function slopeMesh(
   texture: Texture,
@@ -445,18 +472,9 @@ function slopeMesh(
   const indices = new Uint32Array([0, 1, 2, 0, 2, 3]);
   const source = pattern?.texture ?? texture;
   const mesh = new MeshSimple({ texture: source, vertices, uvs, indices });
-  // Rise along view x and y, in pixels per tile; light comes from -x and a little -y.
-  const [riseX, riseY] = item.slope ?? [0, 0];
-  const light = 1 + 0.03 * riseX + 0.012 * riseY;
-  if (light <= 1) {
-    if (light === 1) return [mesh];
-    const g = Math.round(255 * Math.max(0.76, light));
-    mesh.tint = (g << 16) | (g << 8) | g;
-    return [mesh];
-  }
-  // Brighter: the same tile again, added on top at a little opacity.
-  const glow = new MeshSimple({ texture: source, vertices, uvs, indices });
-  glow.blendMode = "add";
-  glow.alpha = Math.min(0.25, light - 1);
-  return [mesh, glow];
+  // Static: otherwise it re-uploads its vertices every frame, which also redraws
+  // the cached chunk it is in.
+  mesh.autoUpdate = false;
+  // Its light is painted over it (shading.ts).
+  return [mesh];
 }

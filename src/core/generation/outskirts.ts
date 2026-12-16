@@ -1,11 +1,10 @@
 import { GROUND_VARIANT_COUNT } from "@/core/assets";
 import { type CityModel, type Decoration, type GroundTile, WATER_BODIES } from "@/core/model";
-import { hash53 } from "@/core/random";
 import { geographyFor } from "./geography";
 import { StreetGrid } from "./grid";
 import { LAND_GROUND, Parcels, type Shore, landAt } from "./landscape";
 import { CLIFF, HIGH, reliefFor } from "./relief";
-import { decorateFree, tileKey } from "./surroundings";
+import { decorateFree, groundSeedOf, groundVariant, tileKey } from "./surroundings";
 import { farmsteads, tilesUnder } from "./farms";
 
 // The land around the map (ADR 0001: pure and deterministic). The city's model
@@ -42,6 +41,7 @@ export function generateOutskirts(owner: string, model: CityModel, ring = OUTSKI
   const distance = (x: number, y: number) => EDGE_DISTANCE + outside(x, y);
   const geo = geographyFor(owner, new StreetGrid(owner));
   const parcels = new Parcels(owner);
+  const groundSeed = groundSeedOf(owner);
   const relief = reliefFor(owner, geo, bounds, distance, true);
 
   // Natural water near each tile, up to three steps, as in the city's margin.
@@ -81,7 +81,7 @@ export function generateOutskirts(owner: string, model: CityModel, ring = OUTSKI
                 const p = parcels.at(x, y);
                 return parcels.crop(p.col, p.row, GROUND_VARIANT_COUNT);
               })()
-            : hash53(`${owner}:ground:${x},${y}`) % GROUND_VARIANT_COUNT,
+            : groundVariant(groundSeed, x, y),
       };
       const h = relief.at(x, y);
       if (h) tile.h = h;
@@ -112,7 +112,7 @@ export function generateOutskirts(owner: string, model: CityModel, ring = OUTSKI
     for (const t of tilesUnder(farm)) {
       const g = byTile.get(tileKey(t.x, t.y))!;
       g.kind = "grass";
-      g.variant = hash53(`${owner}:ground:${t.x},${t.y}`) % GROUND_VARIANT_COUNT;
+      g.variant = groundVariant(groundSeed, t.x, t.y);
     }
   return { ground, decorations: [...farms, ...decorateFree(owner, free)], bounds };
 }

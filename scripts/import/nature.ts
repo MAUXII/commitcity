@@ -170,6 +170,7 @@ const pak = (name: string, age: number, season = 0, extra: Partial<Plant> = {}):
 const GREENER: Grade = { hue: 100, saturation: 0.85 };
 /** A darker green for depth inside groups. */
 const DEEPER: Grade = { gain: 1.12, lift: 0.03, saturation: 0.9 };
+const MUTED: Grade = { gain: 1.22, lift: 0.05, saturation: 0.68 };
 const PINK: Grade = { hue: 335, hueLift: 0.22, saturation: 0.7 };
 const WHITE_PINK: Grade = { hue: 345, hueLift: 0.26, saturation: 0.45 };
 
@@ -205,13 +206,14 @@ export const PLANTS: Record<string, Placed[][]> = {
       [pak("tree082", 2), 0, 5],
     ],
   ],
+  // Turning, not blazing: autumn foliage is muted so it does not shout in a green wood.
   autumn: [
-    [[pak("tree090", 4, 1), 0, 0]],
-    [[pak("tree082", 4, 1), 0, 0]],
+    [[pak("tree090", 4, 1, { grade: MUTED }), 0, 0]],
+    [[pak("tree082", 4, 1, { grade: MUTED }), 0, 0]],
     [
-      [pak("tree090", 3, 1), -10, -2],
-      [pak("tree080", 4, 1, { flip: true }), 10, 0],
-      [pak("tree082", 3, 1), 0, 5],
+      [pak("tree090", 3, 1, { grade: MUTED }), -10, -2],
+      [pak("tree080", 4, 1, { flip: true, grade: MUTED }), 10, 0],
+      [pak("tree082", 3, 1, { grade: MUTED }), 0, 5],
     ],
   ],
   blossom: [

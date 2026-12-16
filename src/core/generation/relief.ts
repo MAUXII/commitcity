@@ -94,11 +94,12 @@ export function reliefFor(
     for (let x = bounds.minX; x <= bounds.maxX; x++) {
       const i = index(x, y);
       if (wet[i] === 0) continue;
+      // Flat where people built and along the water, rising away from both.
+      const flat = smoothstep(2, 9, distance(x, y)) * smoothstep(3, 7, wet[i]!);
+      if (flat === 0) continue;
       // Rolling hills with flat lowlands between them.
       const n = Math.max(0, (hills(x, y) - 0.3) / 0.7);
-      let h = amp * n ** 1.4 * 1.6 + MOUNTAINS * geo.highland(x, y);
-      // Flat where people built and along the water, rising away from both.
-      h *= smoothstep(2, 9, distance(x, y)) * smoothstep(3, 7, wet[i]!);
+      let h = (amp * n ** 1.4 * 1.6 + MOUNTAINS * geo.highland(x, y)) * flat;
       if (fadeEdge) {
         const rim = Math.min(x - bounds.minX, bounds.maxX - x, y - bounds.minY, bounds.maxY - y);
         h *= smoothstep(0, 6, rim);
