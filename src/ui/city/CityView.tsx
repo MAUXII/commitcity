@@ -10,6 +10,7 @@ import large from "../../../fixtures/large.json";
 import edgeCases from "../../../fixtures/edge-cases.json";
 import { InfoPanel, MonthPanel, monthSummary } from "./InfoPanel";
 import { type CityParams, FIXTURES, type FixtureName, cityQuery } from "./params";
+import { grownInput } from "./growth";
 import { useCity } from "./useCity";
 
 const ORIENTATIONS: Orientation[] = [0, 1, 2, 3];
@@ -29,10 +30,12 @@ const FIXTURE_DATA: Record<FixtureName, unknown> = {
 export function CityView({ initial }: { initial: CityParams }) {
   const [fixture, setFixture] = useState<FixtureName>(initial.fixture);
   const owner = initial.owner ?? null;
+  const repos = initial.repos ?? null;
   const input = useMemo(() => {
     const parsed = parseCityInput(FIXTURE_DATA[fixture]);
-    return owner ? { ...parsed, owner } : parsed;
-  }, [fixture, owner]);
+    const grown = repos ? grownInput(parsed, repos) : parsed;
+    return owner ? { ...grown, owner } : grown;
+  }, [fixture, owner, repos]);
   const {
     hostRef,
     buildingCount,
@@ -49,9 +52,9 @@ export function CityView({ initial }: { initial: CityParams }) {
   } = useCity(input, initial);
 
   useEffect(() => {
-    const query = cityQuery({ fixture, orientation, repo: selected?.name ?? null, owner });
+    const query = cityQuery({ fixture, orientation, repo: selected?.name ?? null, owner, repos });
     window.history.replaceState(null, "", `?${query}`);
-  }, [fixture, orientation, selected, owner]);
+  }, [fixture, orientation, selected, owner, repos]);
 
   return (
     <div

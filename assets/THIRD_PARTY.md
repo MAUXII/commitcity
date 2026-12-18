@@ -23,7 +23,7 @@ made by fading their colours.
 ## Simutrans pak128 trees
 
 - Source: https://github.com/simutrans/pak128
-- Authors: Hajo, Sarlock, Shunter
+- Authors: Hajo, Napik, Sarlock, Shunter
 - Licence: Artistic-2.0 (https://opensource.org/license/artistic-2-0)
 - Assets: `vegetation/tree`, `vegetation/pine`, `vegetation/birch`, `vegetation/autumn`, `vegetation/bush`, `vegetation/dead-tree`
 

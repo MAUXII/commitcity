@@ -10,6 +10,7 @@ This folder records the significant decisions of the CommitCity project: **what*
 | [0002](./0002-deterministic-append-only-layout.md) | Deterministic, append-only city layout | Accepted |
 | [0003](./0003-pixijs-as-renderer.md) | PixiJS as the renderer, used imperatively | Proposed |
 | [0004](./0004-licensing.md) | MIT for code, CC BY-SA 4.0 for art, DCO for contributions | Accepted |
+| [0005](./0005-terrain-independent-of-the-city.md) | Terrain is independent of the city | Proposed |
 
 ## Rules
 

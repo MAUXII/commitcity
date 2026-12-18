@@ -45,8 +45,11 @@ function* spots(rect: BlockRect, side: Facing, f: number): Generator<{ x: number
   }
 }
 
+/** A tile as one number, for the sets of taken tiles (|x|, |y| < 8192). */
+const tileNumber = (x: number, y: number) => (x + 8192) * 16384 + (y + 8192);
+
 export class BlockSpace {
-  readonly taken = new Set<string>();
+  readonly taken = new Set<number>();
   /** Sides that have at least one building, with the range they cover along the side. */
   readonly usedSides = new Map<Facing, { lo: number; hi: number }>();
   buildings = 0;
@@ -62,7 +65,7 @@ export class BlockSpace {
 
   free(x: number, y: number, f: number): boolean {
     for (let dx = 0; dx < f; dx++)
-      for (let dy = 0; dy < f; dy++) if (this.taken.has(`${x + dx},${y + dy}`)) return false;
+      for (let dy = 0; dy < f; dy++) if (this.taken.has(tileNumber(x + dx, y + dy))) return false;
     return true;
   }
 
@@ -74,7 +77,7 @@ export class BlockSpace {
   claim(x: number, y: number, w: number, h: number, garden = false) {
     for (let dx = 0; dx < w; dx++) {
       for (let dy = 0; dy < h; dy++) {
-        const key = `${x + dx},${y + dy}`;
+        const key = tileNumber(x + dx, y + dy);
         if (garden && this.inside(x + dx, y + dy) && !this.taken.has(key))
           this.gardens.push({ x: x + dx, y: y + dy });
         this.taken.add(key);
@@ -147,6 +150,8 @@ export function packBuildings(
     return blocks[index]!;
   };
 
+  const skipped: boolean[] = [];
+  const skips = (k: number) => (skipped[k] ??= skip(k));
   let first = 0;
   let street = 0;
   const placements = items.map(({ footprint, gap }) => {
@@ -161,7 +166,11 @@ export function packBuildings(
       return onStreet;
     }
     for (let k = first; ; k++) {
-      if (skip(k)) continue;
+      if (skips(k)) {
+        // Kept free for good: never tried again.
+        if (k === first) first++;
+        continue;
+      }
       const placed = open(k).place(footprint, gap);
       if (placed) return placed;
       // Blocks that cannot take even a 1 × 1 building are never tried again.

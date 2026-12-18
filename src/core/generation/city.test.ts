@@ -219,8 +219,8 @@ describe("generateCity", () => {
         Math.min(...roads.map(([rx, ry]) => Math.abs(rx - x) + Math.abs(ry - y)));
       const share = (tiles: [number, number][]) =>
         tiles.filter(([x, y]) => trees.has(`${x},${y}`)).length / tiles.length;
-      // The countryside also holds rivers, lakes, farmland and clearings, so woods
-      // cover only part of it, but far more of it than of the land along the streets.
+      // The countryside also holds farmland, meadows and clearings, so woods cover
+      // only part of its land, but far more of it than of the land along the streets.
       const far: [number, number][] = [];
       const street: [number, number][] = [];
       const xs = model.ground.map((t) => t.x);
@@ -231,9 +231,10 @@ describe("generateCity", () => {
         Math.min(...ys),
         Math.max(...ys),
       ];
-      // Woods thin out toward the edge of the map, into the open land beyond it.
+      // The land beyond the map's edge (outskirts.ts) carries on from it.
       const inner = (x: number, y: number) => Math.min(x - minX, maxX - x, y - minY, maxY - y) >= 8;
       for (const t of model.ground) {
+        if (t.kind === "water") continue;
         const g = gap(t.x, t.y);
         if (g >= 6 && inner(t.x, t.y)) far.push([t.x, t.y]);
         else if (g <= 1) street.push([t.x, t.y]);

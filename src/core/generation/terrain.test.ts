@@ -1,0 +1,136 @@
+import { describe, expect, it } from "vitest";
+import large from "../../../fixtures/large.json";
+import { PLACEHOLDER_CATALOG } from "@/core/assets";
+import { type CityInput, type CityModel, parseCityInput } from "@/core/model";
+import { generateCity } from "./city";
+import { generateOutskirts } from "./outskirts";
+import { BUILD_HEIGHT, BUILD_SLOPE, GRADE, gradedHeight, terrainFor } from "./terrain";
+
+const owners = ["demo0", "demo1", "demo2", "demo3", "demo4", "demo6", "demo7"];
+
+/** The same account with its first `count` repositories, oldest first. */
+function grown(owner: string, count: number): CityInput {
+  const input = parseCityInput(large);
+  const repos = [...input.repos].sort((a, b) => (a.createdAt < b.createdAt ? -1 : 1));
+  return { ...input, owner, repos: repos.slice(0, count) };
+}
+
+/** Every tile of a city and the land drawn around it. */
+function land(owner: string, city: CityModel) {
+  const around = generateOutskirts(owner, city);
+  const tiles = new Map<string, { kind: string; h: number }>();
+  const b = around.bounds;
+  for (const g of [...city.ground, ...around.ground]) {
+    // The outer edge of the land drawn thins out and moves as the city grows.
+    if (Math.min(g.x - b.minX, b.maxX - g.x, g.y - b.minY, b.maxY - g.y) < 10) continue;
+    tiles.set(`${g.x},${g.y}`, { kind: g.kind, h: g.h ?? 0 });
+  }
+  return tiles;
+}
+
+describe("terrainFor", () => {
+  it("depends on the owner and the position only", () => {
+    // Asked in two orders, for two owners in turn: the chunks the answers come
+    // from never show in them.
+    const points: [number, number][] = [];
+    for (let y = -70; y <= 70; y += 3) for (let x = -70; x <= 70; x += 3) points.push([x, y]);
+    const forward = points.map(([x, y]) => terrainFor("demo3").height(x, y));
+    const backward = [...points]
+      .reverse()
+      .map(([x, y]) => (terrainFor("demo5").height(x, y), terrainFor("demo3").height(x, y)));
+    expect(backward.reverse()).toEqual(forward);
+  });
+
+  it("measures water, shores and slopes consistently", () => {
+    for (const owner of owners) {
+      const t = terrainFor(owner);
+      for (let y = -30; y <= 30; y++)
+        for (let x = -30; x <= 30; x++) {
+          const w = t.water(x, y);
+          expect(w).toBe(t.geography.water(x, y));
+          const d = t.waterDistance(x, y);
+          if (w) {
+            expect(d).toBe(0);
+            expect(t.height(x, y)).toBe(0);
+            expect(t.buildable(x, y)).toBe(false);
+            continue;
+          }
+          expect(d).toBeGreaterThan(0);
+          const shore = t.shore(x, y);
+          if (d <= 3) expect(shore?.d).toBe(d);
+          else expect(shore).toBeNull();
+          if (t.buildable(x, y)) {
+            expect(t.height(x, y)).toBeLessThanOrEqual(BUILD_HEIGHT);
+            expect(t.slope(x, y)).toBeLessThanOrEqual(BUILD_SLOPE);
+            expect(t.suitability(x, y, "building")).toBeGreaterThan(0);
+          } else expect(t.suitability(x, y, "building")).toBe(0);
+        }
+    }
+  });
+
+  it("founds every town in a lowland", () => {
+    for (const owner of owners) {
+      const t = terrainFor(owner);
+      for (let y = t.centre.y - 6; y <= t.centre.y + 6; y++)
+        for (let x = t.centre.x - 6; x <= t.centre.x + 6; x++)
+          expect(t.height(x, y)).toBeLessThanOrEqual(BUILD_HEIGHT);
+    }
+  });
+
+  it("grades the ground up from built tiles at most GRADE pixels a step", () => {
+    expect(gradedHeight(40, 0)).toBe(0);
+    expect(gradedHeight(40, 1)).toBe(0);
+    expect(gradedHeight(40, 2)).toBe(GRADE);
+    expect(gradedHeight(3, 5)).toBe(3);
+  });
+});
+
+describe("a growing city", () => {
+  it("keeps its water, land and hills where they are", () => {
+    for (const owner of ["demo0", "demo3", "demo6"]) {
+      const big = generateCity(grown(owner, 100), PLACEHOLDER_CATALOG);
+      // Tiles near anything the large city built may be cleared or graded.
+      const near = new Set<string>();
+      const built = [
+        ...big.roads,
+        ...big.buildings.flatMap((b) => {
+          const tiles = [];
+          for (let dx = 0; dx < b.footprint; dx++)
+            for (let dy = 0; dy < b.footprint; dy++)
+              tiles.push({ x: b.origin.x + dx, y: b.origin.y + dy });
+          return tiles;
+        }),
+      ];
+      for (const t of built)
+        for (let dx = -8; dx <= 8; dx++)
+          for (let dy = -8; dy <= 8; dy++) near.add(`${t.x + dx},${t.y + dy}`);
+      const reference = land(owner, big);
+      for (const count of [5, 25]) {
+        const small = land(owner, generateCity(grown(owner, count), PLACEHOLDER_CATALOG));
+        let compared = 0;
+        for (const [key, tile] of small) {
+          const other = reference.get(key);
+          if (!other) continue;
+          // Water never moves, even under a growing city (park ponds aside).
+          if (!near.has(key) || tile.kind === "water")
+            expect(tile.kind === "water", key).toBe(other.kind === "water");
+          if (near.has(key)) continue;
+          compared++;
+          expect(tile, key).toEqual(other);
+        }
+        expect(compared).toBeGreaterThan(300);
+      }
+    }
+  });
+
+  it("does not build on hillsides", () => {
+    for (const owner of owners) {
+      const t = terrainFor(owner);
+      const city = generateCity(grown(owner, 320), PLACEHOLDER_CATALOG);
+      for (const b of city.buildings)
+        for (let dx = 0; dx < b.footprint; dx++)
+          for (let dy = 0; dy < b.footprint; dy++)
+            expect(t.height(b.origin.x + dx, b.origin.y + dy)).toBeLessThanOrEqual(BUILD_HEIGHT);
+    }
+  });
+});

@@ -1,4 +1,4 @@
-import { Container, MeshSimple, Sprite, Texture } from "pixi.js";
+import { Bounds, Container, MeshSimple, Rectangle, Sprite, Texture, getLocalBounds } from "pixi.js";
 import type { AssetCatalog } from "@/core/assets";
 import type { CityModel } from "@/core/model";
 import {
@@ -112,6 +112,16 @@ export class CityRenderer {
     this.stage.centerOn(origin.x + Math.floor(width / 2), origin.y + Math.floor(height / 2));
   }
 
+  /** Centers the camera on a tile of the world. */
+  centerOnTile(x: number, y: number) {
+    if (!this.scene) return;
+    const p = worldToScreen(
+      rotatePoint({ x: x + 0.5, y: y + 0.5 }, this.scene.orientation),
+      this.scene.tile,
+    );
+    this.stage.centerOn(Math.round(p.x), Math.round(p.y));
+  }
+
   /** A texture of painted pixels, destroyed with the scene. */
   private canvasTexture(image: ImageData): Texture {
     const canvas = document.createElement("canvas");
@@ -160,13 +170,27 @@ export class CityRenderer {
     const chunk = (key: string) => {
       let c = chunks.get(key);
       if (!c) {
+        // Added to the stage only once cached (below).
         c = new Container();
         c.cullable = true;
         chunks.set(key, c);
-        this.stage.groundLayer.addChild(c);
       }
       return c;
     };
+    // Trees of the land around the map have chunks of their own, drawn after all
+    // the ground ones, so no raised ground of a neighbouring chunk covers them.
+    const treeChunks = new Map<string, Container>();
+    const treeChunk = (key: string) => {
+      let c = treeChunks.get(key);
+      if (!c) {
+        c = new Container();
+        c.cullable = true;
+        treeChunks.set(key, c);
+        trees.addChild(c);
+      }
+      return c;
+    };
+    const trees = new Container();
     // A tile goes into every chunk its diamond touches: at zooms that are not a
     // whole multiple of the texture resolution, each cached chunk can lose its
     // outermost texels, which would open a seam between chunks.
@@ -248,7 +272,14 @@ export class CityRenderer {
           items.push(item);
         }
         if (item.corners || (density !== 1 && !nearMap(chunkKey))) {
-          for (const mesh of slopeMesh(textures.texture(key), textures.pattern(key), item, tile))
+          const reach = nearMap(chunkKey) ? 1 : 2;
+          for (const mesh of slopeMesh(
+            textures.texture(key),
+            textures.pattern(key),
+            item,
+            tile,
+            reach,
+          ))
             target.addChild(mesh);
           continue;
         }
@@ -268,16 +299,9 @@ export class CityRenderer {
     for (const target of chunks.values()) {
       const painted = shade.paint(groundOf.get(target) ?? []);
       if (!painted) continue;
-      for (const [image, blendMode] of [
-        [painted.shade, "multiply"],
-        [painted.light, "add"],
-      ] as const) {
-        if (!image) continue;
-        const sprite = new Sprite(this.canvasTexture(image));
-        sprite.position.set(painted.left, painted.top);
-        sprite.blendMode = blendMode;
-        target.addChild(sprite);
-      }
+      const sprite = new Sprite(this.canvasTexture(painted.shade));
+      sprite.position.set(painted.left, painted.top);
+      target.addChild(sprite);
     }
     for (const [key, target] of chunks) {
       const [cx, cy] = key.split(",").map(Number) as [number, number];
@@ -285,15 +309,19 @@ export class CityRenderer {
       // into every chunk it touches), so a neighbour's ground never covers it.
       const left = cx * CHUNK_WIDTH - tile.width - 1;
       const top = cy * CHUNK_HEIGHT - tile.height - 1;
+      // The land around the map is cached at one texel per world pixel, so its
+      // shores are painted at that density too.
+      const density = nearMap(key) ? SHORE_DENSITY : 1;
       const image = shores.paint(
         left,
         top,
         CHUNK_WIDTH + 2 * tile.width + 2,
         CHUNK_HEIGHT + 2 * tile.height + 2,
+        density,
       );
       if (!image) continue;
       const sprite = new Sprite(this.canvasTexture(image));
-      sprite.scale.set(1 / SHORE_DENSITY);
+      sprite.scale.set(1 / density);
       sprite.position.set(left, top);
       target.addChild(sprite);
     }
@@ -317,16 +345,22 @@ export class CityRenderer {
           const sprite = new Sprite(texture);
           sprite.scale.set(1 / density);
           sprite.position.set(origin.x, origin.y);
-          chunk(`${cx},${cy}`).addChild(sprite);
+          treeChunk(`${cx},${cy}`).addChild(sprite);
         }
     }
-    for (const [key, chunk] of chunks) {
-      fixBounds(chunk);
+    for (const [key, chunk] of [...chunks, ...treeChunks]) {
+      const [cx, cy] = key.split(",").map(Number) as [number, number];
+      fixBounds(chunk, cx * CHUNK_WIDTH, cy * CHUNK_HEIGHT);
       chunk.cacheAsTexture({
         scaleMode: "nearest",
         resolution: dense && nearMap(key) ? 2 : 1,
       });
     }
+    // Into the stage once cached: making a chunk a render group (as caching does)
+    // while it is on the stage moves each of its children out of the stage's group
+    // one by one.
+    for (const chunk of chunks.values()) this.stage.groundLayer.addChild(chunk);
+    this.stage.groundLayer.addChild(trees);
     this.stage.tileCount = list.ground.length + list.roads.length;
     for (const item of list.objects) {
       const sprite = new Sprite(textures.texture(item.textureKey));
@@ -428,8 +462,22 @@ function groundClamp({ model, orientation, tile }: CityScene) {
  * A chunk's bounds are measured once: the culler then tests one rectangle per
  * chunk instead of walking its thousand tiles every frame.
  */
-function fixBounds(chunk: Container) {
-  chunk.boundsArea = chunk.getLocalBounds().rectangle;
+function fixBounds(chunk: Container, left: number, top: number) {
+  // The cache holds the chunk's own rectangle, nothing past it: each tile and
+  // tree is already in every chunk it touches, and what a chunk draws past its
+  // edge (a slope reaching a pixel into a tile of the next chunk) would cover
+  // that chunk's light with unlit ground.
+  const own = new Rectangle(left, top, CHUNK_WIDTH, CHUNK_HEIGHT);
+  // Measured without the container's bounds cache, which would keep these
+  // bounds and ignore the boundsArea set below when the chunk is cached.
+  const content = getLocalBounds(chunk, new Bounds()).rectangle;
+  // Whole pixels: a cache that starts between two pixels samples every sprite
+  // half a texel off, which opens hairline gaps along the tiles' edges.
+  const x0 = Math.max(own.x, Math.floor(content.x));
+  const y0 = Math.max(own.y, Math.floor(content.y));
+  const x1 = Math.min(own.right, Math.ceil(content.right));
+  const y1 = Math.min(own.bottom, Math.ceil(content.bottom));
+  chunk.boundsArea = new Rectangle(x0, y0, Math.max(0, x1 - x0), Math.max(0, y1 - y0));
   chunk.cullableChildren = false;
   // Nothing in a chunk is picked: hit tests skip its thousand tiles.
   chunk.eventMode = "none";
@@ -448,12 +496,18 @@ function slopeMesh(
   pattern: { texture: Texture; density: number } | undefined,
   item: RenderItem,
   tile: TileSize,
+  /**
+   * Pixels the diamond reaches past its edges. Vertices are rounded to whole
+   * texels (the renderer's roundPixels), so a chunk cached at one texel per
+   * world pixel needs two, or hairline gaps open between neighbouring slopes.
+   */
+  reach = 1,
 ): MeshSimple[] {
   const [top, right, bottom, left] = item.corners ?? [0, 0, 0, 0];
   const { screenX: x, screenY: y } = item;
   const w = tile.width / 2;
   const h = tile.height / 2;
-  const e = pattern ? 1 : 0;
+  const e = pattern ? reach : 0;
   const vertices = new Float32Array([
     x,
     y - top - e,
@@ -473,8 +527,11 @@ function slopeMesh(
   const source = pattern?.texture ?? texture;
   const mesh = new MeshSimple({ texture: source, vertices, uvs, indices });
   // Static: otherwise it re-uploads its vertices every frame, which also redraws
-  // the cached chunk it is in.
+  // the cached chunk it is in. Without its per-frame hook too: a render group
+  // keeps a list of the objects that have one, and with tens of thousands of
+  // meshes keeping that list took about a second while the scene was built.
   mesh.autoUpdate = false;
+  mesh.onRender = null;
   // Its light is painted over it (shading.ts).
   return [mesh];
 }

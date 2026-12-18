@@ -31,32 +31,27 @@ export function roadAlong(rect: BlockRect, side: Facing): Tile[] {
  * neighbours in a fixed order and starts from sorted tiles.
  */
 export function connectRoads(pieces: readonly Tile[], candidates: readonly Tile[]): Tile[] {
-  const road = new Set(pieces.map((t) => at(t.x, t.y)));
-  const open = new Set(candidates.map((t) => at(t.x, t.y)));
-  const parse = (k: string) => k.split(",").map(Number) as [number, number];
-  const steps = [
-    [1, 0],
-    [0, 1],
-    [-1, 0],
-    [0, -1],
-  ] as const;
-  // Sorted by y, then x; each key is parsed once, not on every comparison.
-  const sorted = (keys: Iterable<string>) =>
-    [...keys]
-      .map((k) => ({ k, t: parse(k) }))
-      .sort((a, b) => a.t[1] - b.t[1] || a.t[0] - b.t[0])
-      .map((e) => e.k);
+  // Tiles as numbers ordered by y, then x, so the smallest is the first in that order.
+  const SPAN = 1 << 14;
+  const OFFSET = 1 << 13;
+  const keyOf = (x: number, y: number) => (y + OFFSET) * SPAN + (x + OFFSET);
+  const xOf = (k: number) => (k % SPAN) - OFFSET;
+  const yOf = (k: number) => Math.floor(k / SPAN) - OFFSET;
+  const road = new Set(pieces.map((t) => keyOf(t.x, t.y)));
+  const open = new Set(candidates.map((t) => keyOf(t.x, t.y)));
+  // Neighbours in a fixed order: +x, +y, -x, -y.
+  const steps = [1, SPAN, -1, -SPAN] as const;
 
-  const component = (start: string) => {
+  const component = (start: number) => {
     const seen = new Set([start]);
     const queue = [start];
     for (let i = 0; i < queue.length; i++) {
-      const [x, y] = parse(queue[i]!);
-      for (const [dx, dy] of steps) {
-        const k = at(x + dx, y + dy);
-        if (road.has(k) && !seen.has(k)) {
-          seen.add(k);
-          queue.push(k);
+      const k = queue[i]!;
+      for (const step of steps) {
+        const n = k + step;
+        if (road.has(n) && !seen.has(n)) {
+          seen.add(n);
+          queue.push(n);
         }
       }
     }
@@ -64,47 +59,36 @@ export function connectRoads(pieces: readonly Tile[], candidates: readonly Tile[
   };
 
   for (;;) {
-    let first: string | undefined;
-    let best: [number, number] | undefined;
-    for (const k of road) {
-      const t = parse(k);
-      if (!best || t[1] < best[1] || (t[1] === best[1] && t[0] < best[0])) {
-        first = k;
-        best = t;
-      }
-    }
-    if (first === undefined) break;
+    let first = Infinity;
+    for (const k of road) if (k < first) first = k;
+    if (first === Infinity) break;
     const joined = component(first);
     if (joined.size === road.size) break;
     // Breadth-first search from the joined network over free candidate tiles.
-    const from = new Map<string, string | null>();
-    const queue = sorted(joined);
-    for (const k of queue) from.set(k, null);
-    let reached: string | null = null;
-    for (let i = 0; i < queue.length && reached === null; i++) {
-      const [x, y] = parse(queue[i]!);
-      for (const [dx, dy] of steps) {
-        const k = at(x + dx, y + dy);
-        if (from.has(k)) continue;
-        if (road.has(k)) {
-          from.set(k, queue[i]!);
-          reached = k;
+    const from = new Map<number, number>();
+    const queue = [...joined].sort((a, b) => a - b);
+    for (const k of queue) from.set(k, -1);
+    let reached = -1;
+    for (let i = 0; i < queue.length && reached < 0; i++) {
+      const k = queue[i]!;
+      for (const step of steps) {
+        const n = k + step;
+        if (from.has(n)) continue;
+        if (road.has(n)) {
+          from.set(n, k);
+          reached = n;
           break;
         }
-        if (!open.has(k)) continue;
-        from.set(k, queue[i]!);
-        queue.push(k);
+        if (!open.has(n)) continue;
+        from.set(n, k);
+        queue.push(n);
       }
     }
     // No path along block edges: leave the rest as it is.
-    if (reached === null) break;
-    for (let k: string | null = from.get(reached)!; k !== null && !joined.has(k); k = from.get(k)!)
-      road.add(k);
+    if (reached < 0) break;
+    for (let k = from.get(reached)!; k !== -1 && !joined.has(k); k = from.get(k)!) road.add(k);
   }
-  return [...road].map((k) => {
-    const [x, y] = parse(k);
-    return { x, y };
-  });
+  return [...road].map((k) => ({ x: xOf(k), y: yOf(k) }));
 }
 
 /** Unique road tiles, sorted by y, then x (ARCHITECTURE.md §6.6). */
@@ -252,15 +236,16 @@ export function distanceFrom(
     distance[i] = 0;
     queue[tail++] = i;
   }
+  let d = 0;
+  const visit = (j: number) => {
+    if (distance[j] !== -1) return;
+    distance[j] = d;
+    queue[tail++] = j;
+  };
   for (let head = 0; head < tail; head++) {
     const i = queue[head]!;
     const x = i % cols;
-    const d = distance[i]! + 1;
-    const visit = (j: number) => {
-      if (distance[j] !== -1) return;
-      distance[j] = d;
-      queue[tail++] = j;
-    };
+    d = distance[i]! + 1;
     if (x + 1 < cols) visit(i + 1);
     if (x > 0) visit(i - 1);
     if (i + cols < cols * rows) visit(i + cols);
@@ -271,6 +256,27 @@ export function distanceFrom(
     return Math.max(0, distance[(y - bounds.minY) * cols + (x - bounds.minX)]!);
   };
 }
+
+/** Chance out of 100 of a tree, then of a bush, then of flowers, on each kind of land. */
+const ODDS: Record<Land, readonly [number, number, number]> = {
+  highland: [56, 62, 62],
+  // Hedgerows between fields: a line of trees and bushes, with gaps.
+  hedgerow: [22, 48, 48],
+  track: [0, 0, 0],
+  // Reeds along river and lake banks (decorateFree), a tree or bush now and then.
+  bank: [8, 14, 14],
+  beach: [0, 0, 0],
+  quay: [0, 0, 0],
+  forest: [64, 72, 72],
+  // Open land keeps single trees and small groups, as in the references.
+  clearing: [8, 16, 22],
+  meadow: [6, 10, 16],
+  grass: [8, 12, 13],
+  sand: [0, 3, 3],
+  rocks: [8, 16, 16],
+  field: [0, 0, 0],
+  lake: [0, 0, 0],
+};
 
 /**
  * Nature on the free tiles: woods that thicken away from the city, groves of
@@ -310,28 +316,7 @@ export function decorateFree(
     const pick = hashTile(seed, x, y) % 100;
     let kind: string | null = null;
     if (land) {
-      const tree = () => treeAt(owner, x, y, edge, land === "highland" || high === true);
-      const odds: Record<Land, [number, number, number]> = {
-        highland: [56, 62, 62],
-        // Hedgerows between fields: a line of trees and bushes, with gaps.
-        hedgerow: [22, 48, 48],
-        track: [0, 0, 0],
-        // Reeds along river and lake banks (below), a tree or bush now and then.
-        bank: [8, 14, 14],
-        beach: [0, 0, 0],
-        quay: [0, 0, 0],
-        // Chance out of 100 of a tree, then of a bush, then of flowers.
-        forest: [64, 72, 72],
-        // Open land keeps single trees and small groups, as in the references.
-        clearing: [8, 16, 22],
-        meadow: [6, 10, 16],
-        grass: [8, 12, 13],
-        sand: [0, 3, 3],
-        rocks: [8, 16, 16],
-        field: [0, 0, 0],
-        lake: [0, 0, 0],
-      };
-      let [t, b, f] = odds[land];
+      let [t, b, f] = ODDS[land];
       if (land === "forest" || land === "highland") {
         // Dense stands, open woodland and glades, and a scrubby edge.
         let open = 0;
@@ -358,7 +343,14 @@ export function decorateFree(
         pick < t
           ? land === "rocks"
             ? "pine"
-            : tree()
+            : treeAt(
+                owner,
+                x,
+                y,
+                edge,
+                land === "highland" || high === true,
+                land !== "forest" && land !== "highland",
+              )
           : pick < b
             ? "bush"
             : pick < f

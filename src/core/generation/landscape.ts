@@ -151,12 +151,6 @@ export class Parcels {
   }
 }
 
-/**
- * What grows on an open tile `distance` steps from anything built. Shores get
- * beaches on the sea and grassy or rocky banks on lakes and rivers; highland is
- * rock and pine; farmland comes in whole parcels near town (all over the plains);
- * woods follow a noise field that thickens with distance, with clearings.
- */
 /** The noise fields of one account's countryside, made once per account. */
 interface LandFields {
   crag: Field;
@@ -193,16 +187,30 @@ export function fieldsOf(owner: string): LandFields {
   return f;
 }
 
-export function landAt(
-  owner: string,
-  x: number,
-  y: number,
-  distance: number,
-  geo: Geography,
-  shore: Shore | null,
-  parcels: Parcels,
-  rim = Infinity,
-): Land {
+/** What `landAt` needs to know about a tile besides its position. */
+export interface LandContext {
+  geo: Geography;
+  parcels: Parcels;
+  /** The nearest natural water within a few steps. */
+  shore: Shore | null;
+  /** Steps from the town's centre. */
+  r: number;
+  /** Natural slope: largest rise to a neighbour, in world pixels. */
+  slope: number;
+  /** Steps to the outer edge of the land drawn, where woods and fields thin out. */
+  rim?: number;
+}
+
+/** A rise to a neighbour of this many world pixels or more is bare rock in places. */
+const STEEP = 10;
+
+/**
+ * What grows on a tile when nothing is built there. Natural land depends on the
+ * position only, never on the city (terrain.ts), so it stays put as a city grows;
+ * the city replaces it locally where it builds.
+ */
+export function landAt(owner: string, x: number, y: number, c: LandContext): Land {
+  const { geo, shore, parcels, r, slope, rim = Infinity } = c;
   const f = fieldsOf(owner);
   // Shores are drawn by the renderer's water painter over plain ground: beaches
   // on the sea, sandy, muddy, grassy or rocky banks on lakes and rivers, walled
@@ -212,23 +220,26 @@ export function landAt(
     if (shore.kind === "canal" && shore.d === 1) return "quay";
     if (shore.d === 1) return "bank";
   }
+  const fade = Math.max(0, 8 - rim) * 0.045;
   const high = geo.highland(x, y);
   if (high > 0) {
     const crag = f.crag(x, y) + high * 0.12;
     if (crag > 0.8) return "rocks";
-    if (f.highWood(x, y) + high * 0.5 - Math.max(0, 8 - rim) * 0.045 > 0.62) return "highland";
+    if (f.highWood(x, y) + high * 0.5 - fade > 0.62) return "highland";
   }
-  // Toward the edge of the map the woods thin out into open grass, raggedly, so
-  // the map meets the open land beyond it without a straight forest edge.
-  const wood =
-    f.wood(x, y) + Math.min(0.18, (distance - 2) * 0.03) + geo.woods - Math.max(0, 8 - rim) * 0.045;
+  // Woods thicken away from town; toward the outer edge of the land drawn they
+  // thin out into open grass, raggedly, so it ends without a straight forest edge.
+  const wood = f.wood(x, y) + Math.min(0.18, Math.max(0, r - 5) * 0.013) + geo.woods - fade;
+  // Steep slopes are bare rock where the crags come through, not everywhere.
+  const steep = slope >= STEEP;
+  if (steep && wood <= 0.72 && f.crag(x, y) > 0.5) return "rocks";
   // Rocky outcrops: a few clumps, not a scatter of single stones.
-  if (distance >= 4 && f.rocks(x, y) > 0.83) return "rocks";
-  const reach = geo.farms > 0.7 ? 80 : 26;
-  if (distance >= 2 && distance <= reach && wood < 0.8 && rim >= 3) {
+  if (r >= 6 && f.rocks(x, y) > 0.86) return "rocks";
+  const reach = geo.farms > 0.5 ? Infinity : 64;
+  if (r >= 4 && r <= reach && wood < 0.8 && rim >= 3 && slope < 8) {
     const p = parcels.at(x, y);
     // Farms crowd round town, thinning out with distance.
-    const near = Math.max(0, 0.2 - distance * 0.01);
+    const near = Math.max(0, 0.12 - r * 0.003);
     const farmed = (cx: number, cy: number) => f.farmland(cx, cy) < geo.farms + near;
     if (farmed(p.cx, p.cy)) {
       if (!p.line) return "field";
@@ -255,11 +266,14 @@ export function treeAt(
   y: number,
   edge: boolean,
   conifer = false,
+  /** A lone tree in open land: mostly broadleaf, a conifer only inside a pine stand. */
+  open = false,
 ): string {
   const roll = hashTile(fieldsOf(owner).species, x, y) % 100;
-  if (conifer) return roll < 8 ? "birch" : "pine";
+  if (conifer) return roll < 8 ? "birch" : roll < 16 && !open ? "tree" : "pine";
   // A tree turning now and then, not a wood on fire.
   if (roll < 2) return "autumn";
   if (edge && roll < 35) return "birch";
-  return fieldsOf(owner).stand(x, y) > 0.55 ? "pine" : roll < 20 ? "birch" : "tree";
+  const stand = fieldsOf(owner).stand(x, y);
+  return stand > (open ? 0.7 : 0.55) ? "pine" : roll < 20 ? "birch" : "tree";
 }

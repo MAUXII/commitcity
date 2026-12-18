@@ -8,3 +8,4 @@ export * from "./surroundings";
 export * from "./city";
 export * from "./invariants";
 export * from "./outskirts";
+export * from "./terrain";

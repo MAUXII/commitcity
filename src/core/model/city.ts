@@ -69,7 +69,7 @@ export interface GroundTile {
   y: number;
   kind: GroundKind;
   variant: number;
-  /** Height above sea level in world pixels; absent when 0 (generation/relief.ts). */
+  /** Height above sea level in world pixels; absent when 0 (generation/terrain.ts). */
   h?: number;
 }
 

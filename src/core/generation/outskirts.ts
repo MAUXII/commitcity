@@ -1,23 +1,20 @@
 import { GROUND_VARIANT_COUNT } from "@/core/assets";
 import { type CityModel, type Decoration, type GroundTile, WATER_BODIES } from "@/core/model";
-import { geographyFor } from "./geography";
-import { StreetGrid } from "./grid";
-import { LAND_GROUND, Parcels, type Shore, landAt } from "./landscape";
-import { CLIFF, HIGH, reliefFor } from "./relief";
+import { LAND_GROUND } from "./landscape";
+import { HIGH, farmable, terrainFor } from "./terrain";
 import { decorateFree, groundSeedOf, groundVariant, tileKey } from "./surroundings";
 import { farmsteads, tilesUnder } from "./farms";
 
 // The land around the map (ADR 0001: pure and deterministic). The city's model
-// covers the town and a margin of countryside; past it the same geography goes
-// on, so rivers, coasts, hills, woods and farms do not stop at the map's edge.
+// covers the town and a margin of countryside; past it the same terrain
+// (terrain.ts) goes on, so rivers, coasts, hills, woods and farms do not stop at
+// the map's edge. Only the outer few tiles thin out and flatten, so the land
+// drawn ends softly; as the city grows, that edge moves out.
 // It is not part of the city model (nothing in it belongs to a repository and
 // it does not change the city); the renderer asks for it when it draws.
 
 /** Tiles of land drawn around the map on each side. */
 export const OUTSKIRTS = 26;
-
-/** Steps from the built town assumed at the map's edge. */
-const EDGE_DISTANCE = 12;
 
 export interface Outskirts {
   /** Ground of the ring around the map (never inside the model's bounds). */
@@ -36,25 +33,19 @@ export function generateOutskirts(owner: string, model: CityModel, ring = OUTSKI
   };
   const inside = (x: number, y: number) =>
     x >= inner.minX && x <= inner.maxX && y >= inner.minY && y <= inner.maxY;
-  const outside = (x: number, y: number) =>
-    Math.max(inner.minX - x, x - inner.maxX, inner.minY - y, y - inner.maxY, 0);
-  const distance = (x: number, y: number) => EDGE_DISTANCE + outside(x, y);
-  const geo = geographyFor(owner, new StreetGrid(owner));
-  const parcels = new Parcels(owner);
+  const terrain = terrainFor(owner);
+  const parcels = terrain.parcels;
   const groundSeed = groundSeedOf(owner);
-  const relief = reliefFor(owner, geo, bounds, distance, true);
-
-  // Natural water near each tile, up to three steps, as in the city's margin.
-  const shoreOf = (x: number, y: number): Shore | null => {
-    for (let d = 1; d <= 3; d++)
-      for (let dy = -d; dy <= d; dy++) {
-        const dx = d - Math.abs(dy);
-        for (const sx of dx === 0 ? [0] : [-dx, dx]) {
-          const w = geo.water(x + sx, y + dy);
-          if (w) return { kind: w, d };
-        }
-      }
-    return null;
+  const rimOf = (x: number, y: number) =>
+    Math.min(x - bounds.minX, bounds.maxX - x, y - bounds.minY, bounds.maxY - y);
+  // The outermost tiles level off, so the land ends without a raised edge: the
+  // last few are flat, so no light from a slope reaches the very edge.
+  const height = (x: number, y: number) => {
+    const rim = rimOf(x, y);
+    const h = terrain.height(x, y);
+    if (rim >= 10) return h;
+    const t = Math.max(0, (rim - 3) / 7);
+    return Math.round(h * t * t * (3 - 2 * t));
   };
 
   const ground: GroundTile[] = [];
@@ -62,15 +53,12 @@ export function generateOutskirts(owner: string, model: CityModel, ring = OUTSKI
   for (let y = bounds.minY; y <= bounds.maxY; y++)
     for (let x = bounds.minX; x <= bounds.maxX; x++) {
       if (inside(x, y)) continue;
-      const w = geo.water(x, y);
+      const w = terrain.water(x, y);
       if (w) {
         ground.push({ x, y, kind: "water", variant: WATER_BODIES.indexOf(w) });
         continue;
       }
-      const rim = Math.min(x - bounds.minX, bounds.maxX - x, y - bounds.minY, bounds.maxY - y);
-      let land = landAt(owner, x, y, distance(x, y), geo, shoreOf(x, y), parcels, rim);
-      if (relief.steepness(x, y) >= CLIFF && land !== "forest" && land !== "highland")
-        land = "rocks";
+      const land = terrain.land(x, y, rimOf(x, y));
       const tile: GroundTile = {
         x,
         y,
@@ -83,7 +71,7 @@ export function generateOutskirts(owner: string, model: CityModel, ring = OUTSKI
               })()
             : groundVariant(groundSeed, x, y),
       };
-      const h = relief.at(x, y);
+      const h = height(x, y);
       if (h) tile.h = h;
       ground.push(tile);
       free.push({
@@ -106,13 +94,18 @@ export function generateOutskirts(owner: string, model: CityModel, ring = OUTSKI
     owner,
     parcels,
     fields,
-    (x, y) => byTile.get(tileKey(x, y))?.kind === "field" && relief.steepness(x, y) < 6,
+    (x, y) => farmable(terrain, x, y) && (inside(x, y) || rimOf(x, y) >= 3),
   );
   for (const farm of farms)
     for (const t of tilesUnder(farm)) {
-      const g = byTile.get(tileKey(t.x, t.y))!;
+      const g = byTile.get(tileKey(t.x, t.y));
+      if (!g) continue;
       g.kind = "grass";
       g.variant = groundVariant(groundSeed, t.x, t.y);
     }
-  return { ground, decorations: [...farms, ...decorateFree(owner, free)], bounds };
+  return {
+    ground,
+    decorations: [...farms.filter((f) => !inside(f.x, f.y)), ...decorateFree(owner, free)],
+    bounds,
+  };
 }

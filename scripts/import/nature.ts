@@ -188,13 +188,15 @@ export const PLANTS: Record<string, Placed[][]> = {
       [pak("tree090", 4, 0, { flip: true, grade: DEEPER }), 0, 5],
     ],
   ],
+  // Full spruces rather than tall thin firs, mixed in the groups so a pine wood
+  // is not one tree repeated.
   pine: [
-    [[pak("tree083", 4), 0, 0]],
-    [[pak("tree083", 3, 0, { flip: true }), 0, 0]],
+    [[pak("tree121", 3), 0, 0]],
+    [[pak("tree140", 3, 0, { flip: true, grade: GREENER }), 0, 0]],
     [
       [pak("tree083", 3), -11, -3],
-      [pak("tree083", 4, 0, { flip: true }), 10, -1],
-      [pak("tree100", 3, 3), -1, 5],
+      [pak("tree130", 3, 0, { flip: true, grade: DEEPER }), 10, -1],
+      [pak("tree121", 2), -1, 5],
     ],
   ],
   birch: [

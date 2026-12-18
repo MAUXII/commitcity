@@ -26,9 +26,8 @@ import { StreetGrid } from "./grid";
 import { sortRepos } from "./order";
 import { MAIN_STREET_BLOCK, packBuildings } from "./packing";
 import { isParkBlock, parkBlock } from "./parks";
-import { geographyFor } from "./geography";
-import { LAND_GROUND, Parcels, type Shore, landAt, landscapeMargin } from "./landscape";
-import { CLIFF, HIGH, reliefFor } from "./relief";
+import { LAND_GROUND, landscapeMargin } from "./landscape";
+import { HIGH, farmable, gradedHeight, terrainFor } from "./terrain";
 import { farmsteads, tilesUnder } from "./farms";
 import { blockAt } from "./spiral";
 import {
@@ -111,9 +110,11 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
   ].sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const parts = groups.flatMap((g) => g.parts);
   const key = tileKey;
-  // The city grows around the water: a block whose lot or streets would stand in
-  // the sea, a lake or the river is left to nature.
-  const geo = geographyFor(owner, grid);
+  // The city grows on the terrain (terrain.ts), which never depends on the
+  // repositories: a block whose lot or streets would stand in the sea, a lake or
+  // the river is left to nature, and so is one on a hillside or in the highland.
+  const terrain = terrainFor(owner);
+  const geo = terrain.geography;
   const wetBlocks = new Map<number, boolean>();
   const wet = (k: number) => {
     let w = wetBlocks.get(k);
@@ -121,15 +122,25 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
       const r = grid.rect(blockAt(k));
       w = false;
       for (let x = r.x - 1; x <= r.x + r.w && !w; x++)
-        for (let y = r.y - 1; y <= r.y + r.h && !w; y++) if (geo.water(x, y)) w = true;
+        for (let y = r.y - 1; y <= r.y + r.h && !w; y++) if (terrain.water(x, y)) w = true;
       wetBlocks.set(k, w);
     }
     return w;
   };
+  const steepBlocks = new Map<number, boolean>();
+  const steep = (k: number) => {
+    let s = steepBlocks.get(k);
+    if (s === undefined) {
+      // The first blocks, on the main street, always stand in the town's lowland.
+      s = k !== 0 && k !== MAIN_STREET_BLOCK && !terrain.areaBuildable(grid.rect(blockAt(k)));
+      steepBlocks.set(k, s);
+    }
+    return s;
+  };
   const { placements, blocks } = packBuildings(
     grid,
     parts.map((p) => ({ footprint: p.traits.footprint, gap: p.gap })),
-    (k) => isParkBlock(owner, k) || wet(k),
+    (k) => isParkBlock(owner, k) || wet(k) || steep(k),
   );
 
   // Zones: the inner third of the built rings is the core, the next third
@@ -205,7 +216,9 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
     ...used.filter((b) => b.index !== MAIN_STREET_BLOCK).map((b) => b.index),
   );
   const parks = blocks
-    .filter((b) => b.index < last && isParkBlock(owner, b.index) && !wet(b.index))
+    .filter(
+      (b) => b.index < last && isParkBlock(owner, b.index) && !wet(b.index) && !steep(b.index),
+    )
     .map((b) => ({ rect: b.rect, layout: parkBlock(owner, b.rect, b.index) }));
   const sides = [0, 1, 2, 3] as const;
   const pieces = [
@@ -215,9 +228,12 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
     }),
     ...parks.flatMap((p) => sides.flatMap((s) => roadAlong(p.rect, s))),
   ];
-  const edges = [...used.map((b) => b.rect), ...parks.map((p) => p.rect)].flatMap((r) =>
-    sides.flatMap((s) => roadAlong(r, s)),
-  );
+  // Streets join up along the blocks in use and, where the city grew around a
+  // hill, over it: the edges of the hillside blocks it skipped.
+  const climbs = blocks.filter((b) => b.index < last && steep(b.index) && !wet(b.index));
+  const edges = [...used, ...parks, ...climbs]
+    .map((b) => b.rect)
+    .flatMap((r) => sides.flatMap((s) => roadAlong(r, s)));
   // Streets cross the river on bridges: where a street reaches both banks, every
   // few blocks, and anywhere the network needs one to join up.
   const band = geo.band;
@@ -318,54 +334,26 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
   // The countryside grows wilder away from anything built: woods close in at the
   // edge, with a shaded floor under them, and lighter meadows in the open grass.
   const built = new Set([...blocked, ...inPark]);
-  const distance = distanceFrom(built, bounds);
+  // Steps to the nearest built tile; with nothing built, all of it is countryside.
+  const near = distanceFrom(built, bounds);
+  const distance = built.size ? near : () => Infinity;
+  // Ground height: natural, graded down to level ground where the city builds.
+  const heightAt = (x: number, y: number) => gradedHeight(terrain.height(x, y), distance(x, y));
   const groves: NonNullable<Parameters<typeof inGrove>[4]> = new Map();
   const meadows: NonNullable<Parameters<typeof inMeadow>[3]> = new Map();
   const free: Parameters<typeof decorateFree>[1][number][] = [];
-  // Natural water, and how far each land tile is from it (up to three steps).
-  const cols = bounds.maxX - bounds.minX + 1;
-  const cells = cols * (bounds.maxY - bounds.minY + 1);
-  const shoreStep = new Int8Array(cells).fill(-1);
-  const shoreKind = new Uint8Array(cells);
-  const queue = new Int32Array(cells);
-  let tail = 0;
+  // Natural water, from the terrain.
   for (let y = bounds.minY; y <= bounds.maxY; y++)
     for (let x = bounds.minX; x <= bounds.maxX; x++) {
-      const w = geo.water(x, y);
+      const w = terrain.water(x, y);
       if (!w) continue;
       const k = key(x, y);
       if (!kinds.has(k)) {
         kinds.set(k, "water");
         variants.set(k, WATER_BODIES.indexOf(w));
       }
-      const i = (y - bounds.minY) * cols + (x - bounds.minX);
-      shoreStep[i] = 0;
-      shoreKind[i] = WATER_BODIES.indexOf(w);
-      queue[tail++] = i;
     }
-  for (let head = 0; head < tail; head++) {
-    const i = queue[head]!;
-    const d = shoreStep[i]! + 1;
-    if (d > 3) continue;
-    const x = i % cols;
-    const visit = (j: number) => {
-      if (shoreStep[j] !== -1) return;
-      shoreStep[j] = d;
-      shoreKind[j] = shoreKind[i]!;
-      queue[tail++] = j;
-    };
-    if (x + 1 < cols) visit(i + 1);
-    if (x > 0) visit(i - 1);
-    if (i + cols < cells) visit(i + cols);
-    if (i >= cols) visit(i - cols);
-  }
-  const shoreAt = (x: number, y: number): Shore | null => {
-    const i = (y - bounds.minY) * cols + (x - bounds.minX);
-    const d = shoreStep[i]!;
-    return d < 0 ? null : { kind: WATER_BODIES[shoreKind[i]!] as Shore["kind"], d };
-  };
-  const parcels = new Parcels(owner);
-  const relief = reliefFor(owner, geo, bounds, distance);
+  const parcels = terrain.parcels;
   const fieldTiles: { x: number; y: number }[] = [];
 
   for (let y = bounds.minY; y <= bounds.maxY; y++) {
@@ -380,13 +368,16 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
       }
       const d = distance(x, y);
       // Out of town the land follows the landscape: shores, woods, farms, rocks.
-      const shore = shoreAt(x, y);
-      if (!inBlock.has(k) && !garden && !kinds.has(k) && (d >= 2 || (d >= 1 && shore))) {
-        const rim = Math.min(x - bounds.minX, bounds.maxX - x, y - bounds.minY, bounds.maxY - y);
-        let land = landAt(owner, x, y, d, geo, shore, parcels, rim);
-        // Slopes too steep to farm or grow on are bare rock.
-        if (relief.steepness(x, y) >= CLIFF && land !== "forest" && land !== "highland")
-          land = "rocks";
+      if (
+        !inBlock.has(k) &&
+        !garden &&
+        !kinds.has(k) &&
+        (d >= 2 || (d >= 1 && terrain.shore(x, y)))
+      ) {
+        // The natural land, cleared locally: woods give way to open land right
+        // next to the streets.
+        let land = terrain.land(x, y);
+        if (d <= 2 && (land === "forest" || land === "highland")) land = "clearing";
         kinds.set(k, LAND_GROUND[land]);
         if (land === "field") {
           const p = parcels.at(x, y);
@@ -402,7 +393,7 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
           wild: 0,
           land,
           edge: d <= 5,
-          high: relief.at(x, y) >= HIGH,
+          high: heightAt(x, y) >= HIGH,
         });
         continue;
       }
@@ -418,22 +409,33 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
       free.push({ x, y, garden, dirt: kinds.get(k) === "dirt", density, wild });
     }
   }
-  // Farms in the fields, on level ground; their yards are grass.
+  // Farms in the fields, on level ground; their yards are grass. Where a farm
+  // is cut by the map's edge, the terrain says what lies beyond, so the farm
+  // stands where it stands however large the map is; it belongs to the side of
+  // the edge its corner is on (outskirts.ts draws the others).
+  const inMap = (x: number, y: number) =>
+    x >= bounds.minX && x <= bounds.maxX && y >= bounds.minY && y <= bounds.maxY;
   const farms = farmsteads(
     owner,
     parcels,
     fieldTiles,
-    (x, y) => kinds.get(key(x, y)) === "field" && relief.steepness(x, y) < 6,
+    (x, y) => farmable(terrain, x, y) && (!inMap(x, y) || kinds.get(key(x, y)) === "field"),
   );
   for (const farm of farms)
     for (const t of tilesUnder(farm)) {
+      if (!inMap(t.x, t.y)) continue;
       kinds.set(key(t.x, t.y), "grass");
       variants.delete(key(t.x, t.y));
     }
-  const decorations = [...parkDecorations, ...farms, ...decorateFree(owner, free)];
+  const decorations = [
+    ...parkDecorations,
+    ...farms.filter((f) => inMap(f.x, f.y)),
+    ...decorateFree(owner, free),
+  ];
   const ground = fillGround(owner, bounds, kinds, variants);
   for (const g of ground) {
-    const h = relief.at(g.x, g.y);
+    if (g.kind === "water") continue;
+    const h = heightAt(g.x, g.y);
     if (h) g.h = h;
   }
 

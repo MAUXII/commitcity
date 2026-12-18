@@ -26,6 +26,8 @@ export interface CityStart {
    * the viewer prefers reduced motion. Pointer input is left to the page's CSS.
    */
   passive?: boolean;
+  /** Dev only: a tile to center the camera on, for screenshots framed alike. */
+  at?: { x: number; y: number } | null;
 }
 
 export interface City {
@@ -86,6 +88,7 @@ export function useCity(input: CityInput, start: CityStart): City {
   }
   // Center on a building selected by the URL once the city is on screen.
   const focusPending = useRef(selected !== null);
+  const atPending = useRef(start.at ?? null);
   const shownModel = useRef<typeof model | null>(null);
 
   useEffect(() => {
@@ -140,6 +143,9 @@ export function useCity(input: CityInput, start: CityStart): City {
     // Keep the selection in view: on load from the URL, and after a rotation.
     if (selected && (focusPending.current || rotated)) renderer.focus(selected);
     focusPending.current = false;
+    if (atPending.current && !selected)
+      renderer.centerOnTile(atPending.current.x, atPending.current.y);
+    atPending.current = null;
     // `selected` is read only to keep it in view.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, model, surroundings, orientation, assets, catalog]);

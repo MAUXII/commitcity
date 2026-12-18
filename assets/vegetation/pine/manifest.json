@@ -1,7 +1,7 @@
 {
   "id": "pine",
   "kind": "vegetation",
-  "authors": ["Sarlock"],
+  "authors": ["Napik", "Sarlock"],
   "license": "Artistic-2.0",
   "aiAssisted": false,
   "source": "https://github.com/simutrans/pak128",

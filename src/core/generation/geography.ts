@@ -71,7 +71,7 @@ export function geographyFor(
   let water: (x: number, y: number) => WaterKind | null = () => null;
   let band: RiverBand | null = null;
   let woods = 0;
-  let farms = 0.45;
+  let farms = 0.38;
   let highland: (x: number, y: number) => number = none;
 
   /** Sea beyond a ragged coast `near` tiles from the center on `side`, with a bay. */
@@ -141,7 +141,7 @@ export function geographyFor(
       let course = courses.get(t);
       if (!course) {
         // Leaving town the channel eases out of the band into broad bends.
-        const ease = Math.min(1, out / 8);
+        const ease = Math.min(1, out / 12);
         const natural = 1 + width(t, 0) * 2.2;
         const half = canal + (natural - canal) * ease;
         const swing = ease * (9 * (meander(t, 0) * 2 - 1) + 1.5 * (wiggle(t, 0) * 2 - 1));
@@ -162,7 +162,7 @@ export function geographyFor(
       const s = sea(side, 9 + h("near", 5));
       const l = lakes(1, 2, 4, 16, 24);
       water = (x, y) => (s(x, y) ? "sea" : l(x, y) ? "lake" : null);
-      farms = 0.35;
+      farms = 0.3;
       break;
     }
     case "cape": {
@@ -170,28 +170,28 @@ export function geographyFor(
       const b = sea((side + 1) % 4, 11 + h("near2", 5));
       water = (x, y) => (a(x, y) || b(x, y) ? "sea" : null);
       woods = 0.04;
-      farms = 0.25;
+      farms = 0.22;
       break;
     }
     case "river": {
       const r = river(axis, riverIndex, 10);
       const l = lakes(1, 3, 5, 18, 26);
       water = (x, y) => r(x, y) ?? (l(x, y) ? "lake" : null);
-      farms = 0.5;
+      farms = 0.42;
       break;
     }
     case "lakes": {
       const l = lakes(4, 3, 7, 10, 26);
       water = (x, y) => (l(x, y) ? "lake" : null);
       woods = 0.06;
-      farms = 0.3;
+      farms = 0.26;
       break;
     }
     case "forest": {
       const l = lakes(2, 2, 4, 12, 22);
       water = (x, y) => (l(x, y) ? "lake" : null);
       woods = 0.16;
-      farms = 0.12;
+      farms = 0.1;
       break;
     }
     case "plains": {
@@ -205,7 +205,7 @@ export function geographyFor(
         return Math.abs(c - centre) <= 1 ? "river" : null;
       };
       woods = -0.06;
-      farms = 0.72;
+      farms = 0.62;
       break;
     }
     case "valley": {
@@ -213,14 +213,14 @@ export function geographyFor(
       const r = river(axis, riverIndex, 9);
       water = r;
       woods = 0.04;
-      farms = 0.3;
-      const rise = 12 + h("rise", 5);
+      farms = 0.26;
+      const rise = 24 + h("rise", 7);
       const ridge = fractalField(`${owner}:ridge`, 9);
       highland = (x, y) => {
         const c = axis === "x" ? y : x;
         const t = axis === "x" ? x : y;
         const edge = rise + (ridge(t, 0) * 2 - 1) * 4;
-        return Math.max(0, Math.min(1, (Math.abs(c) - edge) / 6));
+        return Math.max(0, Math.min(1, (Math.abs(c) - edge) / 10));
       };
       break;
     }
