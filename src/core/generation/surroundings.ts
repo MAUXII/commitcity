@@ -26,11 +26,16 @@ export function roadAlong(rect: BlockRect, side: Facing): Tile[] {
 
 /**
  * Joins road pieces into one network: while there are separate pieces, the
- * shortest path along `candidates` (the edges of the city's blocks) from the
- * first piece to any other is paved. Deterministic: the search visits
- * neighbours in a fixed order and starts from sorted tiles.
+ * cheapest path along `candidates` (the edges of the city's blocks) from the
+ * first piece to any other is paved. `cost` prices a step onto a candidate
+ * (a climb, a bridge); by default every step costs 1. Deterministic: the
+ * search visits neighbours in a fixed order and breaks ties by tile order.
  */
-export function connectRoads(pieces: readonly Tile[], candidates: readonly Tile[]): Tile[] {
+export function connectRoads(
+  pieces: readonly Tile[],
+  candidates: readonly Tile[],
+  cost: (from: Tile, to: Tile) => number = () => 1,
+): Tile[] {
   // Tiles as numbers ordered by y, then x, so the smallest is the first in that order.
   const SPAN = 1 << 14;
   const OFFSET = 1 << 13;
@@ -64,24 +69,32 @@ export function connectRoads(pieces: readonly Tile[], candidates: readonly Tile[
     if (first === Infinity) break;
     const joined = component(first);
     if (joined.size === road.size) break;
-    // Breadth-first search from the joined network over free candidate tiles.
+    // Cheapest-first search from the joined network over free candidate tiles.
     const from = new Map<number, number>();
-    const queue = [...joined].sort((a, b) => a - b);
-    for (const k of queue) from.set(k, -1);
+    const dist = new Map<number, number>();
+    const heap = new MinHeap();
+    for (const k of [...joined].sort((a, b) => a - b)) {
+      from.set(k, -1);
+      dist.set(k, 0);
+      heap.push(0, k);
+    }
     let reached = -1;
-    for (let i = 0; i < queue.length && reached < 0; i++) {
-      const k = queue[i]!;
+    while (heap.size && reached < 0) {
+      const [g, k] = heap.pop();
+      if (g > dist.get(k)!) continue;
       for (const step of steps) {
         const n = k + step;
-        if (from.has(n)) continue;
-        if (road.has(n)) {
+        if (road.has(n) && !joined.has(n)) {
           from.set(n, k);
           reached = n;
           break;
         }
-        if (!open.has(n)) continue;
+        if (!open.has(n) || joined.has(n)) continue;
+        const ng = g + cost({ x: xOf(k), y: yOf(k) }, { x: xOf(n), y: yOf(n) });
+        if (ng >= (dist.get(n) ?? Infinity)) continue;
+        dist.set(n, ng);
         from.set(n, k);
-        queue.push(n);
+        heap.push(ng, n);
       }
     }
     // No path along block edges: leave the rest as it is.
@@ -90,6 +103,47 @@ export function connectRoads(pieces: readonly Tile[], candidates: readonly Tile[
   }
   return [...road].map((k) => ({ x: xOf(k), y: yOf(k) }));
 }
+
+/** A binary min-heap of [priority, tile]; ties go to the smaller tile. */
+class MinHeap {
+  private readonly items: [number, number][] = [];
+  get size() {
+    return this.items.length;
+  }
+  push(p: number, k: number) {
+    const a = this.items;
+    a.push([p, k]);
+    let i = a.length - 1;
+    while (i > 0) {
+      const up = (i - 1) >> 1;
+      if (!before(a[i]!, a[up]!)) break;
+      [a[i], a[up]] = [a[up]!, a[i]!];
+      i = up;
+    }
+  }
+  pop(): [number, number] {
+    const a = this.items;
+    const top = a[0]!;
+    const end = a.pop()!;
+    if (a.length) {
+      a[0] = end;
+      let i = 0;
+      for (;;) {
+        const l = 2 * i + 1;
+        const r = l + 1;
+        let m = i;
+        if (l < a.length && before(a[l]!, a[m]!)) m = l;
+        if (r < a.length && before(a[r]!, a[m]!)) m = r;
+        if (m === i) break;
+        [a[i], a[m]] = [a[m]!, a[i]!];
+        i = m;
+      }
+    }
+    return top;
+  }
+}
+const before = (a: [number, number], b: [number, number]) =>
+  a[0] < b[0] || (a[0] === b[0] && a[1] < b[1]);
 
 /** Unique road tiles, sorted by y, then x (ARCHITECTURE.md §6.6). */
 export function uniqueRoads(tiles: readonly Tile[]): RoadTile[] {

@@ -113,7 +113,9 @@ export function shading(ground: readonly RenderItem[], tile: TileSize): Shading 
         const [t, r, b, l] = item.corners ?? [0, 0, 0, 0];
         const sx = item.screenX - left;
         const sy = item.screenY - top;
-        const flat = !item.corners;
+        // A terrace is level: no light from the slopes around it.
+        const c = item.corners;
+        const flat = !c || (c[0] === c[1] && c[1] === c[2] && c[2] === c[3]);
         const lt = flat ? 1 : lightAt(x, y);
         const lr = flat ? 1 : lightAt(x + 1, y);
         const lb = flat ? 1 : lightAt(x + 1, y + 1);

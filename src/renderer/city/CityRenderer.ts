@@ -1,5 +1,15 @@
-import { Bounds, Container, MeshSimple, Rectangle, Sprite, Texture, getLocalBounds } from "pixi.js";
+import {
+  Bounds,
+  Container,
+  Graphics,
+  MeshSimple,
+  Rectangle,
+  Sprite,
+  Texture,
+  getLocalBounds,
+} from "pixi.js";
 import type { AssetCatalog } from "@/core/assets";
+import type { Wall } from "@/core/view";
 import type { CityModel } from "@/core/model";
 import {
   type Orientation,
@@ -325,29 +335,50 @@ export class CityRenderer {
       sprite.position.set(left, top);
       target.addChild(sprite);
     }
-    for (const item of list.roads) place(item, item.textureKey);
-    // High-detail ground keeps its detail in the cache: two texels per world pixel.
-    // Trees and bushes of the land around the map go into the ground's chunks,
-    // after the ground, into every chunk they overlap: thousands of them cost no
-    // more than the ground. They stand behind the map's own objects.
-    for (const item of list.far) {
+    // Bridge decks and arches, over the water and under the road surface.
+    const spriteChunks = (item: RenderItem, chunkOf: (key: string) => Container) => {
       const texture = textures.texture(item.textureKey);
       const density = textures.density(item.textureKey);
       const width = texture.width / density;
       const height = texture.height / density;
       const origin = spriteOrigin(item, width, height);
-      const x0 = Math.floor(origin.x / CHUNK_WIDTH);
-      const x1 = Math.floor((origin.x + width) / CHUNK_WIDTH);
-      const y0 = Math.floor(origin.y / CHUNK_HEIGHT);
-      const y1 = Math.floor((origin.y + height) / CHUNK_HEIGHT);
-      for (let cx = x0; cx <= x1; cx++)
-        for (let cy = y0; cy <= y1; cy++) {
+      for (let cx = Math.floor(origin.x / CHUNK_WIDTH); cx * CHUNK_WIDTH <= origin.x + width; cx++)
+        for (
+          let cy = Math.floor(origin.y / CHUNK_HEIGHT);
+          cy * CHUNK_HEIGHT <= origin.y + height;
+          cy++
+        ) {
           const sprite = new Sprite(texture);
           sprite.scale.set(1 / density);
           sprite.position.set(origin.x, origin.y);
-          treeChunk(`${cx},${cy}`).addChild(sprite);
+          chunkOf(`${cx},${cy}`).addChild(sprite);
+        }
+    };
+    for (const item of list.under) spriteChunks(item, chunk);
+    for (const item of list.roads) place(item, item.textureKey);
+    // Retaining walls over the ground and roads, in every chunk they reach.
+    const wallsIn = new Map<Container, Wall[]>();
+    for (const wall of list.walls) {
+      const xs = [wall.points[0], wall.points[2], wall.points[4], wall.points[6]];
+      const ys = [wall.points[1], wall.points[3], wall.points[5], wall.points[7]];
+      const x0 = Math.floor(Math.min(...xs) / CHUNK_WIDTH);
+      const x1 = Math.floor(Math.max(...xs) / CHUNK_WIDTH);
+      const y0 = Math.floor(Math.min(...ys) / CHUNK_HEIGHT);
+      const y1 = Math.floor(Math.max(...ys) / CHUNK_HEIGHT);
+      for (let cx = x0; cx <= x1; cx++)
+        for (let cy = y0; cy <= y1; cy++) {
+          const target = chunk(`${cx},${cy}`);
+          let list = wallsIn.get(target);
+          if (!list) wallsIn.set(target, (list = []));
+          list.push(wall);
         }
     }
+    for (const [target, walls] of wallsIn) target.addChild(drawWalls(walls));
+    // High-detail ground keeps its detail in the cache: two texels per world pixel.
+    // Trees and bushes of the land around the map go into the ground's chunks,
+    // after the ground, into every chunk they overlap: thousands of them cost no
+    // more than the ground. They stand behind the map's own objects.
+    for (const item of list.far) spriteChunks(item, treeChunk);
     for (const [key, chunk] of [...chunks, ...treeChunks]) {
       const [cx, cy] = key.split(",").map(Number) as [number, number];
       fixBounds(chunk, cx * CHUNK_WIDTH, cy * CHUNK_HEIGHT);
@@ -363,6 +394,21 @@ export class CityRenderer {
     this.stage.groundLayer.addChild(trees);
     this.stage.tileCount = list.ground.length + list.roads.length;
     for (const item of list.objects) {
+      if (item.cap) {
+        // Raised ground drawn again in front of a lower building (renderList.ts).
+        const cap = new Container();
+        for (const mesh of slopeMesh(
+          textures.texture(item.textureKey),
+          textures.pattern(item.textureKey),
+          item,
+          tile,
+        ))
+          cap.addChild(mesh);
+        if (item.cap.walls.length) cap.addChild(drawWalls(item.cap.walls));
+        cap.cullable = true;
+        this.stage.objectLayer.addChild(cap);
+        continue;
+      }
       const sprite = new Sprite(textures.texture(item.textureKey));
       // High-detail art has several sprite pixels per world pixel.
       const density = textures.density(item.textureKey);
@@ -534,4 +580,43 @@ function slopeMesh(
   mesh.onRender = null;
   // Its light is painted over it (shading.ts).
   return [mesh];
+}
+
+/** Stone of retaining walls: faces toward the light and in shade, joints, coping. */
+const WALL_LIT = 0xb8ae9a;
+const WALL_SHADE = 0x8a8170;
+const WALL_JOINT_LIT = 0x93897a;
+const WALL_JOINT_SHADE = 0x6a6256;
+const WALL_TOP = 0xd8cfba;
+/** Courses of stone, in world pixels: height and length of a block. */
+const COURSE = 4;
+const STONE = 8;
+
+/**
+ * Retaining walls drawn as dressed stone: courses that follow the wall's slant,
+ * staggered joints, a light coping along the top. Joints are placed in screen
+ * pixels, so neighbouring walls line up.
+ */
+function drawWalls(walls: readonly Wall[]): Graphics {
+  const g = new Graphics();
+  for (const { points: p, face } of walls)
+    g.poly([...p]).fill(face === "left" ? WALL_LIT : WALL_SHADE);
+  for (const { points: p, face } of walls) {
+    const [x0, y0, x1, y1, , y2, , y3] = p;
+    const joint = face === "left" ? WALL_JOINT_LIT : WALL_JOINT_SHADE;
+    const span = x1 - x0;
+    for (let x = Math.ceil(x0); x < x1; x++) {
+      const t = (x + 0.5 - x0) / span;
+      const top = Math.round(y0 + (y1 - y0) * t);
+      const bottom = y3 + (y2 - y3) * t;
+      g.rect(x, top, 1, 1).fill(WALL_TOP);
+      for (let r = 0; top + COURSE * r < bottom - 1; r++) {
+        const y = top + COURSE * r;
+        if (r > 0) g.rect(x, y, 1, 1).fill(joint);
+        if ((((x + (r % 2) * (STONE / 2)) % STONE) + STONE) % STONE === 0)
+          g.rect(x, y + 1, 1, Math.min(COURSE - 1, bottom - y - 1)).fill(joint);
+      }
+    }
+  }
+  return g;
 }

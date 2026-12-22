@@ -26,6 +26,7 @@ import {
   trim,
   writePng,
 } from "./image";
+import { BRIDGE, PAK128_BRIDGES, cutBridgeImage } from "./infrastructure";
 import { PAK128 } from "./pak128";
 import { lotCanvas, lotColour, lotGround, place } from "./lots";
 import { clearSimutransKey, composeObject, parseDat } from "./simutrans";
@@ -417,6 +418,38 @@ for (const source of SOURCES) {
     authors: [...authors].sort(),
     license: PAK128_FARMS.license,
     ids,
+  });
+}
+
+// The stone arch bridge (infrastructure.ts): back and front images per view axis.
+{
+  const dat = download(`${PAK128_BRIDGES.url}${BRIDGE.sheet}.dat`, "").toString("latin1");
+  const sheet = readPng(download(`${PAK128_BRIDGES.url}${BRIDGE.sheet}.png`, ""));
+  const author = /^copyright\s*=\s*(.+?)\s*$/im.exec(dat)?.[1] ?? "Simutrans pak128 team";
+  const out = join(ROOT, "structures", "bridge");
+  rmSync(out, { recursive: true, force: true });
+  mkdirSync(out, { recursive: true });
+  BRIDGE.axes.forEach(({ back, front }, axis) => {
+    writeFileSync(join(out, `back-${axis}.png`), writePng(cutBridgeImage(sheet, back)));
+    writeFileSync(join(out, `front-${axis}.png`), writePng(cutBridgeImage(sheet, front)));
+  });
+  const manifest = {
+    id: "bridge",
+    kind: "structure",
+    authors: [author],
+    license: PAK128_BRIDGES.license,
+    aiAssisted: false,
+    source: PAK128_BRIDGES.page,
+    density: 2,
+  };
+  writeFileSync(join(out, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
+  console.log("  structure/bridge");
+  imported.push({
+    source: PAK128_BRIDGES.title,
+    page: PAK128_BRIDGES.page,
+    authors: [author],
+    license: PAK128_BRIDGES.license,
+    ids: ["structure/bridge"],
   });
 }
 

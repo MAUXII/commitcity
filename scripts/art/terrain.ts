@@ -407,7 +407,7 @@ function hedge(variant: number): Canvas {
  * without a neighbor get a sidewalk and a curb; lane dashes run toward the others
  * and line up across tiles (dashes sit at tile edges, gaps at tile centers).
  */
-function road(mask: number, bridge = false): Canvas {
+function road(mask: number): Canvas {
   const c = new Canvas(W, H);
   const has = (side: number) => (mask & (1 << side)) !== 0;
   const [, asphalt, speck] = RAMPS.asphalt;
@@ -420,8 +420,6 @@ function road(mask: number, bridge = false): Canvas {
     const bottomSide = right ? 0 : 1;
     const d = edge(topSide, fromTop) ? fromTop : edge(bottomSide, fromBottom) ? fromBottom : -1;
     if (d === -1) c.set(x, y, noise("road", x, y) < 0.08 ? speck : asphalt);
-    // A bridge has a stone parapet where a road has its sidewalk.
-    else if (bridge) c.set(x, y, ["3e3546", "7f708a", "c7dcd0"][d]!);
     else if (d === 2) c.set(x, y, COLORS.curb);
     else c.set(x, y, (x + y) % 6 === 0 ? COLORS.sidewalkJoint : COLORS.sidewalk);
   });
@@ -555,15 +553,7 @@ for (const kind of [
     files,
   });
 }
-{
-  const files: Record<string, Canvas> = {};
-  for (let mask = 0; mask < 16; mask++) files[`mask-${mask}.png`] = road(mask, true);
-  writeFolder({
-    dir: join(root, "roads", "bridge"),
-    manifest: { id: "bridge", kind: "road", ...CREDITS },
-    files,
-  });
-}
+// Bridges are imported from pak128 (pnpm import-assets, infrastructure.ts).
 {
   const files: Record<string, Canvas> = {};
   for (let mask = 0; mask < WATER_SHAPE_COUNT; mask++) files[`mask-${mask}.png`] = water2(mask);

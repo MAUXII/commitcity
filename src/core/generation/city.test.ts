@@ -9,8 +9,6 @@ import { type CityInput, type CityModel, parseCityInput } from "@/core/model";
 import { hash53 } from "@/core/random";
 import { GENERATOR_VERSION } from "@/core/version";
 import { generateCity } from "./city";
-import { geographyFor } from "./geography";
-import { StreetGrid } from "./grid";
 import { findCollisions } from "./invariants";
 
 const FIXTURES: Record<string, CityInput> = {
@@ -315,21 +313,35 @@ describe("generateCity", () => {
     expect(close).toBeLessThanOrEqual(4);
   });
 
-  it("never puts a building or decoration on water, and roads only as bridges over the river", () => {
+  it("never puts a building or decoration on water, and roads only as short straight bridges", () => {
     for (const input of Object.values(FIXTURES)) {
       const model = generateCity(input, PLACEHOLDER_CATALOG);
       const water = new Set(
         model.ground.filter((g) => g.kind === "water").map((g) => `${g.x},${g.y}`),
       );
-      const band = geographyFor(input.owner, new StreetGrid(input.owner)).band;
+      const roads = new Set(model.roads.map((r) => `${r.x},${r.y}`));
       for (const d of model.decorations) expect(water.has(`${d.x},${d.y}`)).toBe(false);
       for (const r of model.roads) {
         if (!water.has(`${r.x},${r.y}`)) continue;
-        // A bridge: a straight deck across the river's channel through town.
-        expect(band).not.toBeNull();
-        const across = band!.axis === "x" ? r.y : r.x;
-        expect(across).toBeGreaterThanOrEqual(band!.lo);
-        expect(across).toBeLessThanOrEqual(band!.hi);
+        // A bridge: a straight deck, short, raised over the water.
+        expect(r.h ?? 0).toBeGreaterThan(0);
+        const along = [
+          [1, 0],
+          [0, 1],
+        ].filter(
+          ([dx, dy]) =>
+            roads.has(`${r.x + dx!},${r.y + dy!}`) || roads.has(`${r.x - dx!},${r.y - dy!}`),
+        );
+        expect(along.length).toBeGreaterThan(0);
+        let run = 0;
+        for (const [dx, dy] of along.slice(0, 1))
+          for (let i = -8; i <= 8; i++)
+            if (
+              water.has(`${r.x + i * dx!},${r.y + i * dy!}`) &&
+              roads.has(`${r.x + i * dx!},${r.y + i * dy!}`)
+            )
+              run++;
+        expect(run).toBeLessThanOrEqual(8);
       }
       for (const b of model.buildings)
         for (let dx = 0; dx < b.footprint; dx++)

@@ -6,6 +6,7 @@ import {
   type Decoration,
   type GroundKind,
   MONTH_PREFIX,
+  type RoadTile,
   WATER_BODIES,
 } from "@/core/model";
 import { hash53, repoStream } from "@/core/random";
@@ -27,7 +28,9 @@ import { sortRepos } from "./order";
 import { MAIN_STREET_BLOCK, packBuildings } from "./packing";
 import { isParkBlock, parkBlock } from "./parks";
 import { LAND_GROUND, landscapeMargin } from "./landscape";
-import { HIGH, farmable, gradedHeight, terrainFor } from "./terrain";
+import { GRADE, HIGH, farmable, terrainFor } from "./terrain";
+import { DECK, LEVEL, STREET_GRADE, envelope, levelsFor } from "./levels";
+import { roadsFor } from "./routes";
 import { farmsteads, tilesUnder } from "./farms";
 import { blockAt } from "./spiral";
 import {
@@ -61,6 +64,10 @@ const LANDMARK_RADIUS = 14;
 
 /** Downtown pavement reaches this many tiles from a building, within its block. */
 const PAVED_REACH = 2;
+/** Longest stretch of water a street bridges, in tiles. */
+const MAX_BRIDGE = 5;
+/** Fewest steps between two bridges the city adds beside those it needs. */
+const BRIDGE_SPACING = 10;
 
 /**
  * CityInput + AssetCatalog → CityModel (ARCHITECTURE.md §6.1). Pure and
@@ -112,9 +119,11 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
   const key = tileKey;
   // The city grows on the terrain (terrain.ts), which never depends on the
   // repositories: a block whose lot or streets would stand in the sea, a lake or
-  // the river is left to nature, and so is one on a hillside or in the highland.
+  // the river is left to nature, and so is one too steep or rugged to terrace.
+  // The others are terraced at their own level (levels.ts).
   const terrain = terrainFor(owner);
-  const geo = terrain.geography;
+  const levels = levelsFor(terrain, grid);
+  const highways = roadsFor(terrain);
   const wetBlocks = new Map<number, boolean>();
   const wet = (k: number) => {
     let w = wetBlocks.get(k);
@@ -132,7 +141,7 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
     let s = steepBlocks.get(k);
     if (s === undefined) {
       // The first blocks, on the main street, always stand in the town's lowland.
-      s = k !== 0 && k !== MAIN_STREET_BLOCK && !terrain.areaBuildable(grid.rect(blockAt(k)));
+      s = k !== 0 && k !== MAIN_STREET_BLOCK && !levels.fits(grid.rect(blockAt(k)));
       steepBlocks.set(k, s);
     }
     return s;
@@ -234,35 +243,82 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
   const edges = [...used, ...parks, ...climbs]
     .map((b) => b.rect)
     .flatMap((r) => sides.flatMap((s) => roadAlong(r, s)));
-  // Streets cross the river on bridges: where a street reaches both banks, every
-  // few blocks, and anywhere the network needs one to join up.
-  const band = geo.band;
-  if (band) {
-    const along = band.axis;
-    const ends = new Set(pieces.map((t) => key(t.x, t.y)));
-    const tile = (a: number, c: number) => (along === "x" ? { x: a, y: c } : { x: c, y: a });
-    let lastBridge = -Infinity;
-    const streets: number[] = [];
-    for (const r of [...used.map((b) => b.rect), ...parks.map((p) => p.rect)])
-      streets.push(r[along] - 1, r[along] + (along === "x" ? r.w : r.h));
-    for (const a of [...new Set(streets)].sort((p, q) => Math.abs(p) - Math.abs(q) || p - q)) {
-      const deck = [];
-      for (let c = band.lo; c <= band.hi; c++) deck.push(tile(a, c));
-      edges.push(...deck);
-      const lo = tile(a, band.lo - 1);
-      const hi = tile(a, band.hi + 1);
-      if (!ends.has(key(lo.x, lo.y)) || !ends.has(key(hi.x, hi.y))) continue;
-      if (Math.abs(a - lastBridge) < 10) continue;
-      lastBridge = a;
-      pieces.push(...deck);
+  // Streets cross water on bridges. The network joins up over the cheapest
+  // crossing (connectRoads); more bridges stand where a street reaches both
+  // banks of a narrow stretch, away from other bridges. Water on the edges of
+  // the blocks the city grew around may be bridged.
+  const wets = blocks.filter((b) => b.index < last && wet(b.index));
+  edges.push(...wets.map((b) => b.rect).flatMap((r) => sides.flatMap((s) => roadAlong(r, s))));
+  // Roads out of town (routes.ts) run through the land the city has not built
+  // on; where a block or a park now stands, the streets around it take over.
+  const taken = new Set<number>();
+  for (const b of [...used.map((u) => u.rect), ...parks.map((p) => p.rect)])
+    for (let dx = 0; dx < b.w; dx++)
+      for (let dy = 0; dy < b.h; dy++) taken.add(key(b.x + dx, b.y + dy));
+  // Here only within the streets' extent, so they do not stretch the map; the
+  // rest of them inside the map is added once its bounds are known.
+  const extent = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+  for (const t of pieces) {
+    extent.x0 = Math.min(extent.x0, t.x);
+    extent.y0 = Math.min(extent.y0, t.y);
+    extent.x1 = Math.max(extent.x1, t.x);
+    extent.y1 = Math.max(extent.y1, t.y);
+  }
+  const outward = highways.tiles.filter((t) => !taken.has(key(t.x, t.y)));
+  const within = outward.filter(
+    (t) => t.x >= extent.x0 && t.x <= extent.x1 && t.y >= extent.y0 && t.y <= extent.y1,
+  );
+  pieces.push(...within);
+  edges.push(...within);
+  // Streets climb as little as they can and bridge water only where they must.
+  const climb = (t: { x: number; y: number }) =>
+    levels.street(t.x, t.y) ?? terrain.height(t.x, t.y);
+  const stepCost = (a: { x: number; y: number }, b: { x: number; y: number }) =>
+    1 + Math.abs(climb(b) - climb(a)) / LEVEL + (terrain.water(b.x, b.y) ? 6 : 0);
+  const streets = connectRoads(pieces, edges, stepCost);
+  {
+    const ends = new Set(streets.map((t) => key(t.x, t.y)));
+    const crossings: { deck: { x: number; y: number }[]; at: number }[] = [];
+    const seen = new Set<number>();
+    for (const t of edges) {
+      const k = key(t.x, t.y);
+      if (seen.has(k) || !terrain.water(t.x, t.y)) continue;
+      for (const [dx, dy] of [
+        [1, 0],
+        [0, 1],
+      ] as const) {
+        // A run of water along the street, with a street on each bank.
+        if (terrain.water(t.x - dx, t.y - dy)) continue;
+        const deck = [];
+        let x = t.x;
+        let y = t.y;
+        while (terrain.water(x, y) && deck.length <= MAX_BRIDGE) {
+          deck.push({ x, y });
+          x += dx;
+          y += dy;
+        }
+        if (deck.length > MAX_BRIDGE || !ends.has(key(t.x - dx, t.y - dy)) || !ends.has(key(x, y)))
+          continue;
+        for (const d of deck) seen.add(key(d.x, d.y));
+        crossings.push({ deck, at: Math.abs(t.x) + Math.abs(t.y) });
+      }
+    }
+    // Short crossings first, then those nearest the centre.
+    crossings.sort((a, b) => a.deck.length - b.deck.length || a.at - b.at);
+    // The bridges the network already has count as taken spots.
+    const decks: { x: number; y: number }[] = streets.filter((t) => terrain.water(t.x, t.y));
+    for (const c of crossings) {
+      const m = c.deck[c.deck.length >> 1]!;
+      if (decks.some((d) => Math.abs(d.x - m.x) + Math.abs(d.y - m.y) < BRIDGE_SPACING)) continue;
+      decks.push(m);
+      streets.push(...c.deck);
     }
   }
-  const roads = uniqueRoads(connectRoads(pieces, edges));
 
   // Bounds: everything built, plus a margin of countryside.
   const xs: number[] = [];
   const ys: number[] = [];
-  for (const r of roads) {
+  for (const r of streets) {
     xs.push(r.x);
     ys.push(r.y);
   }
@@ -284,6 +340,21 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
           maxX: Math.max(...xs) + margin,
           maxY: Math.max(...ys) + margin,
         };
+  const inBounds = (x: number, y: number) =>
+    x >= bounds.minX && x <= bounds.maxX && y >= bounds.minY && y <= bounds.maxY;
+  // The rest of the roads out of town inside the map, joined to the streets
+  // wherever the blocks cut them; a stub left with no way to the town is dropped.
+  const roads: RoadTile[] = uniqueRoads(
+    mainNetwork(
+      streets.length
+        ? connectRoads(
+            [...streets, ...outward.filter((t) => inBounds(t.x, t.y))],
+            [...edges, ...outward],
+            stepCost,
+          )
+        : [],
+    ),
+  );
 
   // Ground kinds and the tiles nothing stands on.
   const kinds = new Map<number, GroundKind>();
@@ -337,8 +408,70 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
   // Steps to the nearest built tile; with nothing built, all of it is countryside.
   const near = distanceFrom(built, bounds);
   const distance = built.size ? near : () => Infinity;
-  // Ground height: natural, graded down to level ground where the city builds.
-  const heightAt = (x: number, y: number) => gradedHeight(terrain.height(x, y), distance(x, y));
+  // Heights (levels.ts). Lots are level terraces at their block's level and
+  // streets climb between them, at most a level a tile; the ground around them
+  // is cut down or filled up to meet them, then rises or falls back to the
+  // natural ground by GRADE a step. Everywhere else the land keeps its shape.
+  const PAD = 14;
+  const bx0 = bounds.minX - PAD;
+  const by0 = bounds.minY - PAD;
+  const bw = bounds.maxX - bounds.minX + 1 + 2 * PAD;
+  const bh = bounds.maxY - bounds.minY + 1 + 2 * PAD;
+  const cell = (x: number, y: number) => (y - by0) * bw + (x - bx0);
+  const inBox = (x: number, y: number) => x >= bx0 && x < bx0 + bw && y >= by0 && y < by0 + bh;
+  const aim = new Float64Array(bw * bh).fill(Infinity);
+  for (let i = -60; i <= 60; i++) {
+    const sx = grid.start("x", i) - 1;
+    const sy = grid.start("y", i) - 1;
+    if (sx >= bx0 && sx < bx0 + bw)
+      for (let y = by0; y < by0 + bh; y++) aim[cell(sx, y)] = levels.street(sx, y)!;
+    if (sy >= by0 && sy < by0 + bh)
+      for (let x = bx0; x < bx0 + bw; x++) aim[cell(x, sy)] = levels.street(x, sy)!;
+  }
+  for (const t of highways.tiles)
+    if (inBox(t.x, t.y)) aim[cell(t.x, t.y)] = Math.min(aim[cell(t.x, t.y)]!, t.h);
+  const streetLevel = envelope(bw, bh, aim, STREET_GRADE);
+  const hard = new Float64Array(bw * bh).fill(NaN);
+  for (const r of roads) {
+    let h = Math.max(0, Math.round(streetLevel[cell(r.x, r.y)]!));
+    // A bridge's deck stands clear of the water.
+    if (terrain.water(r.x, r.y)) h = Math.max(h, DECK);
+    hard[cell(r.x, r.y)] = h;
+    if (h) r.h = h;
+  }
+  for (const t of highways.tiles)
+    if (inBox(t.x, t.y) && !inBounds(t.x, t.y)) hard[cell(t.x, t.y)] = t.h;
+  const lots = new Set<number>();
+  for (const rect of [...used.map((u) => u.rect), ...parks.map((p) => p.rect)]) {
+    const level = levels.block(rect);
+    for (let dx = 0; dx < rect.w; dx++)
+      for (let dy = 0; dy < rect.h; dy++) {
+        hard[cell(rect.x + dx, rect.y + dy)] = level;
+        lots.add(key(rect.x + dx, rect.y + dy));
+      }
+  }
+  const cutTo = envelope(
+    bw,
+    bh,
+    hard.map((v) => (Number.isNaN(v) ? Infinity : v)),
+    GRADE,
+  );
+  const fillTo = envelope(
+    bw,
+    bh,
+    hard.map((v) => (Number.isNaN(v) ? -Infinity : v)),
+    GRADE,
+    "max",
+  );
+  const heightAt = (x: number, y: number) => {
+    const c = cell(x, y);
+    const fixed = hard[c]!;
+    if (!Number.isNaN(fixed)) return fixed;
+    // Level with a terrace or street beside it, then GRADE a step back to nature.
+    const natural = terrain.height(x, y);
+    const h = Math.min(cutTo[c]! - GRADE, Math.max(fillTo[c]! + GRADE, natural));
+    return Math.max(0, Math.round(h));
+  };
   const groves: NonNullable<Parameters<typeof inGrove>[4]> = new Map();
   const meadows: NonNullable<Parameters<typeof inMeadow>[3]> = new Map();
   const free: Parameters<typeof decorateFree>[1][number][] = [];
@@ -419,7 +552,10 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
     owner,
     parcels,
     fieldTiles,
-    (x, y) => farmable(terrain, x, y) && (!inMap(x, y) || kinds.get(key(x, y)) === "field"),
+    (x, y) =>
+      farmable(terrain, x, y) &&
+      !highways.near(x, y) &&
+      (!inMap(x, y) || kinds.get(key(x, y)) === "field"),
   );
   for (const farm of farms)
     for (const t of tilesUnder(farm)) {
@@ -437,6 +573,7 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
     if (g.kind === "water") continue;
     const h = heightAt(g.x, g.y);
     if (h) g.h = h;
+    if (lots.has(key(g.x, g.y))) g.level = true;
   }
 
   return {
@@ -449,4 +586,30 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
     decorations,
     aggregates: [],
   };
+}
+
+/** The road tiles connected to the first one (the town's), in their order. */
+function mainNetwork<T extends { x: number; y: number }>(tiles: readonly T[]): T[] {
+  if (!tiles.length) return [];
+  const keys = new Map(tiles.map((t) => [tileKey(t.x, t.y), t]));
+  const start = tileKey(tiles[0]!.x, tiles[0]!.y);
+  const seen = new Set([start]);
+  const queue = [tiles[0]!];
+  for (let i = 0; i < queue.length; i++) {
+    const { x, y } = queue[i]!;
+    for (const [dx, dy] of [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ] as const) {
+      const k = tileKey(x + dx, y + dy);
+      const n = keys.get(k);
+      if (n && !seen.has(k)) {
+        seen.add(k);
+        queue.push(n);
+      }
+    }
+  }
+  return tiles.filter((t) => seen.has(tileKey(t.x, t.y)));
 }

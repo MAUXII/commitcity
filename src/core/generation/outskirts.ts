@@ -1,5 +1,13 @@
 import { GROUND_VARIANT_COUNT } from "@/core/assets";
-import { type CityModel, type Decoration, type GroundTile, WATER_BODIES } from "@/core/model";
+import {
+  type CityModel,
+  type Decoration,
+  type GroundTile,
+  type RoadTile,
+  WATER_BODIES,
+} from "@/core/model";
+import { roadsFor } from "./routes";
+import { DECK } from "./levels";
 import { LAND_GROUND } from "./landscape";
 import { HIGH, farmable, terrainFor } from "./terrain";
 import { decorateFree, groundSeedOf, groundVariant, tileKey } from "./surroundings";
@@ -19,6 +27,8 @@ export const OUTSKIRTS = 26;
 export interface Outskirts {
   /** Ground of the ring around the map (never inside the model's bounds). */
   ground: GroundTile[];
+  /** Roads out of town past the map's edge (routes.ts). */
+  roads: RoadTile[];
   decorations: Decoration[];
   bounds: { minX: number; minY: number; maxX: number; maxY: number };
 }
@@ -34,6 +44,7 @@ export function generateOutskirts(owner: string, model: CityModel, ring = OUTSKI
   const inside = (x: number, y: number) =>
     x >= inner.minX && x <= inner.maxX && y >= inner.minY && y <= inner.maxY;
   const terrain = terrainFor(owner);
+  const highways = roadsFor(terrain);
   const parcels = terrain.parcels;
   const groundSeed = groundSeedOf(owner);
   const rimOf = (x: number, y: number) =>
@@ -42,13 +53,15 @@ export function generateOutskirts(owner: string, model: CityModel, ring = OUTSKI
   // last few are flat, so no light from a slope reaches the very edge.
   const height = (x: number, y: number) => {
     const rim = rimOf(x, y);
-    const h = terrain.height(x, y);
+    // The ground with the roads out of town cut into it.
+    const h = highways.ground(x, y);
     if (rim >= 10) return h;
     const t = Math.max(0, (rim - 3) / 7);
     return Math.round(h * t * t * (3 - 2 * t));
   };
 
   const ground: GroundTile[] = [];
+  const roads: RoadTile[] = [];
   const free: Parameters<typeof decorateFree>[1][number][] = [];
   for (let y = bounds.minY; y <= bounds.maxY; y++)
     for (let x = bounds.minX; x <= bounds.maxX; x++) {
@@ -56,9 +69,21 @@ export function generateOutskirts(owner: string, model: CityModel, ring = OUTSKI
       const w = terrain.water(x, y);
       if (w) {
         ground.push({ x, y, kind: "water", variant: WATER_BODIES.indexOf(w) });
+        // A road out of town crosses on a bridge.
+        if (highways.has(x, y)) roads.push({ x, y, h: Math.max(height(x, y), DECK) });
         continue;
       }
-      const land = terrain.land(x, y, rimOf(x, y));
+      if (highways.has(x, y)) {
+        const h = height(x, y);
+        const tile: GroundTile = { x, y, kind: "grass", variant: groundVariant(groundSeed, x, y) };
+        if (h) tile.h = h;
+        ground.push(tile);
+        roads.push(h ? { x, y, h } : { x, y });
+        continue;
+      }
+      let land = terrain.land(x, y, rimOf(x, y));
+      // Woods give way beside a road.
+      if ((land === "forest" || land === "highland") && highways.near(x, y)) land = "clearing";
       const tile: GroundTile = {
         x,
         y,
@@ -94,7 +119,7 @@ export function generateOutskirts(owner: string, model: CityModel, ring = OUTSKI
     owner,
     parcels,
     fields,
-    (x, y) => farmable(terrain, x, y) && (inside(x, y) || rimOf(x, y) >= 3),
+    (x, y) => farmable(terrain, x, y) && !highways.near(x, y) && (inside(x, y) || rimOf(x, y) >= 3),
   );
   for (const farm of farms)
     for (const t of tilesUnder(farm)) {
@@ -105,6 +130,7 @@ export function generateOutskirts(owner: string, model: CityModel, ring = OUTSKI
     }
   return {
     ground,
+    roads,
     decorations: [...farms.filter((f) => !inside(f.x, f.y)), ...decorateFree(owner, free)],
     bounds,
   };

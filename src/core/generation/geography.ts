@@ -115,9 +115,11 @@ export function geographyFor(
   };
 
   /**
-   * A river along `axis`. In town it is a canal: a straight channel down the grid
-   * row or column `index`, its streets the embankments. Past the town it leaves
-   * the band and turns into a natural river that meanders, narrows and widens.
+   * A river along `axis`, near the grid row or column `index`. It is a natural
+   * river all the way (ADR 0005: the geography does not wait for a city): it
+   * meanders, narrows and widens, though less where the town is founded, so the
+   * town stands on its banks. Streets cross it on bridges where the city needs
+   * them (city.ts).
    */
   const river = (axis: "x" | "y", index: number, town: number) => {
     const across = axis === "x" ? "y" : "x";
@@ -125,9 +127,6 @@ export function geographyFor(
     const hi = lo + grid.span(across, index) - 1;
     band = { axis, lo, hi };
     const middle = (lo + hi) / 2;
-    const room = (hi - lo + 1) / 2;
-    // The canal leaves a strip of embankment between the water and each street.
-    const canal = Math.max(0.9, room - 1.1);
     const width = fractalField(`${owner}:width`, 9);
     const meander = fractalField(`${owner}:meander`, 16);
     const wiggle = fractalField(`${owner}:wiggle`, 5);
@@ -135,15 +134,12 @@ export function geographyFor(
     return (x: number, y: number): WaterKind | null => {
       const t = axis === "x" ? x : y;
       const c = axis === "x" ? y : x;
-      const out = Math.max(0, Math.abs(t) - town);
-      if (out === 0) return Math.abs(c - middle) <= canal ? "canal" : null;
       // The course depends on t alone: measured once per step along the river.
       let course = courses.get(t);
       if (!course) {
-        // Leaving town the channel eases out of the band into broad bends.
-        const ease = Math.min(1, out / 12);
-        const natural = 1 + width(t, 0) * 2.2;
-        const half = canal + (natural - canal) * ease;
+        // Gentler bends through the town's site, broad ones past it.
+        const ease = 0.35 + 0.65 * Math.min(1, Math.max(0, Math.abs(t) - town) / 12);
+        const half = 0.9 + width(t, 0) * 1.9;
         const swing = ease * (9 * (meander(t, 0) * 2 - 1) + 1.5 * (wiggle(t, 0) * 2 - 1));
         course = [middle + swing, half];
         courses.set(t, course);

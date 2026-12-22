@@ -255,6 +255,8 @@ Example `manifest.json` (the exact schema is defined in `ARCHITECTURE.md`):
 
 Ground, roads and vegetation are tile sets: one folder per kind with a manifest (`id`, `kind` (`ground`, `road` or `vegetation`), `authors`, `license`, `aiAssisted`). Ground kinds are `grass`, `meadow` (lighter open patches), `forest` (the shaded floor under woods), `dirt` and `pavement`, with `variant-0.png` to `variant-3.png`. A road set has `mask-0.png` to `mask-15.png`, one per neighbor mask (bit 1 = lower-right neighbor, 2 = lower-left, 4 = upper-left, 8 = upper-right). Vegetation kinds are `tree`, `bush`, `flowers`, `weeds` and `dead-tree`, with `variant-0.png` to `variant-2.png`. Ground and road tiles are exactly one 32 × 16 diamond, fully covered; vegetation follows the building canvas rules for a 1×1 footprint and may be as short as the diamond. **Rule.**
 
+Structures (`assets/structures/<id>/`, `kind` `structure`) are parts of the streets' infrastructure drawn as sprites. The only one is `bridge`: `back-<axis>.png` (deck and arch, drawn under the road surface) and `front-<axis>.png` (the near parapet, drawn among the objects), where axis 0 runs along view x and 1 along view y. They follow the vegetation canvas rules; the deck stands 8 world pixels above the tile's ground diamond. **Rule.**
+
 ### 12.1 Automatic checks
 
 `pnpm validate-assets` runs in CI on every pull request and lists every problem with the file, the first offending pixel, and what to change. It checks:

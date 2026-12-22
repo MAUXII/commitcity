@@ -11,9 +11,15 @@ import {
 // with a manifest and a fixed set of PNGs; the file names match the variants and
 // shapes the generator and view layer produce, so every texture key has art.
 
-export type TileKind = "ground" | "road" | "water" | "vegetation";
+export type TileKind = "ground" | "road" | "water" | "vegetation" | "structure";
 
-export const TILE_KINDS: readonly TileKind[] = ["ground", "road", "water", "vegetation"];
+export const TILE_KINDS: readonly TileKind[] = [
+  "ground",
+  "road",
+  "water",
+  "vegetation",
+  "structure",
+];
 
 /** Folder under `assets/` for each kind. */
 export const TILE_FOLDERS: Record<TileKind, string> = {
@@ -21,6 +27,7 @@ export const TILE_FOLDERS: Record<TileKind, string> = {
   road: "roads",
   water: "water",
   vegetation: "vegetation",
+  structure: "structures",
 };
 
 /** Ground variants per kind; the generator picks one by position hash. */
@@ -59,6 +66,9 @@ const TILE_IDS: Record<TileKind, readonly string[] | null> = {
     "farmhouse",
     "farmstead",
   ],
+  // Parts of the streets' infrastructure drawn as sprites: a bridge's back
+  // (deck and arch, under the road surface) and front (the near parapet).
+  structure: ["bridge"],
 };
 
 export interface TileManifest {
@@ -110,8 +120,7 @@ export function tileFiles(manifest: TileManifest): { file: string; textureKey: s
     case "road":
       return range(ROAD_SHAPE_COUNT).map((mask) => ({
         file: `mask-${mask}.png`,
-        // Bridges carry streets over water: the same shapes, with parapets.
-        textureKey: `${manifest.id === "bridge" ? "bridge" : "road"}/${mask}`,
+        textureKey: `road/${mask}`,
       }));
     case "water":
       return range(WATER_SHAPE_COUNT).map((mask) => ({
@@ -123,6 +132,14 @@ export function tileFiles(manifest: TileManifest): { file: string; textureKey: s
         file: `variant-${i}.png`,
         textureKey: `decoration/${manifest.id}/${i}`,
       }));
+    case "structure":
+      // One sprite per part and view axis: 0 runs along view x, 1 along view y.
+      return ["back", "front"].flatMap((part) =>
+        range(2).map((axis) => ({
+          file: `${part}-${axis}.png`,
+          textureKey: `structure/${manifest.id}/${part}/${axis}`,
+        })),
+      );
   }
 }
 
@@ -137,7 +154,7 @@ export function checkTile(
   density = 1,
   footprint = 1,
 ): string[] {
-  return kind === "vegetation"
+  return kind === "vegetation" || kind === "structure"
     ? checkSprite(image, footprint, palette, { flat: true, density })
     : checkFlatTile(image, palette, density);
 }

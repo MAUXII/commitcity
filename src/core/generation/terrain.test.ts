@@ -5,6 +5,8 @@ import { type CityInput, type CityModel, parseCityInput } from "@/core/model";
 import { generateCity } from "./city";
 import { generateOutskirts } from "./outskirts";
 import { BUILD_HEIGHT, BUILD_SLOPE, GRADE, gradedHeight, terrainFor } from "./terrain";
+import { LEVEL, TERRACE_RELIEF, levelsFor } from "./levels";
+import { StreetGrid } from "./grid";
 
 const owners = ["demo0", "demo1", "demo2", "demo3", "demo4", "demo6", "demo7"];
 
@@ -123,14 +125,46 @@ describe("a growing city", () => {
     }
   });
 
-  it("does not build on hillsides", () => {
+  it("builds on terraces, never where the land is too rugged to terrace", () => {
     for (const owner of owners) {
       const t = terrainFor(owner);
       const city = generateCity(grown(owner, 320), PLACEHOLDER_CATALOG);
-      for (const b of city.buildings)
+      const grid = new StreetGrid(owner);
+      const levels = levelsFor(t, grid);
+      for (const b of city.buildings) {
+        let lo = Infinity;
+        let hi = -Infinity;
         for (let dx = 0; dx < b.footprint; dx++)
-          for (let dy = 0; dy < b.footprint; dy++)
-            expect(t.height(b.origin.x + dx, b.origin.y + dy)).toBeLessThanOrEqual(BUILD_HEIGHT);
+          for (let dy = 0; dy < b.footprint; dy++) {
+            const h = t.height(b.origin.x + dx, b.origin.y + dy);
+            lo = Math.min(lo, h);
+            hi = Math.max(hi, h);
+          }
+        expect(hi - lo).toBeLessThanOrEqual(TERRACE_RELIEF);
+      }
+      expect(levels.block(grid.rect({ x: 0, y: 0 })) % LEVEL).toBe(0);
+    }
+  });
+
+  it("keeps its buildings, their levels and nearly all its streets as it grows", () => {
+    for (const owner of ["demo0", "demo3", "demo6"]) {
+      const cities = [25, 60, 120].map((n) => generateCity(grown(owner, n), PLACEHOLDER_CATALOG));
+      for (let i = 0; i + 1 < cities.length; i++) {
+        const [small, big] = [cities[i]!, cities[i + 1]!];
+        const heights = (c: CityModel) => new Map(c.ground.map((g) => [`${g.x},${g.y}`, g.h ?? 0]));
+        const [hs, hb] = [heights(small), heights(big)];
+        const where = new Map(big.buildings.map((b) => [`${b.repoId}:${b.wing}`, b] as const));
+        for (const b of small.buildings) {
+          const later = where.get(`${b.repoId}:${b.wing}`)!;
+          expect(later.origin).toEqual(b.origin);
+          expect(later.facing).toBe(b.facing);
+          const at = `${b.origin.x},${b.origin.y}`;
+          expect(hb.get(at)).toBe(hs.get(at));
+        }
+        const roads = new Set(big.roads.map((r) => `${r.x},${r.y}`));
+        const kept = small.roads.filter((r) => roads.has(`${r.x},${r.y}`)).length;
+        expect(kept / small.roads.length).toBeGreaterThan(0.85);
+      }
     }
   });
 });

@@ -52,6 +52,11 @@ export interface Building {
 export interface RoadTile {
   x: number;
   y: number;
+  /**
+   * Height of the road in world pixels; absent when 0. Roads climb between
+   * terraces (generation/levels.ts): across a road its surface is level.
+   */
+  h?: number;
 }
 
 export type GroundKind =
@@ -71,6 +76,12 @@ export interface GroundTile {
   variant: number;
   /** Height above sea level in world pixels; absent when 0 (generation/terrain.ts). */
   h?: number;
+  /**
+   * Set on a level terrace (a lot, a park, a road): the tile is flat at its
+   * height `h`, and a retaining wall stands wherever the ground beside it is lower
+   * or higher, instead of the ground sloping into it (generation/levels.ts).
+   */
+  level?: true;
 }
 
 export interface Decoration {

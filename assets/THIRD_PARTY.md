@@ -33,3 +33,10 @@ made by fading their colours.
 - Authors: Sarlock
 - Licence: Artistic-2.0 (https://opensource.org/license/artistic-2-0)
 - Assets: `vegetation/farmstead`, `vegetation/farmhouse`
+
+## Simutrans pak128 bridges
+
+- Source: https://github.com/simutrans/pak128
+- Authors: Fabio Gonella
+- Licence: Artistic-2.0 (https://opensource.org/license/artistic-2-0)
+- Assets: `structure/bridge`

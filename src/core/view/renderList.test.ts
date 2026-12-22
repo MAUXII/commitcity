@@ -48,7 +48,13 @@ describe("buildRenderList", () => {
     const list = buildRenderList(city, o, TILE_32);
     expect(list.ground).toHaveLength(city.ground.length);
     expect(list.roads).toHaveLength(city.roads.length);
-    expect(list.objects).toHaveLength(city.buildings.length + city.decorations.length);
+    // A road over water is a bridge: its deck under the road, its parapet an object.
+    const water = new Set(
+      city.ground.filter((g) => g.kind === "water").map((g) => `${g.x},${g.y}`),
+    );
+    const bridges = city.roads.filter((r) => water.has(`${r.x},${r.y}`)).length;
+    expect(list.under).toHaveLength(bridges);
+    expect(list.objects).toHaveLength(city.buildings.length + city.decorations.length + bridges);
     expect(
       list.objects
         .filter((i) => i.pickId)
@@ -169,5 +175,42 @@ describe("building keys", () => {
     };
     expect(parseBuildingKey(buildingKey(key))).toEqual(key);
     expect(parseBuildingKey("ground/grass/0")).toBeNull();
+  });
+
+  it("draws a bridge level over the water, with the road on each bank ramping up to it", () => {
+    const ground = [0, 1, 2, 3].map((x) => ({
+      x,
+      y: 0,
+      kind: x === 1 || x === 2 ? ("water" as const) : ("grass" as const),
+      variant: 0,
+    }));
+    const bridged: CityModel = {
+      ...plus,
+      bounds: { minX: 0, minY: 0, maxX: 3, maxY: 0 },
+      ground,
+      roads: [
+        { x: 0, y: 0 },
+        { x: 1, y: 0, h: 8 },
+        { x: 2, y: 0, h: 8 },
+        { x: 3, y: 0 },
+      ],
+      buildings: [],
+      decorations: [],
+    };
+    for (const o of ORIENTATIONS) {
+      const list = buildRenderList(bridged, o, TILE_32);
+      expect(list.under.map((i) => i.textureKey).sort()).toEqual(
+        Array(2).fill(`structure/bridge/back/${o % 2}`),
+      );
+      expect(list.objects.map((i) => i.textureKey)).toEqual(
+        Array(2).fill(`structure/bridge/front/${o % 2}`),
+      );
+      // The deck is level; its sides are the sprite's, so no wall stands under it.
+      const corners = list.roads.map((r) => r.corners);
+      expect(corners.filter((c) => c?.every((h) => h === 8))).toHaveLength(2);
+      expect(corners.filter((c) => c && Math.min(...c) === 0 && Math.max(...c) === 8)).toHaveLength(
+        2,
+      );
+    }
   });
 });

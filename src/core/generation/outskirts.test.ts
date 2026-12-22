@@ -10,16 +10,26 @@ const cityOf = (owner: string) =>
   generateCity({ ...parseCityInput(typical), owner }, PLACEHOLDER_CATALOG);
 
 describe("terrain", () => {
-  it("keeps the town, the water and its shores flat", () => {
+  it("keeps water flat and every building level on its terrace", () => {
     for (const owner of owners) {
       const city = cityOf(owner);
-      const heights = new Map(city.ground.map((g) => [`${g.x},${g.y}`, g.h ?? 0]));
+      const tiles = new Map(city.ground.map((g) => [`${g.x},${g.y}`, g]));
       for (const g of city.ground) if (g.kind === "water") expect(g.h ?? 0).toBe(0);
-      for (const r of city.roads) expect(heights.get(`${r.x},${r.y}`) ?? 0).toBe(0);
-      for (const b of city.buildings)
+      for (const r of city.roads) {
+        // Across a road its ground is the road's own height.
+        expect(tiles.get(`${r.x},${r.y}`)!.h ?? 0).toBe(
+          tiles.get(`${r.x},${r.y}`)!.kind === "water" ? 0 : (r.h ?? 0),
+        );
+      }
+      for (const b of city.buildings) {
+        const level = tiles.get(`${b.origin.x},${b.origin.y}`)!.h ?? 0;
         for (let dx = 0; dx < b.footprint; dx++)
-          for (let dy = 0; dy < b.footprint; dy++)
-            expect(heights.get(`${b.origin.x + dx},${b.origin.y + dy}`) ?? 0).toBe(0);
+          for (let dy = 0; dy < b.footprint; dy++) {
+            const t = tiles.get(`${b.origin.x + dx},${b.origin.y + dy}`)!;
+            expect(t.level).toBe(true);
+            expect(t.h ?? 0).toBe(level);
+          }
+      }
     }
   });
 
