@@ -12,8 +12,15 @@ export const LEVEL = 8;
 export const TERRACE_RELIEF = 3 * LEVEL;
 /** Steepest natural slope inside a block that is still terraced. */
 export const TERRACE_SLOPE = 10;
-/** A bridge deck stands at least this high over the water, in world pixels. */
-export const DECK = 8;
+/**
+ * A bridge deck stands at least this high over the water, in world pixels: one
+ * pak128 height step, which is how far the imported bridge ramps climb.
+ */
+export const DECK = 4;
+/** How far, in blocks, a low block lowers the terraces around it. */
+const SMOOTH_REACH = 3;
+/** Deepest a block's terrace is cut below its natural level; deeper, it stays nature. */
+const MAX_CUT = 2 * LEVEL;
 /** Most a street climbs from one tile to the next, in world pixels. */
 export const STREET_GRADE = LEVEL;
 
@@ -70,11 +77,32 @@ function makeLevels(terrain: Terrain, grid: StreetGrid): Levels {
     while (grid.start(axis, i + 1) - 1 <= v) i++;
     return { i, street: grid.start(axis, i) - 1 === v };
   };
-  const levelOf = (bx: number, by: number) => measure(grid.rect({ x: bx, y: by })).level;
+  const natural = (bx: number, by: number) => measure(grid.rect({ x: bx, y: by })).level;
+  // Neighbouring blocks stand at most one level apart, so no wall along a
+  // street is taller than a level: a block on a hillside is cut down toward the
+  // lowest block near it (L1 distance in blocks, up to SMOOTH_REACH away).
+  const smoothed = new Map<string, number>();
+  const levelOf = (bx: number, by: number) => {
+    const key = `${bx},${by}`;
+    let level = smoothed.get(key);
+    if (level === undefined) {
+      level = natural(bx, by);
+      for (let dy = -SMOOTH_REACH; dy <= SMOOTH_REACH; dy++)
+        for (let dx = -SMOOTH_REACH; dx <= SMOOTH_REACH; dx++) {
+          const d = Math.abs(dx) + Math.abs(dy);
+          if (d === 0 || d > SMOOTH_REACH) continue;
+          level = Math.min(level, natural(bx + dx, by + dy) + LEVEL * d);
+        }
+      smoothed.set(key, level);
+    }
+    return level;
+  };
+  const cutTooDeep = (rect: BlockRect) =>
+    natural(rect.block.x, rect.block.y) - levelOf(rect.block.x, rect.block.y) > MAX_CUT;
 
   return {
-    block: (rect) => measure(rect).level,
-    fits: (rect) => measure(rect).fits,
+    block: (rect) => levelOf(rect.block.x, rect.block.y),
+    fits: (rect) => measure(rect).fits && !cutTooDeep(rect),
     street(x, y) {
       const cx = cell("x", x);
       const cy = cell("y", y);

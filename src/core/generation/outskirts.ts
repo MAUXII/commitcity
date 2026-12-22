@@ -3,6 +3,7 @@ import {
   type CityModel,
   type Decoration,
   type GroundTile,
+  type RoadKind,
   type RoadTile,
   WATER_BODIES,
 } from "@/core/model";
@@ -45,6 +46,10 @@ export function generateOutskirts(owner: string, model: CityModel, ring = OUTSKI
     x >= inner.minX && x <= inner.maxX && y >= inner.minY && y <= inner.maxY;
   const terrain = terrainFor(owner);
   const highways = roadsFor(terrain);
+  const kindOf = (x: number, y: number): { kind?: RoadKind } => {
+    const kind = highways.kindAt(x, y);
+    return kind && kind !== "street" ? { kind } : {};
+  };
   const parcels = terrain.parcels;
   const groundSeed = groundSeedOf(owner);
   const rimOf = (x: number, y: number) =>
@@ -70,7 +75,8 @@ export function generateOutskirts(owner: string, model: CityModel, ring = OUTSKI
       if (w) {
         ground.push({ x, y, kind: "water", variant: WATER_BODIES.indexOf(w) });
         // A road out of town crosses on a bridge.
-        if (highways.has(x, y)) roads.push({ x, y, h: Math.max(height(x, y), DECK) });
+        if (highways.has(x, y))
+          roads.push({ x, y, h: Math.max(height(x, y), DECK), ...kindOf(x, y) });
         continue;
       }
       if (highways.has(x, y)) {
@@ -78,7 +84,7 @@ export function generateOutskirts(owner: string, model: CityModel, ring = OUTSKI
         const tile: GroundTile = { x, y, kind: "grass", variant: groundVariant(groundSeed, x, y) };
         if (h) tile.h = h;
         ground.push(tile);
-        roads.push(h ? { x, y, h } : { x, y });
+        roads.push(h ? { x, y, h, ...kindOf(x, y) } : { x, y, ...kindOf(x, y) });
         continue;
       }
       let land = terrain.land(x, y, rimOf(x, y));

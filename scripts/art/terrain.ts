@@ -5,16 +5,7 @@ import {
   GROUND_VARIANT_COUNT,
   WATER_SHAPE_COUNT,
 } from "../../src/core/assets";
-import {
-  COLORS,
-  CREDITS,
-  Canvas,
-  type Hex,
-  RAMPS,
-  eachDiamondPixel,
-  noise,
-  writeFolder,
-} from "./kit";
+import { COLORS, CREDITS, Canvas, type Hex, eachDiamondPixel, noise, writeFolder } from "./kit";
 import { type HdPart, hbox, hcyl, hsphere, renderHd } from "./hd";
 import { type Material, box, cylinder, dome, render } from "./solids";
 
@@ -401,45 +392,6 @@ function hedge(variant: number): Canvas {
   return c;
 }
 
-/**
- * One road shape. Mask bits name the neighbors in view space: 1 = +x (lower right
- * edge), 2 = +y (lower left), 4 = -x (upper left), 8 = -y (upper right). Sides
- * without a neighbor get a sidewalk and a curb; lane dashes run toward the others
- * and line up across tiles (dashes sit at tile edges, gaps at tile centers).
- */
-function road(mask: number): Canvas {
-  const c = new Canvas(W, H);
-  const has = (side: number) => (mask & (1 << side)) !== 0;
-  const [, asphalt, speck] = RAMPS.asphalt;
-  eachDiamondPixel(W, (x, y, { top, bottom }) => {
-    const right = x >= W / 2;
-    const fromTop = y - top;
-    const fromBottom = bottom - y;
-    const edge = (side: number, d: number) => !has(side) && d <= 2;
-    const topSide = right ? 3 : 2;
-    const bottomSide = right ? 0 : 1;
-    const d = edge(topSide, fromTop) ? fromTop : edge(bottomSide, fromBottom) ? fromBottom : -1;
-    if (d === -1) c.set(x, y, noise("road", x, y) < 0.08 ? speck : asphalt);
-    else if (d === 2) c.set(x, y, COLORS.curb);
-    else c.set(x, y, (x + y) % 6 === 0 ? COLORS.sidewalkJoint : COLORS.sidewalk);
-  });
-  const directions: [side: number, dx: number, dy: number][] = [
-    [0, 1, 1],
-    [1, -1, 1],
-    [2, -1, -1],
-    [3, 1, -1],
-  ];
-  for (const [side, dx, dy] of directions) {
-    if (!has(side)) continue;
-    for (let t = 4; t < 8; t++) {
-      const x = dx > 0 ? W / 2 + t : W / 2 - 1 - t;
-      const y = dy > 0 ? H / 2 + Math.floor(t / 2) : H / 2 - 1 - Math.floor(t / 2);
-      c.set(x, y, COLORS.lane);
-    }
-  }
-  return c;
-}
-
 const STONE: Material = { ramp: ["625565", "7f708a", "9babb2", "c7dcd0"] };
 const POOL: Material = { ramp: ["323353", "4d65b4", "4d9be6", "8fd3ff"] };
 const WOOD: Material = { ramp: ["45293f", "6e2727", "9e4539", "cd683d"] };
@@ -544,16 +496,7 @@ for (const kind of [
     files,
   });
 }
-{
-  const files: Record<string, Canvas> = {};
-  for (let mask = 0; mask < 16; mask++) files[`mask-${mask}.png`] = road(mask);
-  writeFolder({
-    dir: join(root, "roads", "street"),
-    manifest: { id: "street", kind: "road", ...CREDITS },
-    files,
-  });
-}
-// Bridges are imported from pak128 (pnpm import-assets, infrastructure.ts).
+// Roads and bridges are imported from pak128 (pnpm import-assets, infrastructure.ts).
 {
   const files: Record<string, Canvas> = {};
   for (let mask = 0; mask < WATER_SHAPE_COUNT; mask++) files[`mask-${mask}.png`] = water2(mask);

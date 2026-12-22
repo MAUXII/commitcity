@@ -40,3 +40,10 @@ made by fading their colours.
 - Authors: Fabio Gonella
 - Licence: Artistic-2.0 (https://opensource.org/license/artistic-2-0)
 - Assets: `structure/bridge`
+
+## Simutrans pak128 roads
+
+- Source: https://github.com/simutrans/pak128
+- Authors: Fabio Gonella
+- Licence: Artistic-2.0 (https://opensource.org/license/artistic-2-0)
+- Assets: `roads/street`, `roads/residential`, `roads/rural`, `roads/avenue`, `roads/track`

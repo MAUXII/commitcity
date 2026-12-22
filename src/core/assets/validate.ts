@@ -285,6 +285,7 @@ export function checkFlatTile(
   image: RgbaImage,
   palette: ReadonlySet<number>,
   density = 1,
+  { overlay = false }: { overlay?: boolean } = {},
 ): string[] {
   const { width, height, data } = image;
   const [tileWidth, tileHeight] = [TILE_WIDTH * density, TILE_HEIGHT * density];
@@ -303,7 +304,8 @@ export function checkFlatTile(
       const i = (y * width + x) * 4;
       const alpha = data[i + 3]!;
       if (alpha === 0) {
-        if (inside) issues.gap.add(x, y);
+        // An overlay (a country road) is drawn over the ground, which shows through.
+        if (inside && !overlay) issues.gap.add(x, y);
         continue;
       }
       if (!inside) issues.outside.add(x, y);

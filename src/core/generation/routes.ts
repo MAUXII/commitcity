@@ -1,4 +1,5 @@
 import { hash53 } from "@/core/random";
+import type { RoadKind } from "@/core/model";
 import { StreetGrid } from "./grid";
 import { GRADE, ROAD_SLOPE, type Terrain } from "./terrain";
 
@@ -35,9 +36,14 @@ export interface Roads {
   ground(x: number, y: number): number;
   /** Whether a road out of town is within `d` steps (a square) of the tile. */
   near(x: number, y: number, d?: number): boolean;
+  /** What the road at a tile is: the first route out of town is an avenue, then country roads. */
+  kindAt(x: number, y: number): RoadKind | undefined;
   /** Every road tile, each once, in route order. */
   readonly tiles: readonly { x: number; y: number; h: number }[];
 }
+
+/** The look of each route out of town, in order: a main road, a country road, a dirt track. */
+const ROUTE_KINDS: readonly RoadKind[] = ["avenue", "rural", "track"];
 
 const ROADS = new WeakMap<Terrain, Roads>();
 
@@ -116,8 +122,10 @@ function makeRoads(terrain: Terrain): Roads {
   // Heights along each road: never above the natural ground (the road cuts in)
   // and climbing at most ROAD_GRADE a step. Where roads share a tile, the lower wins.
   const heights = new Map<number, number>();
+  const kinds = new Map<number, RoadKind>();
   const tiles: { x: number; y: number; h: number }[] = [];
-  for (const path of routes) {
+  for (const [r, path] of routes.entries()) {
+    for (const k of path) if (!kinds.has(k)) kinds.set(k, ROUTE_KINDS[r] ?? "rural");
     const h = path.map((k) => (terrain.water(xOf(k), yOf(k)) ? 0 : terrain.height(xOf(k), yOf(k))));
     for (let i = 1; i < h.length; i++) h[i] = Math.min(h[i]!, h[i - 1]! + ROAD_GRADE);
     for (let i = h.length - 2; i >= 0; i--) h[i] = Math.min(h[i]!, h[i + 1]! + ROAD_GRADE);
@@ -173,6 +181,7 @@ function makeRoads(terrain: Terrain): Roads {
       return false;
     },
     heightAt: (x, y) => heights.get(keyOf(x, y)),
+    kindAt: (x, y) => kinds.get(keyOf(x, y)),
     ground(x, y) {
       const natural = terrain.height(x, y);
       const c = ceiling.get(keyOf(x, y));

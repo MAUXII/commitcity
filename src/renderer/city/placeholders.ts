@@ -118,7 +118,7 @@ export class CityPlaceholders {
   private draw(key: string): Pixels {
     const [kind, a, b] = key.split("/");
     if (kind === "ground") return this.ground(a ?? "grass", Number(b));
-    if (kind === "road") return this.road(Number(a));
+    if (kind === "road") return this.road(Number(b ?? a));
     if (kind === "water") return this.ground("water", 0);
     if (kind === "decoration") return this.decoration(a ?? "tree", Number(b));
     const building = parseBuildingKey(key);

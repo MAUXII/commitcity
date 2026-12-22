@@ -83,6 +83,8 @@ export interface TileManifest {
   density?: 1 | 2;
   /** Vegetation only: the side of the square of tiles it stands on. Default 1. */
   footprint?: 1 | 2 | 4;
+  /** Roads only: drawn over the ground, which shows through where the road leaves it bare. */
+  overlay?: true;
 }
 
 const TILE_KEYS = ["id", "kind", "authors", "license", "aiAssisted"] as const;
@@ -92,7 +94,11 @@ export function parseTileManifest(
   folder: string,
   kind: TileKind,
 ): { manifest: TileManifest | null; problems: string[] } {
-  const fields = checkCommonFields(value, TILE_KEYS, folder, [...DENSITY_KEYS, "footprint"]);
+  const fields = checkCommonFields(value, TILE_KEYS, folder, [
+    ...DENSITY_KEYS,
+    "footprint",
+    "overlay",
+  ]);
   if (!fields.record) return { manifest: null, problems: fields.problems };
   const { record: m, problems } = fields;
   if ("kind" in m && m.kind !== kind)
@@ -104,6 +110,8 @@ export function parseTileManifest(
     problems.push(`"density" must be ${DENSITIES.join(" or ")} (sprite pixels per world pixel)`);
   if ("footprint" in m && (kind !== "vegetation" || ![1, 2, 4].includes(m.footprint as number)))
     problems.push(`"footprint" must be 1, 2 or 4, and only for vegetation`);
+  if ("overlay" in m && (kind !== "road" || m.overlay !== true))
+    problems.push(`"overlay" must be true, and only for roads`);
   if (problems.length > 0) return { manifest: null, problems };
   return { manifest: m as unknown as TileManifest, problems };
 }
@@ -120,7 +128,7 @@ export function tileFiles(manifest: TileManifest): { file: string; textureKey: s
     case "road":
       return range(ROAD_SHAPE_COUNT).map((mask) => ({
         file: `mask-${mask}.png`,
-        textureKey: `road/${mask}`,
+        textureKey: `road/${manifest.id}/${mask}`,
       }));
     case "water":
       return range(WATER_SHAPE_COUNT).map((mask) => ({
@@ -133,13 +141,22 @@ export function tileFiles(manifest: TileManifest): { file: string; textureKey: s
         textureKey: `decoration/${manifest.id}/${i}`,
       }));
     case "structure":
-      // One sprite per part and view axis: 0 runs along view x, 1 along view y.
-      return ["back", "front"].flatMap((part) =>
-        range(2).map((axis) => ({
-          file: `${part}-${axis}.png`,
-          textureKey: `structure/${manifest.id}/${part}/${axis}`,
-        })),
-      );
+      // The deck along each view axis (0 runs along view x, 1 along view y), and
+      // the ramp onto it from each side (the deck lies toward view +x, +y, -x, -y).
+      return [
+        ...(["back", "front"] as const).flatMap((part) =>
+          range(2).map((axis) => ({
+            file: `${part}-${axis}.png`,
+            textureKey: `structure/${manifest.id}/${part}/${axis}`,
+          })),
+        ),
+        ...(["ramp-back", "ramp-front"] as const).flatMap((part) =>
+          range(4).map((side) => ({
+            file: `${part}-${side}.png`,
+            textureKey: `structure/${manifest.id}/${part}/${side}`,
+          })),
+        ),
+      ];
   }
 }
 
@@ -153,8 +170,9 @@ export function checkTile(
   palette: ReadonlySet<number>,
   density = 1,
   footprint = 1,
+  overlay = false,
 ): string[] {
   return kind === "vegetation" || kind === "structure"
     ? checkSprite(image, footprint, palette, { flat: true, density })
-    : checkFlatTile(image, palette, density);
+    : checkFlatTile(image, palette, density, { overlay });
 }

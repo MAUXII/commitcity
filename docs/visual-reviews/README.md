@@ -1,0 +1,7 @@
+# Visual reviews
+
+One record per visual milestone, following [VISUAL_QA.md](../VISUAL_QA.md): the screenshots sent in each round, the reviewer's verdict, every finding with its severity, and what was done about it. Small before/after images sit in a folder named after the milestone; full-size screenshots stay outside the repository.
+
+| Milestone | Rounds | Verdict |
+|---|---|---|
+| [04.0.1 Road and infrastructure art](04.0.1.md) | 2 | Approved with warnings |

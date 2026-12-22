@@ -48,13 +48,10 @@ describe("buildRenderList", () => {
     const list = buildRenderList(city, o, TILE_32);
     expect(list.ground).toHaveLength(city.ground.length);
     expect(list.roads).toHaveLength(city.roads.length);
-    // A road over water is a bridge: its deck under the road, its parapet an object.
-    const water = new Set(
-      city.ground.filter((g) => g.kind === "water").map((g) => `${g.x},${g.y}`),
+    // A bridge or ramp: its deck under the road, its parapet an object.
+    expect(list.objects).toHaveLength(
+      city.buildings.length + city.decorations.length + list.under.length,
     );
-    const bridges = city.roads.filter((r) => water.has(`${r.x},${r.y}`)).length;
-    expect(list.under).toHaveLength(bridges);
-    expect(list.objects).toHaveLength(city.buildings.length + city.decorations.length + bridges);
     expect(
       list.objects
         .filter((i) => i.pickId)
@@ -145,7 +142,7 @@ describe("road auto-tiling", () => {
     const shapeCounts = (o: Orientation) => {
       const counts = new Map<number, number>();
       for (const entry of masks(o)) {
-        const mask = Number(entry.split("road/")[1]);
+        const mask = Number(entry.split("/").pop());
         const bits = [0, 1, 2, 3].filter((b) => mask & (1 << b)).length;
         counts.set(bits, (counts.get(bits) ?? 0) + 1);
       }
@@ -178,7 +175,7 @@ describe("building keys", () => {
   });
 
   it("draws a bridge level over the water, with the road on each bank ramping up to it", () => {
-    const ground = [0, 1, 2, 3].map((x) => ({
+    const ground = [-1, 0, 1, 2, 3, 4].map((x) => ({
       x,
       y: 0,
       kind: x === 1 || x === 2 ? ("water" as const) : ("grass" as const),
@@ -186,31 +183,36 @@ describe("building keys", () => {
     }));
     const bridged: CityModel = {
       ...plus,
-      bounds: { minX: 0, minY: 0, maxX: 3, maxY: 0 },
+      bounds: { minX: -1, minY: 0, maxX: 4, maxY: 0 },
       ground,
       roads: [
+        { x: -1, y: 0 },
         { x: 0, y: 0 },
-        { x: 1, y: 0, h: 8 },
-        { x: 2, y: 0, h: 8 },
+        { x: 1, y: 0, h: 4 },
+        { x: 2, y: 0, h: 4 },
         { x: 3, y: 0 },
+        { x: 4, y: 0 },
       ],
       buildings: [],
       decorations: [],
     };
     for (const o of ORIENTATIONS) {
       const list = buildRenderList(bridged, o, TILE_32);
-      expect(list.under.map((i) => i.textureKey).sort()).toEqual(
-        Array(2).fill(`structure/bridge/back/${o % 2}`),
+      const under = list.under.map((i) => i.textureKey);
+      expect(under.filter((k) => k === `structure/bridge/back/${o % 2}`)).toHaveLength(2);
+      // The banks ramp up toward the deck, which lies on opposite sides of them.
+      const ramps = under.filter((k) => k.startsWith("structure/bridge/ramp-back/"));
+      expect(ramps.map((k) => Number(k.split("/").pop())).sort()).toEqual(
+        o % 2 === 0 ? [0, 2] : [1, 3],
       );
-      expect(list.objects.map((i) => i.textureKey)).toEqual(
-        Array(2).fill(`structure/bridge/front/${o % 2}`),
-      );
-      // The deck is level; its sides are the sprite's, so no wall stands under it.
+      expect(list.objects).toHaveLength(4);
+      // The deck is level; its sides are the sprites', so no wall stands under it.
       const corners = list.roads.map((r) => r.corners);
-      expect(corners.filter((c) => c?.every((h) => h === 8))).toHaveLength(2);
-      expect(corners.filter((c) => c && Math.min(...c) === 0 && Math.max(...c) === 8)).toHaveLength(
+      expect(corners.filter((c) => c?.every((h) => h === 4))).toHaveLength(2);
+      expect(corners.filter((c) => c && Math.min(...c) === 0 && Math.max(...c) === 4)).toHaveLength(
         2,
       );
+      expect(list.walls).toHaveLength(0);
     }
   });
 });

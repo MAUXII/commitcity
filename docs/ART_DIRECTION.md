@@ -102,7 +102,7 @@ City buildings are drawn at twice the detail, to match the reference set (`docs/
 | Colors | Free (any RGB), hard alpha still required. Shading comes from materials and light, not from palette ramps. | Rule |
 | Rendering | Shown at 1 screen pixel per sprite pixel at zoom 2; sampled smoothly below that, crisp above. | Rule |
 | Sources | Simutrans pak128 buildings at their native resolution (`pnpm import-assets`, `scripts/import/pak128.ts`), and 1 × 1 buildings drawn by `scripts/art/hdmodels.ts` with the renderer in `scripts/art/hd.ts`. | Confirmed |
-| Land and vegetation | Natural ground, water, trees, bushes, hedges and flower beds are density 2 too (`"density": 2` in the tile manifest; ground and water tiles 64 × 32). Trees come from Simutrans pak128 (halved) and OpenGFX (native 64 px tiles), lifted out of their dark originals, with their dithered drop shadows replaced by an opaque darker-grass shadow inside the tile (`scripts/import/nature.ts`). Grass, water, hedges and flowers are drawn in `scripts/art/terrain.ts`. Paving, roads and props stay at density 1. Confirmed December 2026: bright, natural, semi-realistic, matching the pak128 buildings. | Rule |
+| Land and vegetation | Natural ground, water, trees, bushes, hedges and flower beds are density 2 too (`"density": 2` in the tile manifest; ground and water tiles 64 × 32). Trees come from Simutrans pak128 (halved) and OpenGFX (native 64 px tiles), lifted out of their dark originals, with their dithered drop shadows replaced by an opaque darker-grass shadow inside the tile (`scripts/import/nature.ts`). Grass, water, hedges and flowers are drawn in `scripts/art/terrain.ts`. Roads are density 2 too (§10); paving and props stay at density 1. Confirmed December 2026: bright, natural, semi-realistic, matching the pak128 buildings. | Rule |
 
 ## 5. Light and shading
 
@@ -190,7 +190,17 @@ Every family mixes several colour schemes (wall, roof and glass ramps from the p
 ## 10. Ground, roads, and vegetation
 
 - **Ground tiles**: grass, dirt, pavement (current scope). Water is auto-tiled like roads, with 16 shapes from a 4-bit neighbor mask: a sand shore on sides without water, ripples on open water. Each with 2–4 random variants to avoid repetition. **Guideline.**
-- **Roads**: one small road type in current scope. Auto-tiled with a 4-bit neighbor mask (16 shapes: straight, corner, T-junction, crossing, dead end, isolated). **Proposal.**
+- **Roads**: five categories, each a set auto-tiled with a 4-bit neighbor mask (16 shapes: straight, corner, T-junction, crossing, dead end, isolated), all from one family: Simutrans pak128 roads by Fabio Gonella, the artist of the pak128 bridge, halved to density 2 (64 × 32). They are colour-graded at import (`ROAD_GRADES` in `scripts/import/infrastructure.ts`): each pixel keeps its offset from its material's mean, and the means move to neutral, slightly cool greys, so the imported texture survives. **Rule** (Milestone 04.0.1, December 2026).
+
+  | Category | Look | Where |
+  |---|---|---|
+  | `street` | Asphalt `#62666a`, light cobbled sidewalks `#a8a9a3`, thin centre line, zebra crossings at junctions | Beside buildings in the core and midtown |
+  | `residential` | Lighter asphalt `#75797c`, lighter sidewalks `#b4b5ae`, no markings | Beside other buildings and in villages |
+  | `avenue` | Darkest asphalt `#50565b`, bright edge and centre lines `#dedcd0`, no sidewalks | The first road out of town |
+  | `rural` | Asphalt `#717477`, dashed centre line, grass up to the edge (overlay) | The second road out of town, and town roads with no buildings |
+  | `track` | Dirt, the pak128 colours | The third road out of town |
+
+  Sidewalks end where the buildings do, and a road keeps one category between junctions. Paved roads stay readable at zoom 1 without overpowering buildings: asphalt is darker than sidewalks, sidewalks lighter than lot paving.
 - **Vegetation**: trees and bushes on 1×1 tiles, several species and sizes; they may slightly overlap neighboring tiles visually but never the footprint of a building. **Guideline.**
 - **Props**: fountains (3 sizes), benches (two directions and a pair) and lamps (single, double, garden) stand on 1×1 tiles in parks, like vegetation. Fences and small signs later. **Guideline.**
 
@@ -255,7 +265,9 @@ Example `manifest.json` (the exact schema is defined in `ARCHITECTURE.md`):
 
 Ground, roads and vegetation are tile sets: one folder per kind with a manifest (`id`, `kind` (`ground`, `road` or `vegetation`), `authors`, `license`, `aiAssisted`). Ground kinds are `grass`, `meadow` (lighter open patches), `forest` (the shaded floor under woods), `dirt` and `pavement`, with `variant-0.png` to `variant-3.png`. A road set has `mask-0.png` to `mask-15.png`, one per neighbor mask (bit 1 = lower-right neighbor, 2 = lower-left, 4 = upper-left, 8 = upper-right). Vegetation kinds are `tree`, `bush`, `flowers`, `weeds` and `dead-tree`, with `variant-0.png` to `variant-2.png`. Ground and road tiles are exactly one 32 × 16 diamond, fully covered; vegetation follows the building canvas rules for a 1×1 footprint and may be as short as the diamond. **Rule.**
 
-Structures (`assets/structures/<id>/`, `kind` `structure`) are parts of the streets' infrastructure drawn as sprites. The only one is `bridge`: `back-<axis>.png` (deck and arch, drawn under the road surface) and `front-<axis>.png` (the near parapet, drawn among the objects), where axis 0 runs along view x and 1 along view y. They follow the vegetation canvas rules; the deck stands 8 world pixels above the tile's ground diamond. **Rule.**
+Structures (`assets/structures/<id>/`, `kind` `structure`) are parts of the streets' infrastructure drawn as sprites. The only one is `bridge`: `back-<axis>.png` (deck and arch, drawn under the road surface) and `front-<axis>.png` (the near parapet, drawn among the objects), where axis 0 runs along view x and 1 along view y, plus `ramp-back-<side>.png` and `ramp-front-<side>.png`, the approach on a bank, climbing toward the view side its deck is on (0 = +x, 1 = +y, 2 = -x, 3 = -y). They follow the vegetation canvas rules. The deck sprite draws its deck 8 world pixels above its own ground diamond and is placed so the deck lies one pak128 height step (4 world pixels) above the bank; a ramp climbs those 4 pixels across its tile, so ramp and deck parapets meet without a step. **Rule.**
+
+A road set's manifest may set `"overlay": true`: its tiles leave ground showing inside the diamond (a country road or track with grass up to it) and are drawn over the ground tile.
 
 ### 12.1 Automatic checks
 
@@ -339,6 +351,8 @@ A reviewer checks every new asset against this list:
 - [ ] Manifest present and complete (authors, license, `aiAssisted`).
 - [ ] Looks right next to existing assets at 1× and 2×.
 
+Visual milestones also go through the independent visual review in [VISUAL_QA.md](VISUAL_QA.md); its records are in [visual-reviews/](visual-reviews/).
+
 ## 16. Interface art
 
 Menus, panels, buttons and cursors share the city's palette and hard pixels, in a warm medieval style: wood, parchment, iron, gold and red cloth.
@@ -373,7 +387,12 @@ Menus, panels, buttons and cursors share the city's palette and hard pixels, in 
 | Base tile size 32 × 16 | Confirmed (Milestone 1.1) |
 | Starting palette: Resurrect 64 by Kerrie Lake | Confirmed (milestone 4.1) |
 | Building families, levels 1–3, `annex` rule | Proposal |
-| Road auto-tiling with 16 shapes | Proposal |
+| Road auto-tiling with 16 shapes | Confirmed |
+| Roads from one imported family (pak128), five categories, graded to neutral greys | Confirmed (Milestone 04.0.1) |
+| Rejected: code-drawn roads with dark purple asphalt and saturated yellow lines (04.0) | Rejected December 2026 |
+| Rejected: pak128 roads in their original warm brown (read as dirt at a distance) | Rejected December 2026 (visual review 04.0.1 round 1) |
+| Rejected: OpenGFX urban roads (darker, high-contrast dashes, less detail than the pak128 buildings; tested in game) | Rejected December 2026 |
+| Rejected: tall retaining walls around whole blocks and ponds; grass banks instead, walls only between hard surfaces | Rejected December 2026 |
 | Lights overlay for night | Proposal (later) |
 
 ## 18. Open questions

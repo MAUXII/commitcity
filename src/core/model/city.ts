@@ -49,9 +49,25 @@ export interface Building {
 }
 
 /** Road shapes are not stored; the view layer derives them from neighbors. */
+/**
+ * What a road is, for its look: a city `street` (sidewalks, markings), a
+ * `residential` street, an `avenue` or a `rural` road out of town, or a dirt `track`.
+ */
+export type RoadKind = "street" | "residential" | "avenue" | "rural" | "track";
+
+export const ROAD_KINDS: readonly RoadKind[] = [
+  "street",
+  "residential",
+  "avenue",
+  "rural",
+  "track",
+];
+
 export interface RoadTile {
   x: number;
   y: number;
+  /** Absent for a city `street`. */
+  kind?: RoadKind;
   /**
    * Height of the road in world pixels; absent when 0. Roads climb between
    * terraces (generation/levels.ts): across a road its surface is level.

@@ -1,4 +1,4 @@
-import type { CityModel, Decoration, GroundTile, RoadTile } from "@/core/model";
+import type { CityModel, Decoration, GroundTile, RoadKind, RoadTile } from "@/core/model";
 import { type DepthItem, sortByDepth } from "./depth";
 import { rotateFootprint, rotateSide, rotateTile } from "./orientation";
 import { footprintAnchor, worldToScreen } from "./projection";
@@ -43,8 +43,10 @@ export interface Wall {
   face: "left" | "right";
 }
 
-/** How high the bridge sprites draw their deck over the tile's ground diamond, in world pixels. */
+/** How high the bridge deck sprites draw their deck over the tile's ground diamond, in world pixels. */
 export const BRIDGE_RISE = 8;
+/** How far a bridge ramp sprite climbs across its tile, in world pixels (one pak128 height step). */
+export const RAMP_RISE = 4;
 
 export interface RenderList {
   ground: RenderItem[];
@@ -138,19 +140,80 @@ export function buildRenderList(
       (heights.get(vk(x - 1, y)) ?? 0) +
       (heights.get(vk(x, y)) ?? 0)) /
     4;
-  const roadCorner = (x: number, y: number) => {
-    let sum = 0;
-    let n = 0;
-    let deck = -Infinity;
-    for (const k of [vk(x - 1, y - 1), vk(x, y - 1), vk(x - 1, y), vk(x, y)]) {
-      const h = roadHeights.get(k);
-      if (h === undefined) continue;
-      if (bridges.has(k)) deck = Math.max(deck, h);
-      sum += h;
-      n++;
+  /**
+   * A corner of natural or graded ground: where it touches something laid out
+   * (a road, a level lot, water) it meets the lowest of them, so the ground banks
+   * down to it instead of standing over it on a wall; elsewhere it averages the
+   * tiles around it.
+   */
+  const softCorner = (x: number, y: number) => {
+    let low = Infinity;
+    // The four tiles around the vertex, and which of their corners it is.
+    const around: [number, number, number][] = [
+      [x - 1, y - 1, 2],
+      [x, y - 1, 3],
+      [x - 1, y, 1],
+      [x, y, 0],
+    ];
+    for (const [tx, ty, i] of around) {
+      const k = vk(tx, ty);
+      if (waterTiles.has(k) && !bridges.has(k)) low = Math.min(low, 0);
+      else if (roadHeights.has(k)) low = Math.min(low, roadCorners(tx, ty)[i]!);
+      else if (level.has(k)) low = Math.min(low, heights.get(k) ?? 0);
     }
-    return deck > -Infinity ? deck : sum / n;
+    return low < Infinity ? low : corner(x, y);
   };
+  // A road climbs only along a straight stretch, as a plane tilted along its
+  // length, so its markings stay straight; crossings, bends, ends and bridges
+  // are level, and the straight tiles beside them ramp to meet them.
+  const isRoad = (x: number, y: number) => roadHeights.has(vk(x, y));
+  const straightAxis = (x: number, y: number): 0 | 1 | null => {
+    const alongX = isRoad(x + 1, y) && isRoad(x - 1, y);
+    const alongY = isRoad(x, y + 1) && isRoad(x, y - 1);
+    const sideX = isRoad(x + 1, y) || isRoad(x - 1, y);
+    const sideY = isRoad(x, y + 1) || isRoad(x, y - 1);
+    if (bridges.has(vk(x, y))) return null;
+    if (alongX && !sideY) return 0;
+    if (alongY && !sideX) return 1;
+    return null;
+  };
+  /** Height of a straight road tile's end toward its neighbour (nx, ny). */
+  const roadEnd = (x: number, y: number, nx: number, ny: number) => {
+    const own = roadHeights.get(vk(x, y))!;
+    const next = roadHeights.get(vk(nx, ny));
+    if (next === undefined) return own;
+    return straightAxis(nx, ny) === null ? next : (own + next) / 2;
+  };
+  const roadCorners = (x: number, y: number): [number, number, number, number] => {
+    const axis = straightAxis(x, y);
+    if (axis === 0) {
+      const back = roadEnd(x, y, x - 1, y);
+      const front = roadEnd(x, y, x + 1, y);
+      return [back, front, front, back];
+    }
+    if (axis === 1) {
+      const back = roadEnd(x, y, x, y - 1);
+      const front = roadEnd(x, y, x, y + 1);
+      return [back, back, front, front];
+    }
+    const h = roadHeights.get(vk(x, y))!;
+    return [h, h, h, h];
+  };
+  // The road on a bank ramps up onto a bridge's deck: where it climbs exactly
+  // as high as the bridge sprites draw it, it is drawn as the bridge's ramp.
+  const ramps = new Map<string, { side: number; base: number }>();
+  for (const k of roadHeights.keys()) {
+    if (bridges.has(k)) continue;
+    const [x, y] = k.split(",").map(Number) as [number, number];
+    const axis = straightAxis(x, y);
+    if (axis === null) continue;
+    SIDE_OFFSETS.forEach((o, side) => {
+      const n = vk(x + o.x, y + o.y);
+      if (side % 2 !== axis || !bridges.has(n) || ramps.has(k)) return;
+      const low = roadEnd(x, y, x - o.x, y - o.y);
+      if (roadHeights.get(n)! - low === RAMP_RISE) ramps.set(k, { side, base: low });
+    });
+  }
   const anyHeight = heights.size > 0 || [...roadHeights.values()].some((h) => h !== 0);
   const cornerCache = new Map<string, [number, number, number, number] | null>();
   const cornersOf = (x: number, y: number): [number, number, number, number] | null => {
@@ -160,15 +223,14 @@ export function buildRenderList(
     if (hit !== undefined) return hit;
     let c: [number, number, number, number];
     const road = roadHeights.get(k);
-    if (road !== undefined && bridges.has(k)) c = [road, road, road, road];
+    if (road !== undefined) c = roadCorners(x, y);
     // Water lies flat at sea level, so the walls beside it reach down to it.
     else if (waterTiles.has(k)) c = [0, 0, 0, 0];
-    else if (road !== undefined)
-      c = [roadCorner(x, y), roadCorner(x + 1, y), roadCorner(x + 1, y + 1), roadCorner(x, y + 1)];
     else if (level.has(k)) {
       const h = heights.get(k) ?? 0;
       c = [h, h, h, h];
-    } else c = [corner(x, y), corner(x + 1, y), corner(x + 1, y + 1), corner(x, y + 1)];
+    } else
+      c = [softCorner(x, y), softCorner(x + 1, y), softCorner(x + 1, y + 1), softCorner(x, y + 1)];
     const out = c.some((h) => h !== 0) ? c : null;
     cornerCache.set(k, out);
     return out;
@@ -184,8 +246,8 @@ export function buildRenderList(
   const tiles = new Set(groundTiles.map(({ view }) => vk(view.x, view.y)));
   const wallsOf = (x: number, y: number): Wall[] => {
     const out: Wall[] = [];
-    // A bridge's sides are its sprite's (`under`).
-    if (bridges.has(vk(x, y))) return out;
+    // A bridge's and its ramps' sides are their sprites' (`under`).
+    if (bridges.has(vk(x, y)) || ramps.has(vk(x, y))) return out;
     const a = cornersOf(x, y) ?? [0, 0, 0, 0];
     const top = worldToScreen({ x, y }, tile);
     const w = tile.width / 2;
@@ -265,12 +327,12 @@ export function buildRenderList(
 
   const roadTiles = flat(allRoads);
   const roadSet = new Set(roadTiles.map(({ view }) => `${view.x},${view.y}`));
-  const roads = roadTiles.map(({ view }, depth): RenderItem => {
+  const roads = roadTiles.map(({ item: road, view }, depth): RenderItem => {
     const screen = worldToScreen(view, tile);
     const mask = roadMask(view, roadSet);
     const item: RenderItem = {
       layer: "road",
-      textureKey: roadKey(mask),
+      textureKey: roadKey(mask, road.kind),
       screenX: screen.x,
       screenY: screen.y,
       depth,
@@ -280,22 +342,40 @@ export function buildRenderList(
     return item;
   });
 
-  // A bridge tile: its deck and arch under the road surface, its near parapet
-  // among the objects. The sprites run along the bridge's view axis.
+  // Bridge tiles and their ramps: the deck, arch or ramp under the road
+  // surface, the near parapet among the objects. A deck's sprites run along the
+  // bridge's view axis; a ramp's climb toward the side its bridge is on.
   const bridgeAxis = (x: number, y: number) =>
     roadSet.has(vk(x + 1, y)) || roadSet.has(vk(x - 1, y)) ? 0 : 1;
-  const under = roadTiles
-    .filter(({ view }) => bridges.has(vk(view.x, view.y)))
-    .map(({ view }, depth): RenderItem => {
-      const anchor = footprintAnchor({ x: view.x, y: view.y, size: 1 }, tile);
-      return {
-        layer: "road",
-        textureKey: structureKey("bridge", "back", bridgeAxis(view.x, view.y)),
-        screenX: anchor.x,
-        screenY: anchor.y - ((roadHeights.get(vk(view.x, view.y)) ?? 0) - BRIDGE_RISE),
-        depth,
-      };
-    });
+  const structures = new Map<string, { back: string; front: string; base: number }>();
+  for (const { view } of roadTiles) {
+    const k = vk(view.x, view.y);
+    const ramp = ramps.get(k);
+    if (bridges.has(k)) {
+      const axis = bridgeAxis(view.x, view.y);
+      structures.set(k, {
+        back: structureKey("bridge", "back", axis),
+        front: structureKey("bridge", "front", axis),
+        base: roadHeights.get(k)! - BRIDGE_RISE,
+      });
+    } else if (ramp)
+      structures.set(k, {
+        back: structureKey("bridge", "ramp-back", ramp.side),
+        front: structureKey("bridge", "ramp-front", ramp.side),
+        base: ramp.base,
+      });
+  }
+  const under = [...structures].map(([k, s], depth): RenderItem => {
+    const [x, y] = k.split(",").map(Number) as [number, number];
+    const anchor = footprintAnchor({ x, y, size: 1 }, tile);
+    return {
+      layer: "road",
+      textureKey: s.back,
+      screenX: anchor.x,
+      screenY: anchor.y - s.base,
+      depth,
+    };
+  });
 
   interface ObjectEntry extends DepthItem {
     textureKey: string;
@@ -318,20 +398,16 @@ export function buildRenderList(
       footprint: rotateFootprint({ x: d.x, y: d.y, size: d.size ?? 1 }, orientation),
       textureKey: `decoration/${d.kind}/${d.variant}`,
     })),
-    ...[...bridges].map((k): ObjectEntry => {
+    ...[...structures].map(([k, s]): ObjectEntry => {
       const [x, y] = k.split(",").map(Number) as [number, number];
-      return {
-        id: `s:${k}`,
-        footprint: { x, y, size: 1 },
-        textureKey: structureKey("bridge", "front", bridgeAxis(x, y)),
-      };
+      return { id: `s:${k}`, footprint: { x, y, size: 1 }, textureKey: s.front };
     }),
   ];
   // Things on a hillside stand on the ground under their footprint's center; a
   // building stands level on its terrace.
   const baseOf = (entry: ObjectEntry) => {
     const f = entry.footprint as Footprint;
-    if (entry.id.startsWith("s:")) return lift(f.x, f.y) - BRIDGE_RISE;
+    if (entry.id.startsWith("s:")) return structures.get(vk(f.x, f.y))!.base;
     return entry.id.startsWith("b:") || f.size === 1
       ? lift(f.x, f.y)
       : Math.round(corner(f.x + f.size / 2, f.y + f.size / 2));
@@ -455,13 +531,18 @@ export function waterMask(view: { x: number; y: number }, water: TileSet): numbe
   return mask;
 }
 
-export function roadKey(mask: RoadMask): string {
-  return `road/${mask}`;
+/** A road tile's texture: its kind's drawing for its neighbour mask. */
+export function roadKey(mask: RoadMask, kind: RoadKind = "street"): string {
+  return `road/${kind}/${mask}`;
 }
 
-/** A structure's sprite: its part, along view axis 0 (x) or 1 (y). */
-export function structureKey(id: string, part: "back" | "front", axis: 0 | 1): string {
-  return `structure/${id}/${part}/${axis}`;
+/** A structure's sprite: a deck part along view axis 0 (x) or 1 (y), or a ramp toward a view side. */
+export function structureKey(
+  id: string,
+  part: "back" | "front" | "ramp-back" | "ramp-front",
+  index: number,
+): string {
+  return `structure/${id}/${part}/${index}`;
 }
 
 /** Water tiles use the same neighbor mask as roads, counting water neighbors. */

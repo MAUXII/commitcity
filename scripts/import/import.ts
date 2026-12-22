@@ -26,7 +26,18 @@ import {
   trim,
   writePng,
 } from "./image";
-import { BRIDGE, PAK128_BRIDGES, cutBridgeImage } from "./infrastructure";
+import {
+  BRIDGE,
+  PAK128_BRIDGES,
+  PAK128_ROADS,
+  ROADS,
+  ROAD_GRADES,
+  cutBridgeImage,
+  cutRoadImage,
+  gradeRoad,
+  isOverlay,
+  roadCells,
+} from "./infrastructure";
 import { PAK128 } from "./pak128";
 import { lotCanvas, lotColour, lotGround, place } from "./lots";
 import { clearSimutransKey, composeObject, parseDat } from "./simutrans";
@@ -433,6 +444,10 @@ for (const source of SOURCES) {
     writeFileSync(join(out, `back-${axis}.png`), writePng(cutBridgeImage(sheet, back)));
     writeFileSync(join(out, `front-${axis}.png`), writePng(cutBridgeImage(sheet, front)));
   });
+  BRIDGE.ramps.forEach(({ back, front }, side) => {
+    writeFileSync(join(out, `ramp-back-${side}.png`), writePng(cutBridgeImage(sheet, back)));
+    writeFileSync(join(out, `ramp-front-${side}.png`), writePng(cutBridgeImage(sheet, front)));
+  });
   const manifest = {
     id: "bridge",
     kind: "structure",
@@ -450,6 +465,50 @@ for (const source of SOURCES) {
     authors: [author],
     license: PAK128_BRIDGES.license,
     ids: ["structure/bridge"],
+  });
+}
+
+// Road sets (infrastructure.ts): one 64 × 32 tile per neighbour mask.
+{
+  const authors = new Set<string>();
+  const ids: string[] = [];
+  for (const [id, way] of Object.entries(ROADS)) {
+    const dat = download(`${PAK128_ROADS.url}${way}.dat`, "").toString("latin1");
+    const sheet = readPng(download(`${PAK128_ROADS.url}${way}.png`, ""));
+    const author = /^copyright\s*=\s*(.+?)\s*$/im.exec(dat)?.[1] ?? "Simutrans pak128 team";
+    authors.add(author);
+    const cells = roadCells(dat);
+    const out = join(ROOT, "roads", id);
+    rmSync(out, { recursive: true, force: true });
+    mkdirSync(out, { recursive: true });
+    const cut = Array.from({ length: 16 }, (_, mask) => {
+      const cell = cells.get(mask);
+      if (!cell) throw new Error(`${way}: no image for road mask ${mask}`);
+      return cutRoadImage(sheet, cell);
+    });
+    const grade = ROAD_GRADES[id];
+    const images = grade ? gradeRoad(cut, grade) : cut;
+    images.forEach((img, mask) => writeFileSync(join(out, `mask-${mask}.png`), writePng(img)));
+    const manifest = {
+      id,
+      kind: "road",
+      authors: [author],
+      license: PAK128_ROADS.license,
+      aiAssisted: false,
+      source: PAK128_ROADS.page,
+      density: 2,
+      ...(isOverlay(images) ? { overlay: true } : {}),
+    };
+    writeFileSync(join(out, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
+    ids.push(`roads/${id}`);
+    console.log(`  roads/${id}`);
+  }
+  imported.push({
+    source: PAK128_ROADS.title,
+    page: PAK128_ROADS.page,
+    authors: [...authors].sort(),
+    license: PAK128_ROADS.license,
+    ids,
   });
 }
 

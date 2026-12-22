@@ -6,6 +6,7 @@ import {
   type Decoration,
   type GroundKind,
   MONTH_PREFIX,
+  type RoadKind,
   type RoadTile,
   WATER_BODIES,
 } from "@/core/model";
@@ -13,6 +14,7 @@ import { hash53, repoStream } from "@/core/random";
 import { GENERATOR_VERSION } from "@/core/version";
 import {
   VILLAGE_MAX_REPOS,
+  type Zone,
   buildingTraits,
   createBuilding,
   designOf,
@@ -50,6 +52,8 @@ import {
   wildness,
 } from "./surroundings";
 
+/** How far, in tiles, a building gives the street beside it sidewalks. */
+const BUILT_REACH = 2;
 /** About one building in eight keeps a one-tile garden beside it. */
 const GAP_CHANCE = 8;
 /** Drawings are not repeated within this many tiles, models not right next door. */
@@ -356,6 +360,65 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
     ),
   );
 
+  // What each street looks like: city streets beside built core and midtown
+  // blocks, residential streets beside built suburban and village lots, and
+  // everywhere else the road out of town the routes made (an avenue, a country
+  // road, a track), so sidewalks end where the houses do.
+  const zoneOfTile = new Map<number, Zone>();
+  for (const b of used) {
+    const zone = village ? "suburb" : zoneAt(b.index);
+    for (let dx = 0; dx < b.rect.w; dx++)
+      for (let dy = 0; dy < b.rect.h; dy++) zoneOfTile.set(key(b.rect.x + dx, b.rect.y + dy), zone);
+  }
+  const housed = new Set<number>();
+  for (const b of buildings)
+    for (let dx = 0; dx < b.footprint; dx++)
+      for (let dy = 0; dy < b.footprint; dy++) housed.add(key(b.origin.x + dx, b.origin.y + dy));
+  const roadKinds = new Map<number, RoadKind>();
+  for (const r of roads) {
+    let kind: RoadKind | undefined;
+    for (let dy = -BUILT_REACH; dy <= BUILT_REACH && kind !== "street"; dy++)
+      for (let dx = -BUILT_REACH; dx <= BUILT_REACH; dx++) {
+        const k = key(r.x + dx, r.y + dy);
+        if (!housed.has(k)) continue;
+        const zone = zoneOfTile.get(k);
+        if (zone === "core" || zone === "midtown") kind = "street";
+        else kind ??= "residential";
+      }
+    kind ??= highways.kindAt(r.x, r.y);
+    if (kind) roadKinds.set(key(r.x, r.y), kind);
+  }
+  // A town road with no houses beside it continues the road out of town it
+  // leads to, up to the next junction, so a road keeps its look between
+  // junctions; what is left is a country road.
+  const roadAt = new Set(roads.map((r) => key(r.x, r.y)));
+  const steps = [
+    [1, 0],
+    [0, 1],
+    [-1, 0],
+    [0, -1],
+  ] as const;
+  const degree = (x: number, y: number) =>
+    steps.filter(([dx, dy]) => roadAt.has(key(x + dx, y + dy))).length;
+  const queue = roads.filter((r) => {
+    const k = roadKinds.get(key(r.x, r.y));
+    return (k === "avenue" || k === "rural" || k === "track") && degree(r.x, r.y) <= 2;
+  });
+  for (let i = 0; i < queue.length; i++) {
+    const { x, y } = queue[i]!;
+    const kind = roadKinds.get(key(x, y))!;
+    for (const [dx, dy] of steps) {
+      const n = key(x + dx, y + dy);
+      if (!roadAt.has(n) || roadKinds.has(n)) continue;
+      roadKinds.set(n, kind);
+      if (degree(x + dx, y + dy) <= 2) queue.push({ x: x + dx, y: y + dy });
+    }
+  }
+  for (const r of roads) {
+    const kind = roadKinds.get(key(r.x, r.y)) ?? "rural";
+    if (kind !== "street") r.kind = kind;
+  }
+
   // Ground kinds and the tiles nothing stands on.
   const kinds = new Map<number, GroundKind>();
   const blocked = new Set<number>();
@@ -569,11 +632,20 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
     ...decorateFree(owner, free),
   ];
   const ground = fillGround(owner, bounds, kinds, variants);
+  // A lot is level where something stands on it or it is paved; its lawns and
+  // gardens may slope, so the terrace meets the street and its neighbours with
+  // a grass bank rather than a wall.
+  const footprints = new Set<number>();
+  for (const b of buildings)
+    for (let dx = 0; dx < b.footprint; dx++)
+      for (let dy = 0; dy < b.footprint; dy++)
+        footprints.add(key(b.origin.x + dx, b.origin.y + dy));
   for (const g of ground) {
     if (g.kind === "water") continue;
     const h = heightAt(g.x, g.y);
     if (h) g.h = h;
-    if (lots.has(key(g.x, g.y))) g.level = true;
+    const k = key(g.x, g.y);
+    if (lots.has(k) && (footprints.has(k) || g.kind === "pavement")) g.level = true;
   }
 
   return {
