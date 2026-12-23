@@ -162,6 +162,9 @@ const KEY_SPAN = 1 << 14;
 const KEY_OFFSET = 1 << 13;
 /** A tile as one small integer, a fast key for maps and sets (|x|, |y| < 8192). */
 export const tileKey = (x: number, y: number) => (x + KEY_OFFSET) * KEY_SPAN + (y + KEY_OFFSET);
+/** The x and y of a `tileKey`. */
+export const tileX = (k: number) => Math.floor(k / KEY_SPAN) - KEY_OFFSET;
+export const tileY = (k: number) => (k % KEY_SPAN) - KEY_OFFSET;
 
 /**
  * Ground for every tile in the bounds. The variant comes from a position hash, so

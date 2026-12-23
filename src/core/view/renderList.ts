@@ -71,6 +71,11 @@ export interface Surroundings {
   decorations: readonly Decoration[];
   /** Inclusive tile bounds of the map and the land around it. */
   bounds: { minX: number; minY: number; maxX: number; maxY: number };
+  /**
+   * Natural water anywhere in the world (world tiles), so the land and water
+   * past the land drawn follow the terrain to the horizon.
+   */
+  water?: (x: number, y: number) => unknown;
 }
 
 /** Neighbor bits in view space: 1 = +x, 2 = +y, 4 = -x, 8 = -y (same order as `Side`). */

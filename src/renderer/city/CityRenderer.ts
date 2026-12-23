@@ -218,8 +218,13 @@ export class CityRenderer {
     };
     // The land and water at the map's edges run on beyond it.
     this.stage.groundLayer.addChild(
-      buildBackdrop(list.ground, tile, (c) =>
-        textures.pattern(c === "water" ? "water/15" : "ground/grass/0"),
+      buildBackdrop(
+        list.ground,
+        tile,
+        (c) => textures.pattern(c === "water" ? "water/15" : "ground/grass/0"),
+        scene.surroundings?.water
+          ? { water: scene.surroundings.water, orientation: scene.orientation }
+          : undefined,
       ),
     );
     // Shores are painted over the ground of the tiles near water (shores.ts); a

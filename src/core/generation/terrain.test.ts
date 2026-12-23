@@ -3,7 +3,7 @@ import large from "../../../fixtures/large.json";
 import { PLACEHOLDER_CATALOG } from "@/core/assets";
 import { type CityInput, type CityModel, parseCityInput } from "@/core/model";
 import { generateCity } from "./city";
-import { generateOutskirts } from "./outskirts";
+import { OUTSKIRTS, generateOutskirts } from "./outskirts";
 import { BUILD_HEIGHT, BUILD_SLOPE, GRADE, gradedHeight, terrainFor } from "./terrain";
 import { LEVEL, TERRACE_RELIEF, levelsFor } from "./levels";
 import { StreetGrid } from "./grid";
@@ -20,7 +20,9 @@ function grown(owner: string, count: number): CityInput {
 
 /** Every tile of a city and the land drawn around it. */
 function land(owner: string, city: CityModel) {
-  const around = generateOutskirts(owner, city);
+  // The usual ring: a small map's wider ring reaches hills whose cut slopes a
+  // larger city grades from further off than the `near` margin below.
+  const around = generateOutskirts(owner, city, OUTSKIRTS);
   const tiles = new Map<string, { kind: string; h: number }>();
   const b = around.bounds;
   for (const g of [...city.ground, ...around.ground]) {

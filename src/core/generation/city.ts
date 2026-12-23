@@ -28,7 +28,7 @@ import { StreetGrid } from "./grid";
 import { sortRepos } from "./order";
 import { MAIN_STREET_BLOCK, packBuildings } from "./packing";
 import { isParkBlock, parkBlock } from "./parks";
-import { LAND_GROUND, landscapeMargin } from "./landscape";
+import { LAND_GROUND, type Land, fieldsOf, landscapeMargin } from "./landscape";
 import { GRADE, HIGH, farmable, terrainFor } from "./terrain";
 import { DECK, LEVEL, STREET_GRADE, envelope, levelsFor } from "./levels";
 import { roadsFor } from "./routes";
@@ -43,6 +43,8 @@ import {
   downtownRadius,
   fillGround,
   tileKey,
+  tileX,
+  tileY,
   inGrove,
   inMeadow,
   roadAlong,
@@ -326,11 +328,39 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
   // The streets that front blocks and parks: never thinned away below.
   const fronting = new Set(pieces.map((t) => key(t.x, t.y)));
   // Roads out of town (routes.ts) run through the land the city has not built
-  // on; where a block or a park now stands, the streets around it take over.
+  // on; where a full block or a park now stands, the streets around it take
+  // over. A block still filling up keeps the road through it, so a village
+  // lies along its road instead of sending it round the block, until a house
+  // stands in the way.
+  // Only a road straight across the block, well clear of its side streets.
+  const crossedBy = (r: { x: number; y: number; w: number; h: number }) => {
+    const xs = new Set<number>();
+    const ys = new Set<number>();
+    let n = 0;
+    for (let dx = 0; dx < r.w; dx++)
+      for (let dy = 0; dy < r.h; dy++)
+        if (highways.has(r.x + dx, r.y + dy)) {
+          xs.add(r.x + dx);
+          ys.add(r.y + dy);
+          n++;
+        }
+    if (n === 0) return true;
+    const [x] = xs;
+    const [y] = ys;
+    if (xs.size === 1 && n === r.h) return x! >= r.x + 2 && x! <= r.x + r.w - 3;
+    if (ys.size === 1 && n === r.w) return y! >= r.y + 2 && y! <= r.y + r.h - 3;
+    return false;
+  };
   const taken = new Set<number>();
-  for (const b of [...used.map((u) => u.rect), ...parks.map((p) => p.rect)])
+  for (const b of [
+    ...used.filter((u) => !u.hasRoom() || !crossedBy(u.rect)).map((u) => u.rect),
+    ...parks.map((p) => p.rect),
+  ])
     for (let dx = 0; dx < b.w; dx++)
       for (let dy = 0; dy < b.h; dy++) taken.add(key(b.x + dx, b.y + dy));
+  for (const b of buildings)
+    for (let dx = 0; dx < b.footprint; dx++)
+      for (let dy = 0; dy < b.footprint; dy++) taken.add(key(b.origin.x + dx, b.origin.y + dy));
   // Here only within the streets' extent, so they do not stretch the map; the
   // rest of them inside the map is added once its bounds are known.
   const extent = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
@@ -607,12 +637,19 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
   for (const t of highways.tiles)
     if (inBox(t.x, t.y) && Number.isNaN(hard[cell(t.x, t.y)]!)) hard[cell(t.x, t.y)] = t.h;
   const lots = new Set<number>();
+  // A road out of town through a block still filling up runs at the block's level.
+  const roadTile = new Map(roads.map((r) => [key(r.x, r.y), r]));
   for (const rect of [...used.map((u) => u.rect), ...parks.map((p) => p.rect)]) {
     const level = levels.block(rect);
     for (let dx = 0; dx < rect.w; dx++)
       for (let dy = 0; dy < rect.h; dy++) {
         hard[cell(rect.x + dx, rect.y + dy)] = level;
         lots.add(key(rect.x + dx, rect.y + dy));
+        const road = roadTile.get(key(rect.x + dx, rect.y + dy));
+        if (road) {
+          if (level) road.h = level;
+          else delete road.h;
+        }
       }
   }
   const cutTo = envelope(
@@ -653,6 +690,66 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
     }
   const parcels = terrain.parcels;
   const fieldTiles: { x: number; y: number }[] = [];
+  // A field the town has cut into is no longer farmed: a parcel stays a field
+  // only while nothing of the town (roads out of town aside) comes within two
+  // steps of it; otherwise it, and the hedgerows and tracks around it, go back
+  // to grass, so no crop remnants are left between the blocks.
+  // Town tiles counted in a summed-area table over the map, so a parcel asks
+  // in one step whether the town comes within a step of it.
+  const tw = bounds.maxX - bounds.minX + 2;
+  const th = bounds.maxY - bounds.minY + 2;
+  const town = new Int32Array(tw * th);
+  const mark = (k: number) => {
+    const x = tileX(k);
+    const y = tileY(k);
+    if (x < bounds.minX || x > bounds.maxX || y < bounds.minY || y > bounds.maxY) return;
+    if (highways.has(x, y) && roadKeys.has(k)) return;
+    town[(y - bounds.minY + 1) * tw + (x - bounds.minX + 1)] = 1;
+  };
+  const roadKeys = new Set(roads.map((r) => key(r.x, r.y)));
+  for (const k of built) mark(k);
+  for (const k of inBlock) mark(k);
+  for (let y = 1; y < th; y++)
+    for (let x = 1; x < tw; x++)
+      town[y * tw + x] =
+        town[y * tw + x]! +
+        town[(y - 1) * tw + x]! +
+        town[y * tw + x - 1]! -
+        town[(y - 1) * tw + x - 1]!;
+  const townIn = (x0: number, y0: number, x1: number, y1: number) => {
+    x0 = Math.max(x0, bounds.minX) - bounds.minX;
+    y0 = Math.max(y0, bounds.minY) - bounds.minY;
+    x1 = Math.min(x1, bounds.maxX) - bounds.minX + 1;
+    y1 = Math.min(y1, bounds.maxY) - bounds.minY + 1;
+    if (x0 >= x1 || y0 >= y1) return false;
+    return (
+      town[y1 * tw + x1]! - town[y0 * tw + x1]! - town[y1 * tw + x0]! + town[y0 * tw + x0]! > 0
+    );
+  };
+  const farmed = new Map<string, boolean>();
+  const intact = (col: number, row: number) => {
+    const id = `${col},${row}`;
+    let ok = farmed.get(id);
+    if (ok === undefined) {
+      // The parcel with its line, and a step around it.
+      const r = parcels.rect(col, row);
+      ok = !townIn(r.x - 1, r.y - 1, r.x + r.w + 1, r.y + r.h + 1);
+      farmed.set(id, ok);
+    }
+    return ok;
+  };
+  const countryside = fieldsOf(owner);
+  const unfarmed = (x: number, y: number, kind: Land): Land => {
+    if (kind !== "field" && kind !== "hedgerow" && kind !== "track") return kind;
+    const p = parcels.at(x, y);
+    let ok = intact(p.col, p.row);
+    if (ok && p.line) {
+      const next = parcels.at(p.lineX ? x + 1 : x, p.lineX ? y : y + 1);
+      ok = intact(next.col, next.row);
+    }
+    if (ok) return kind;
+    return countryside.meadow(x, y) > 0.55 ? "meadow" : "grass";
+  };
 
   for (let y = bounds.minY; y <= bounds.maxY; y++) {
     for (let x = bounds.minX; x <= bounds.maxX; x++) {
@@ -674,7 +771,7 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
       ) {
         // The natural land, cleared locally: woods give way to open land right
         // next to the streets.
-        let land = terrain.land(x, y);
+        let land = unfarmed(x, y, terrain.land(x, y));
         if (d <= 2 && (land === "forest" || land === "highland")) land = "clearing";
         kinds.set(k, LAND_GROUND[land]);
         if (land === "field") {

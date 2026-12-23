@@ -248,4 +248,49 @@ describe("a city growing from 5 to 400 repositories", () => {
         expect(c.roads.filter((r) => built.has(`${r.x},${r.y}`))).toEqual([]);
       }
   });
+
+  it("leaves no scraps of fields: a farmed parcel is a whole field or not farmed at all", () => {
+    for (const owner of owners)
+      for (const n of [100, 400]) {
+        const c = city(owner, n);
+        const terrain = terrainFor(owner);
+        const { parcels } = terrain;
+        const highways = roadsFor(terrain);
+        const ground = new Map(c.ground.map((g) => [`${g.x},${g.y}`, g.kind]));
+        const yards = new Set(
+          c.decorations
+            .filter((d) => d.kind === "farmstead" || d.kind === "farmhouse")
+            .flatMap((d) =>
+              Array.from({ length: (d.size ?? 1) ** 2 }, (_, i) => {
+                const size = d.size ?? 1;
+                return `${d.x + (i % size)},${d.y + Math.floor(i / size)}`;
+              }),
+            ),
+        );
+        const checked = new Set<string>();
+        for (const g of c.ground) {
+          if (g.kind !== "field") continue;
+          const p = parcels.at(g.x, g.y);
+          const id = `${p.col},${p.row}`;
+          if (checked.has(id)) continue;
+          checked.add(id);
+          const r = parcels.rect(p.col, p.row);
+          let open = 0;
+          let fields = 0;
+          for (let dx = 0; dx < r.w; dx++)
+            for (let dy = 0; dy < r.h; dy++) {
+              const k = `${r.x + dx},${r.y + dy}`;
+              const kind = ground.get(k);
+              if (kind === undefined || yards.has(k)) continue;
+              // Water and roads out of town may cross a field.
+              if (terrain.waterDistance(r.x + dx, r.y + dy) <= 2) continue;
+              if (highways.near(r.x + dx, r.y + dy, 1)) continue;
+              open++;
+              if (kind === "field") fields++;
+            }
+          if (open === 0) continue;
+          expect(fields / open, `${owner} ${n} parcel ${id}`).toBeGreaterThanOrEqual(0.75);
+        }
+      }
+  });
 });

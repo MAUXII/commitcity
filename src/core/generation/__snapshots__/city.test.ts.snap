@@ -29,12 +29,12 @@ exports[`generateCity > is deterministic and matches its snapshot (edge-cases) 1
   "catalogVersion": "053cbeee7dbc51",
   "counts": {
     "buildings": 16,
-    "decorations": 410,
-    "dirt": 37,
+    "decorations": 386,
+    "dirt": 28,
     "ground": 1680,
-    "roads": 87,
+    "roads": 91,
   },
-  "digest": "8191c69ba1b34",
+  "digest": "15358629dc95af",
   "generatorVersion": 21,
 }
 `;
@@ -475,12 +475,12 @@ exports[`generateCity > is deterministic and matches its snapshot (large) 1`] = 
   "catalogVersion": "053cbeee7dbc51",
   "counts": {
     "buildings": 423,
-    "decorations": 6842,
+    "decorations": 6853,
     "dirt": 288,
     "ground": 16320,
     "roads": 1032,
   },
-  "digest": "1e07ed2719476f",
+  "digest": "13ac5464fb3911",
   "generatorVersion": 21,
 }
 `;
@@ -534,12 +534,12 @@ exports[`generateCity > is deterministic and matches its snapshot (medium) 1`] =
   "catalogVersion": "053cbeee7dbc51",
   "counts": {
     "buildings": 36,
-    "decorations": 728,
+    "decorations": 734,
     "dirt": 66,
     "ground": 2640,
     "roads": 114,
   },
-  "digest": "c515e1f1e2f2d",
+  "digest": "98bf67ee0f0",
   "generatorVersion": 21,
 }
 `;
@@ -559,12 +559,12 @@ exports[`generateCity > is deterministic and matches its snapshot (tiny) 1`] = `
   "catalogVersion": "053cbeee7dbc51",
   "counts": {
     "buildings": 2,
-    "decorations": 192,
-    "dirt": 56,
+    "decorations": 206,
+    "dirt": 16,
     "ground": 986,
     "roads": 34,
   },
-  "digest": "2026a9a114d0c",
+  "digest": "1c827cd7a23e68",
   "generatorVersion": 21,
 }
 `;

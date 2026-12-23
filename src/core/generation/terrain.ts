@@ -42,6 +42,9 @@ const RELIEF: Record<Geography["archetype"], number> = {
   plains: 10,
   valley: 20,
 };
+/** Share of a farm parcel that must be open, level field for it to be farmed. */
+const WHOLE_FIELD = 0.8;
+
 /** Extra height of a valley's highland, in world pixels. */
 const MOUNTAINS = 56;
 /**
@@ -253,7 +256,7 @@ function makeTerrain(owner: string): Terrain {
     }
     return null;
   };
-  const natural = (x: number, y: number, rim: number): Land =>
+  const raw = (x: number, y: number, rim: number, whole?: (col: number, row: number) => boolean) =>
     landAt(owner, x, y, {
       geo,
       parcels,
@@ -261,7 +264,42 @@ function makeTerrain(owner: string): Terrain {
       r: fromCentre(x, y),
       slope: slope(x, y),
       rim,
+      whole,
     });
+  // A parcel is farmed only where at least WHOLE_FIELD of it would be field.
+  const wholes = new Map<string, boolean>();
+  const whole = (col: number, row: number) => {
+    const id = `${col},${row}`;
+    let ok = wholes.get(id);
+    if (ok === undefined) {
+      const r = parcels.rect(col, row);
+      // Water and its banks bound a field naturally; only the land counts.
+      let land = 0;
+      let fields = 0;
+      for (let dx = 0; dx < r.w; dx++)
+        for (let dy = 0; dy < r.h; dy++) {
+          if (waterDistance(r.x + dx, r.y + dy) <= 2) continue;
+          land++;
+          if (raw(r.x + dx, r.y + dy, Infinity) === "field") fields++;
+        }
+      ok = fields >= WHOLE_FIELD * land;
+      wholes.set(id, ok);
+    }
+    return ok;
+  };
+  const natural = (x: number, y: number, rim: number): Land => raw(x, y, rim, whole);
+  // Growth weighs the land cover before fields are made whole, so the shape of
+  // the town does not hang on how the farms are drawn.
+  const covers = new Map<number, Land>();
+  const coverAt = (x: number, y: number): Land => {
+    const k = (x + 4096) * 8192 + (y + 4096);
+    let v = covers.get(k);
+    if (v === undefined) {
+      v = raw(x, y, Infinity);
+      covers.set(k, v);
+    }
+    return v;
+  };
   const land = (x: number, y: number, rim = Infinity): Land => {
     if (rim < 8) return natural(x, y, rim);
     const c = chunkAt(x, y);
@@ -312,7 +350,7 @@ function makeTerrain(owner: string): Terrain {
       if (use === "road" && s > ROAD_SLOPE) return 0;
       const limit = use === "road" ? ROAD_SLOPE : BUILD_SLOPE;
       let v = 1 - 0.5 * (s / (limit + 1)) - 0.3 * Math.min(1, h / (BUILD_HEIGHT * 2));
-      const cover = land(x, y);
+      const cover = coverAt(x, y);
       if (cover === "forest" || cover === "highland") v -= 0.15;
       else if (cover === "rocks") v -= 0.2;
       else if (cover === "field") v -= 0.05;
