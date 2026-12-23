@@ -449,6 +449,11 @@ export function levelCap(zone: Zone, lowest: Zone): number {
 
 /** Styles whose front door reads from the street: houses, terraces, shops. */
 const FRONTED = new Set<Style>(["house", "villa", "cottage", "modernhouse", "terrace", "shop"]);
+/** Whether a drawing is a house or shop with a back garden of its own (04.2.1). */
+export function hasGarden(manifest: Pick<BuildingManifest, "id" | "family">): boolean {
+  return FRONTED.has(styleOf(manifest));
+}
+
 /** Cost of a drawing that would turn its back on its street (04.2.1). */
 export const BACK_TO_STREET = 10;
 

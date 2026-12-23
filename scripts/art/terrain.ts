@@ -379,10 +379,13 @@ function hedge(variant: number): Canvas {
             { solid: hbox(2, 2, 0, 14, 14, 3), paint: leafy(green) },
             { solid: hsphere(8, 8, 6.2, 3.4, 2.5), paint: leafy([86, 140, 50]) },
           ];
-  const img = renderHd(parts, { tiles: 1, density: D, samples: 2, height: 8 });
+  return trimmed(renderHd(parts, { tiles: 1, density: D, samples: 2, height: 8 }));
+}
+
+/** A rendered one-tile sprite with its empty rows dropped from the top in whole 8 px steps (§4.4). */
+function trimmed(img: ReturnType<typeof renderHd>): Canvas {
   const full = new Canvas(img.width, img.height);
   full.data.set(img.data);
-  // Drop empty rows from the top in whole 8 px steps (§4.4).
   let first = 0;
   while (first < full.height && ![...Array(full.width).keys()].some((x) => full.opaque(x, first)))
     first++;
@@ -390,6 +393,47 @@ function hedge(variant: number): Canvas {
   const c = new Canvas(full.width, full.height - drop);
   c.data.set(full.data.subarray(drop * full.width * 4));
   return c;
+}
+
+/**
+ * What divides two back gardens (04.2.1): a white picket fence, a low clipped
+ * hedge or a low brick wall. Variant 0 runs along the tile's +x edge, 1 along its
+ * +y edge and 2 along both; the generator places it on whichever of the two
+ * tiles it divides puts it on the + side in the current view.
+ */
+function boundary(kind: string, variant: number): Canvas {
+  // One run along the +x edge (u near 16) or the +y edge (v near 16).
+  const run = (along: 0 | 1, t0: number, t1: number, z0: number, z1: number, a = 0, b = 16) =>
+    along === 0 ? hbox(16 - t1, a, z0, 16 - t0, b, z1) : hbox(a, 16 - t1, z0, b, 16 - t0, z1);
+  const edges: (0 | 1)[] = variant === 2 ? [0, 1] : [variant as 0 | 1];
+  const parts: HdPart[] = [];
+  for (const e of edges) {
+    if (kind === "fence") {
+      const white = (): Rgb => [226, 220, 204];
+      for (let k = 0; k < 10; k++)
+        parts.push({ solid: run(e, 0.4, 0.8, 0, 3.4, k * 1.6 + 0.3, k * 1.6 + 1.3), paint: white });
+      parts.push({ solid: run(e, 0.2, 0.4, 2.2, 2.8), paint: white });
+    } else if (kind === "garden-wall") {
+      const brick = ({ p }: { p: readonly [number, number, number] }): Rgb => {
+        const row = Math.floor(p[2] / 1);
+        const s = e === 0 ? p[1] : p[0];
+        const n = noise("wall", row, Math.floor((s + (row % 2)) / 2));
+        return scale([150, 84, 62], 0.88 + n * 0.2);
+      };
+      parts.push({ solid: run(e, 0, 1.4, 0, 3.4), paint: brick });
+      parts.push({ solid: run(e, -0.2, 1.6, 3.4, 4), paint: () => [176, 168, 156] });
+    } else {
+      const leafy = ({ p }: { p: readonly [number, number, number] }) => {
+        const cell = (k: number) => Math.floor(k * 1.5);
+        return scale(
+          [78, 132, 46],
+          0.82 + noise("garden-hedge", cell(p[0]), cell(p[1]), cell(p[2])) * 0.3,
+        );
+      };
+      parts.push({ solid: run(e, 0, 2, 0, 4.5), paint: leafy });
+    }
+  }
+  return trimmed(renderHd(parts, { tiles: 1, density: D, samples: 2, height: 8 }));
 }
 
 const STONE: Material = { ramp: ["625565", "7f708a", "9babb2", "c7dcd0"] };
@@ -507,16 +551,30 @@ for (const kind of [
   });
 }
 // Trees and bushes are imported at high detail (pnpm import-assets, nature.ts).
-for (const kind of ["flowers", "weeds", "reeds", "hedge", "fountain", "bench", "lamp"]) {
+for (const kind of [
+  "flowers",
+  "weeds",
+  "reeds",
+  "hedge",
+  "fence",
+  "garden-hedge",
+  "garden-wall",
+  "fountain",
+  "bench",
+  "lamp",
+]) {
   const files: Record<string, Canvas> = {};
   const low = kind === "flowers" || kind === "weeds" || kind === "reeds";
-  const dense = low || kind === "hedge";
+  const divides = kind === "fence" || kind === "garden-hedge" || kind === "garden-wall";
+  const dense = low || kind === "hedge" || divides;
   for (let v = 0; v < DECORATION_VARIANT_COUNT; v++)
     files[`variant-${v}.png`] = low
       ? lowPlants(kind, v)
       : kind === "hedge"
         ? hedge(v)
-        : prop(kind, v);
+        : divides
+          ? boundary(kind, v)
+          : prop(kind, v);
   writeFolder({
     dir: join(root, "vegetation", kind),
     manifest: { id: kind, kind: "vegetation", ...CREDITS, ...(dense ? { density: D } : {}) },

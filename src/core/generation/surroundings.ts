@@ -347,6 +347,8 @@ export function decorateFree(
     x: number;
     y: number;
     garden: boolean;
+    /** A back garden (yards.ts): a lawn with a tree or a bush now and then. */
+    yard?: boolean;
     dirt: boolean;
     density: number;
     wild: number;
@@ -368,7 +370,19 @@ export function decorateFree(
   const canopy = fieldsOf(owner).canopy;
   const groves = new Map<string, ReturnType<typeof groveOf>>();
   const seed = hash53(`${owner}:nature`) >>> 0;
-  for (const { x, y, garden, dirt, density, wild, downtown, land, edge = false, high } of free) {
+  for (const {
+    x,
+    y,
+    garden,
+    yard,
+    dirt,
+    density,
+    wild,
+    downtown,
+    land,
+    edge = false,
+    high,
+  } of free) {
     const variant = hashTile(seed, x, y, 1) % DECORATION_VARIANT_COUNT;
     const pick = hashTile(seed, x, y) % 100;
     let kind: string | null = null;
@@ -426,6 +440,7 @@ export function decorateFree(
     // Downtown is paved: a street tree now and then, nothing wild.
     if (downtown) kind = pick < (garden ? 35 : 6) ? "tree" : null;
     else if (dirt) kind = pick < 35 ? "weeds" : pick < 42 ? "dead-tree" : null;
+    else if (yard) kind = pick < 9 ? "tree" : pick < 15 ? "bush" : pick < 19 ? "flowers" : null;
     else if (garden) kind = pick < 30 ? "tree" : pick < 60 ? "flowers" : pick < 80 ? "bush" : null;
     else if (pick < wild) kind = pick < wild * 0.88 ? "tree" : "bush";
     else if (inGrove(owner, x, y, density, groves))

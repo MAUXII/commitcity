@@ -109,6 +109,12 @@ export interface Decoration {
   repoId: string;
   /** Side of the square of tiles it stands on, from (x, y); absent for one tile. */
   size?: number;
+  /**
+   * For a divider between gardens (yards.ts): it runs along the tile's +x edge
+   * (0) or +y edge (1). The view draws it on whichever of the two tiles it
+   * divides has it on its + side, with the variant for that edge.
+   */
+  edge?: 0 | 1;
 }
 
 export interface Aggregate {

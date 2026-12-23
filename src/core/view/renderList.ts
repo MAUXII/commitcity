@@ -398,11 +398,27 @@ export function buildRenderList(
       }),
       pickId: b.repoId,
     })),
-    ...model.decorations.map((d): ObjectEntry => ({
-      id: `d:${d.x},${d.y}`,
-      footprint: rotateFootprint({ x: d.x, y: d.y, size: d.size ?? 1 }, orientation),
-      textureKey: `decoration/${d.kind}/${d.variant}`,
-    })),
+    ...model.decorations.map((d): ObjectEntry => {
+      if (d.edge === undefined)
+        return {
+          id: `d:${d.x},${d.y}`,
+          footprint: rotateFootprint({ x: d.x, y: d.y, size: d.size ?? 1 }, orientation),
+          textureKey: `decoration/${d.kind}/${d.variant}`,
+        };
+      // A divider between two tiles stands on the one that has it on its + side
+      // in this view, drawn along that edge.
+      const a = rotateTile(d, orientation);
+      const b = rotateTile(
+        d.edge === 0 ? { x: d.x + 1, y: d.y } : { x: d.x, y: d.y + 1 },
+        orientation,
+      );
+      const on = a.x + a.y <= b.x + b.y ? a : b;
+      return {
+        id: `e:${d.x},${d.y},${d.edge}`,
+        footprint: { ...on, size: 1 },
+        textureKey: `decoration/${d.kind}/${a.x === b.x ? 1 : 0}`,
+      };
+    }),
     ...[...structures].map(([k, s]): ObjectEntry => {
       const [x, y] = k.split(",").map(Number) as [number, number];
       return { id: `s:${k}`, footprint: { x, y, size: 1 }, textureKey: s.front };

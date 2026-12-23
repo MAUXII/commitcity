@@ -55,6 +55,10 @@ const TILE_IDS: Record<TileKind, readonly string[] | null> = {
     "blossom",
     "bush",
     "hedge",
+    // What divides two back gardens; the variant says which edge (04.2.1).
+    "fence",
+    "garden-hedge",
+    "garden-wall",
     "reeds",
     "flowers",
     "weeds",

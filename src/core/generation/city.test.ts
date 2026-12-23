@@ -92,8 +92,9 @@ describe("generateCity", () => {
     for (let dx = -reach; dx < added.footprint + reach; dx++)
       for (let dy = -reach; dy < added.footprint + reach; dy++)
         taken.add(`${added.origin.x + dx},${added.origin.y + dy}`);
+    // Garden boundaries move as the new house takes its share of the block.
     for (const decoration of before.decorations)
-      if (!taken.has(`${decoration.x},${decoration.y}`))
+      if (decoration.edge === undefined && !taken.has(`${decoration.x},${decoration.y}`))
         expect(after.decorations).toContainEqual(decoration);
   });
 
