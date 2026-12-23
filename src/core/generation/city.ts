@@ -22,19 +22,18 @@ import {
   modelOf,
   wingTraits,
   wingsFromCommits,
-  zoneOf,
   zonedLook,
 } from "./buildings";
 import { StreetGrid } from "./grid";
 import { sortRepos } from "./order";
 import { MAIN_STREET_BLOCK, packBuildings } from "./packing";
 import { isParkBlock, parkBlock } from "./parks";
-import { LAND_GROUND, landscapeMargin } from "./landscape";
+import { LAND_GROUND, type Land, fieldsOf, landscapeMargin } from "./landscape";
 import { GRADE, HIGH, farmable, terrainFor } from "./terrain";
 import { DECK, LEVEL, STREET_GRADE, envelope, levelsFor } from "./levels";
 import { roadsFor } from "./routes";
 import { farmsteads, tilesUnder } from "./farms";
-import { blockAt } from "./spiral";
+import { growthFor } from "./growth";
 import {
   GROUND_MARGIN,
   connectRoads,
@@ -44,9 +43,10 @@ import {
   downtownRadius,
   fillGround,
   tileKey,
+  tileX,
+  tileY,
   inGrove,
   inMeadow,
-  ringOf,
   roadAlong,
   uniqueRoads,
   wildness,
@@ -74,6 +74,20 @@ const MODEL_RADIUS = 3;
 const LANDMARK_RADIUS = 14;
 /** Ground under each kind of countryside. */
 
+/** No two parks within this many blocks of each other (Chebyshev). */
+const PARK_SPACING = 2;
+/** Built blocks a town needs for a main street of shops, and for a core of towers. */
+const TOWN_BLOCKS = 3;
+const CITY_BLOCKS = 6;
+/** Below this many repositories the road out of town is a country road, not an avenue. */
+const AVENUE_REPOS = 25;
+/** Share of the town's built blocks, in growth order, that are its core and its midtown. */
+const CORE_SHARE = 0.12;
+const MIDTOWN_SHARE = 0.33;
+/** Built blocks a satellite village needs to be a district, with a midtown heart. */
+const SATELLITE_DISTRICT = 6;
+/** Blocks at the heart of a satellite district that are midtown. */
+const SATELLITE_HEART = 3;
 /** Downtown pavement reaches this many tiles from a building, within its block. */
 const PAVED_REACH = 2;
 /** Longest stretch of water a street bridges, in tiles. */
@@ -136,44 +150,67 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
   const terrain = terrainFor(owner);
   const levels = levelsFor(terrain, grid);
   const highways = roadsFor(terrain);
-  const wetBlocks = new Map<number, boolean>();
-  const wet = (k: number) => {
-    let w = wetBlocks.get(k);
-    if (w === undefined) {
-      const r = grid.rect(blockAt(k));
-      w = false;
-      for (let x = r.x - 1; x <= r.x + r.w && !w; x++)
-        for (let y = r.y - 1; y <= r.y + r.h && !w; y++) if (terrain.water(x, y)) w = true;
-      wetBlocks.set(k, w);
-    }
-    return w;
-  };
-  const steepBlocks = new Map<number, boolean>();
-  const steep = (k: number) => {
-    let s = steepBlocks.get(k);
-    if (s === undefined) {
-      // The first blocks, on the main street, always stand in the town's lowland.
-      s = k !== 0 && k !== MAIN_STREET_BLOCK && !levels.fits(grid.rect(blockAt(k)));
-      steepBlocks.set(k, s);
-    }
-    return s;
-  };
+  // The town takes up blocks in its growth order (growth.ts): from the main
+  // street out along its roads and waterfront, around hills and lakes, with
+  // natural gaps and, in a large city, satellite villages. Blocks on water, too
+  // steep to terrace or left green are skipped.
+  const growth = growthFor(terrain, grid, levels, highways);
+  const blockUse = (k: number) => growth.at(k).use;
+  const wet = (k: number) => blockUse(k) === "wet";
+  const steep = (k: number) => blockUse(k) === "steep";
+  const green = (k: number) => blockUse(k) === "green";
   const { placements, blocks } = packBuildings(
     grid,
     parts.map((p) => ({ footprint: p.traits.footprint, gap: p.gap })),
-    (k) => isParkBlock(owner, k) || wet(k) || steep(k),
+    (k) => isParkBlock(owner, k) || blockUse(k) !== "build",
+    (k) => growth.at(k).block,
   );
 
-  // Zones: the inner third of the built rings is the core, the next third
-  // midtown, the rest suburbs, so every city has a skyline in the middle and
-  // houses at its edge whatever its size.
+  // Zones by growth rank: the first blocks the town took up are its core, the
+  // next ones midtown, the rest suburbs, so every city has a skyline where it
+  // began and houses at its edges whatever its shape (CORE_SHARE, MIDTOWN_SHARE).
+  // A satellite village has a few midtown blocks at its heart, then suburbs.
   const radius = downtownRadius(groups.length, village);
   const byIndex = new Map(blocks.map((b) => [b.index, b]));
-  const ringAt = (blockIndex: number) =>
-    blockIndex === MAIN_STREET_BLOCK ? 0 : ringOf(byIndex.get(blockIndex)!.rect.block);
-  const outer = Math.max(0, ...placements.map((p) => ringAt(p.blockIndex)));
-  const coreRings = Math.floor(outer / 3);
-  const zoneAt = (blockIndex: number) => zoneOf(ringAt(blockIndex), coreRings, outer);
+  const zones = new Map<number, Zone>();
+  {
+    const built = [...new Set(placements.map((p) => p.blockIndex))].sort((a, b) => a - b);
+    const central = built.filter((k) => growth.at(k).nucleus === 0);
+    central.forEach((k, i) => {
+      const share = i / central.length;
+      // A small town is houses round a main street of shops; past that the
+      // two blocks of the main street are always the heart.
+      const zone: Zone =
+        central.length < TOWN_BLOCKS
+          ? "suburb"
+          : central.length < CITY_BLOCKS
+            ? k <= MAIN_STREET_BLOCK
+              ? "midtown"
+              : "suburb"
+            : k <= MAIN_STREET_BLOCK || share < CORE_SHARE
+              ? "core"
+              : share < CORE_SHARE + MIDTOWN_SHARE
+                ? "midtown"
+                : "suburb";
+      zones.set(k, zone);
+    });
+    // A satellite is a village of houses until it has grown into a district.
+    const sizes = new Map<number, number>();
+    for (const k of built) {
+      const n = growth.at(k).nucleus;
+      sizes.set(n, (sizes.get(n) ?? 0) + 1);
+    }
+    const counts = new Map<number, number>();
+    for (const k of built) {
+      const n = growth.at(k).nucleus;
+      if (n === 0) continue;
+      const i = counts.get(n) ?? 0;
+      counts.set(n, i + 1);
+      const district = sizes.get(n)! >= SATELLITE_DISTRICT;
+      zones.set(k, district && i < SATELLITE_HEART ? "midtown" : "suburb");
+    }
+  }
+  const zoneAt = (blockIndex: number) => zones.get(blockIndex) ?? "suburb";
 
   // Buildings in placement order, each steering away from its neighbours' drawings.
   const buildings: Building[] = [];
@@ -246,17 +283,43 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
   // not a ring of asphalt. Then the pieces are joined into one network along the
   // block edges, so no street is left hanging on its own.
   const used = blocks.filter((b) => b.buildings > 0);
-  // A park shows once the spiral has grown past it. The main street block fills
-  // early, out of spiral order, so it does not count.
+  // A park shows once the town has grown past it in growth order. The main
+  // street block fills early, out of order, so it does not count.
   const last = Math.max(
     -1,
     ...used.filter((b) => b.index !== MAIN_STREET_BLOCK).map((b) => b.index),
   );
-  const parks = blocks
-    .filter(
-      (b) => b.index < last && isParkBlock(owner, b.index) && !wet(b.index) && !steep(b.index),
-    )
-    .map((b) => ({ rect: b.rect, layout: parkBlock(owner, b.rect, b.index) }));
+  // A park shows once the town has grown round it: at least three of the four
+  // blocks beside it are built, so no park or plaza stands alone at the edge,
+  // and no other park is within two blocks, so ponds and plazas do not cluster.
+  const builtAt = new Set(used.map((b) => `${b.rect.block.x},${b.rect.block.y}`));
+  const surrounded = (b: (typeof blocks)[number]) => {
+    const { x, y } = b.rect.block;
+    const beside = [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ] as const;
+    return beside.filter(([dx, dy]) => builtAt.has(`${x + dx},${y + dy}`)).length >= 3;
+  };
+  // Spacing is checked against every earlier candidate, shown or not, so a park
+  // never disappears as the town grows.
+  const candidates: (typeof blocks)[number][] = [];
+  const parkBlocks: (typeof blocks)[number][] = [];
+  for (const b of blocks) {
+    if (b.index >= last || !isParkBlock(owner, b.index) || blockUse(b.index) !== "build") continue;
+    const { x, y } = b.rect.block;
+    const close = candidates.some(
+      (p) => Math.max(Math.abs(p.rect.block.x - x), Math.abs(p.rect.block.y - y)) <= PARK_SPACING,
+    );
+    candidates.push(b);
+    if (!close && surrounded(b)) parkBlocks.push(b);
+  }
+  const parks = parkBlocks.map((b) => ({
+    rect: b.rect,
+    layout: parkBlock(owner, b.rect, b.index),
+  }));
   const sides = [0, 1, 2, 3] as const;
   const pieces = [
     ...used.flatMap((b) => {
@@ -267,7 +330,8 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
   ];
   // Streets join up along the blocks in use and, where the city grew around a
   // hill, over it: the edges of the hillside blocks it skipped.
-  const climbs = blocks.filter((b) => b.index < last && steep(b.index) && !wet(b.index));
+  // Woods and meadows left between neighbourhoods are crossed the same way.
+  const climbs = blocks.filter((b) => b.index < last && (steep(b.index) || green(b.index)));
   const edges = [...used, ...parks, ...climbs]
     .map((b) => b.rect)
     .flatMap((r) => sides.flatMap((s) => roadAlong(r, s)));
@@ -277,12 +341,42 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
   // the blocks the city grew around may be bridged.
   const wets = blocks.filter((b) => b.index < last && wet(b.index));
   edges.push(...wets.map((b) => b.rect).flatMap((r) => sides.flatMap((s) => roadAlong(r, s))));
+  // The streets that front blocks and parks: never thinned away below.
+  const fronting = new Set(pieces.map((t) => key(t.x, t.y)));
   // Roads out of town (routes.ts) run through the land the city has not built
-  // on; where a block or a park now stands, the streets around it take over.
+  // on; where a full block or a park now stands, the streets around it take
+  // over. A block still filling up keeps the road through it, so a village
+  // lies along its road instead of sending it round the block, until a house
+  // stands in the way.
+  // Only a road straight across the block, well clear of its side streets.
+  const crossedBy = (r: { x: number; y: number; w: number; h: number }) => {
+    const xs = new Set<number>();
+    const ys = new Set<number>();
+    let n = 0;
+    for (let dx = 0; dx < r.w; dx++)
+      for (let dy = 0; dy < r.h; dy++)
+        if (highways.has(r.x + dx, r.y + dy)) {
+          xs.add(r.x + dx);
+          ys.add(r.y + dy);
+          n++;
+        }
+    if (n === 0) return true;
+    const [x] = xs;
+    const [y] = ys;
+    if (xs.size === 1 && n === r.h) return x! >= r.x + 2 && x! <= r.x + r.w - 3;
+    if (ys.size === 1 && n === r.w) return y! >= r.y + 2 && y! <= r.y + r.h - 3;
+    return false;
+  };
   const taken = new Set<number>();
-  for (const b of [...used.map((u) => u.rect), ...parks.map((p) => p.rect)])
+  for (const b of [
+    ...used.filter((u) => !u.hasRoom() || !crossedBy(u.rect)).map((u) => u.rect),
+    ...parks.map((p) => p.rect),
+  ])
     for (let dx = 0; dx < b.w; dx++)
       for (let dy = 0; dy < b.h; dy++) taken.add(key(b.x + dx, b.y + dy));
+  for (const b of buildings)
+    for (let dx = 0; dx < b.footprint; dx++)
+      for (let dy = 0; dy < b.footprint; dy++) taken.add(key(b.origin.x + dx, b.origin.y + dy));
   // Here only within the streets' extent, so they do not stretch the map; the
   // rest of them inside the map is added once its bounds are known.
   const extent = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
@@ -373,14 +467,21 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
   // The rest of the roads out of town inside the map, joined to the streets
   // wherever the blocks cut them; a stub left with no way to the town is dropped.
   const roads: RoadTile[] = uniqueRoads(
-    mainNetwork(
-      streets.length
-        ? connectRoads(
-            [...streets, ...outward.filter((t) => inBounds(t.x, t.y))],
-            [...edges, ...outward],
-            stepCost,
-          )
-        : [],
+    pruneStubs(
+      thinParallels(
+        mainNetwork(
+          streets.length
+            ? connectRoads(
+                [...streets, ...outward.filter((t) => inBounds(t.x, t.y))],
+                [...edges, ...outward],
+                stepCost,
+              )
+            : [],
+        ),
+        fronting,
+      ),
+      fronting,
+      bounds,
     ),
   );
 
@@ -410,6 +511,8 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
         else kind ??= "residential";
       }
     kind ??= highways.kindAt(r.x, r.y);
+    // A village's road out is a country road; the avenue comes with the town.
+    if (kind === "avenue" && repos.length < AVENUE_REPOS) kind = "rural";
     if (kind) roadKinds.set(key(r.x, r.y), kind);
   }
   // A town road with no houses beside it continues the road out of town it
@@ -499,9 +602,10 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
   const downtown = new Set<number>();
   buildings.forEach((b, i) => {
     const space = byIndex.get(placements[i]!.blockIndex)!;
-    // Both sides of the main street belong to downtown.
-    const ring = space.index === MAIN_STREET_BLOCK ? 0 : ringOf(space.rect.block);
-    if (ring > radius) return;
+    // Both sides of the main street belong to downtown; satellites have none.
+    const g = growth.at(space.index);
+    if (radius < 0 || g.nucleus !== 0) return;
+    if (radius === 0 ? space.index > MAIN_STREET_BLOCK : zoneAt(space.index) !== "core") return;
     for (let dx = -PAVED_REACH; dx < b.footprint + PAVED_REACH; dx++)
       for (let dy = -PAVED_REACH; dy < b.footprint + PAVED_REACH; dy++) {
         const x = b.origin.x + dx;
@@ -547,15 +651,25 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
     hard[cell(r.x, r.y)] = h;
     if (h) r.h = h;
   }
+  // The roads out of town keep their cut through the land where the town did
+  // not take them up (beyond the map, or replaced by its streets), so the land
+  // a city grows past stays as it was; lots set below take precedence.
   for (const t of highways.tiles)
-    if (inBox(t.x, t.y) && !inBounds(t.x, t.y)) hard[cell(t.x, t.y)] = t.h;
+    if (inBox(t.x, t.y) && Number.isNaN(hard[cell(t.x, t.y)]!)) hard[cell(t.x, t.y)] = t.h;
   const lots = new Set<number>();
+  // A road out of town through a block still filling up runs at the block's level.
+  const roadTile = new Map(roads.map((r) => [key(r.x, r.y), r]));
   for (const rect of [...used.map((u) => u.rect), ...parks.map((p) => p.rect)]) {
     const level = levels.block(rect);
     for (let dx = 0; dx < rect.w; dx++)
       for (let dy = 0; dy < rect.h; dy++) {
         hard[cell(rect.x + dx, rect.y + dy)] = level;
         lots.add(key(rect.x + dx, rect.y + dy));
+        const road = roadTile.get(key(rect.x + dx, rect.y + dy));
+        if (road) {
+          if (level) road.h = level;
+          else delete road.h;
+        }
       }
   }
   const cutTo = envelope(
@@ -596,6 +710,66 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
     }
   const parcels = terrain.parcels;
   const fieldTiles: { x: number; y: number }[] = [];
+  // A field the town has cut into is no longer farmed: a parcel stays a field
+  // only while nothing of the town (roads out of town aside) comes within two
+  // steps of it; otherwise it, and the hedgerows and tracks around it, go back
+  // to grass, so no crop remnants are left between the blocks.
+  // Town tiles counted in a summed-area table over the map, so a parcel asks
+  // in one step whether the town comes within a step of it.
+  const tw = bounds.maxX - bounds.minX + 2;
+  const th = bounds.maxY - bounds.minY + 2;
+  const town = new Int32Array(tw * th);
+  const mark = (k: number) => {
+    const x = tileX(k);
+    const y = tileY(k);
+    if (x < bounds.minX || x > bounds.maxX || y < bounds.minY || y > bounds.maxY) return;
+    if (highways.has(x, y) && roadKeys.has(k)) return;
+    town[(y - bounds.minY + 1) * tw + (x - bounds.minX + 1)] = 1;
+  };
+  const roadKeys = new Set(roads.map((r) => key(r.x, r.y)));
+  for (const k of built) mark(k);
+  for (const k of inBlock) mark(k);
+  for (let y = 1; y < th; y++)
+    for (let x = 1; x < tw; x++)
+      town[y * tw + x] =
+        town[y * tw + x]! +
+        town[(y - 1) * tw + x]! +
+        town[y * tw + x - 1]! -
+        town[(y - 1) * tw + x - 1]!;
+  const townIn = (x0: number, y0: number, x1: number, y1: number) => {
+    x0 = Math.max(x0, bounds.minX) - bounds.minX;
+    y0 = Math.max(y0, bounds.minY) - bounds.minY;
+    x1 = Math.min(x1, bounds.maxX) - bounds.minX + 1;
+    y1 = Math.min(y1, bounds.maxY) - bounds.minY + 1;
+    if (x0 >= x1 || y0 >= y1) return false;
+    return (
+      town[y1 * tw + x1]! - town[y0 * tw + x1]! - town[y1 * tw + x0]! + town[y0 * tw + x0]! > 0
+    );
+  };
+  const farmed = new Map<string, boolean>();
+  const intact = (col: number, row: number) => {
+    const id = `${col},${row}`;
+    let ok = farmed.get(id);
+    if (ok === undefined) {
+      // The parcel with its line, and a step around it.
+      const r = parcels.rect(col, row);
+      ok = !townIn(r.x - 1, r.y - 1, r.x + r.w + 1, r.y + r.h + 1);
+      farmed.set(id, ok);
+    }
+    return ok;
+  };
+  const countryside = fieldsOf(owner);
+  const unfarmed = (x: number, y: number, kind: Land): Land => {
+    if (kind !== "field" && kind !== "hedgerow" && kind !== "track") return kind;
+    const p = parcels.at(x, y);
+    let ok = intact(p.col, p.row);
+    if (ok && p.line) {
+      const next = parcels.at(p.lineX ? x + 1 : x, p.lineX ? y : y + 1);
+      ok = intact(next.col, next.row);
+    }
+    if (ok) return kind;
+    return countryside.meadow(x, y) > 0.55 ? "meadow" : "grass";
+  };
 
   for (let y = bounds.minY; y <= bounds.maxY; y++) {
     for (let x = bounds.minX; x <= bounds.maxX; x++) {
@@ -617,7 +791,7 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
       ) {
         // The natural land, cleared locally: woods give way to open land right
         // next to the streets.
-        let land = terrain.land(x, y);
+        let land = unfarmed(x, y, terrain.land(x, y));
         if (d <= 2 && (land === "forest" || land === "highland")) land = "clearing";
         kinds.set(k, LAND_GROUND[land]);
         if (land === "field") {
@@ -729,4 +903,141 @@ function mainNetwork<T extends { x: number; y: number }>(tiles: readonly T[]): T
     }
   }
   return tiles.filter((t) => seen.has(tileKey(t.x, t.y)));
+}
+
+/**
+ * Drops dead ends that serve nothing: a road that stops short in the fields
+ * where a block or a house cut the road out of town, or where the town's
+ * streets took over from it. Streets that front blocks and parks stay, and so
+ * do roads leaving the map.
+ */
+function pruneStubs<T extends { x: number; y: number }>(
+  tiles: readonly T[],
+  keep: ReadonlySet<number>,
+  bounds: { minX: number; minY: number; maxX: number; maxY: number },
+): T[] {
+  const at = new Set(tiles.map((t) => tileKey(t.x, t.y)));
+  const degree = (x: number, y: number) =>
+    +at.has(tileKey(x + 1, y)) +
+    +at.has(tileKey(x - 1, y)) +
+    +at.has(tileKey(x, y + 1)) +
+    +at.has(tileKey(x, y - 1));
+  const prunable = (x: number, y: number) => {
+    const k = tileKey(x, y);
+    return (
+      at.has(k) &&
+      !keep.has(k) &&
+      x > bounds.minX &&
+      x < bounds.maxX &&
+      y > bounds.minY &&
+      y < bounds.maxY &&
+      degree(x, y) <= 1
+    );
+  };
+  const queue = tiles.filter((t) => prunable(t.x, t.y)).map((t) => ({ x: t.x, y: t.y }));
+  while (queue.length) {
+    const { x, y } = queue.pop()!;
+    if (!prunable(x, y)) continue;
+    at.delete(tileKey(x, y));
+    queue.push({ x: x + 1, y }, { x: x - 1, y }, { x, y: y + 1 }, { x, y: y - 1 });
+  }
+  return tiles.filter((t) => at.has(tileKey(t.x, t.y)));
+}
+
+/**
+ * Drops road tiles that run right beside another road, where a road out of
+ * town meets the town's streets alongside them: any tile of a 2 × 2 square of
+ * road that no block fronts, as long as the network stays in one piece. Two
+ * parallel roads one tile apart read as a strip of junctions, not as streets.
+ */
+function thinParallels<T extends { x: number; y: number }>(
+  tiles: readonly T[],
+  keep: ReadonlySet<number>,
+): T[] {
+  const at = new Map(tiles.map((t) => [tileKey(t.x, t.y), t]));
+  const has = (x: number, y: number) => at.has(tileKey(x, y));
+  const inSquare = (x: number, y: number) =>
+    [
+      [1, 1],
+      [1, -1],
+      [-1, 1],
+      [-1, -1],
+    ].some(([dx, dy]) => has(x + dx!, y) && has(x, y + dy!) && has(x + dx!, y + dy!));
+  // Whether the road tiles beside (x, y) still reach each other within `reach`
+  // tiles of it once it is gone: then the network stays in one piece.
+  const steps = [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+  ] as const;
+  const bypassed = (x: number, y: number, reach: number) => {
+    const ends = steps.filter(([dx, dy]) => has(x + dx, y + dy));
+    if (ends.length <= 1) return ends.length === 0;
+    const [sx, sy] = ends[0]!;
+    const seen = new Set([tileKey(x + sx, y + sy)]);
+    const queue = [{ x: x + sx, y: y + sy }];
+    for (let i = 0; i < queue.length; i++) {
+      const t = queue[i]!;
+      for (const [dx, dy] of steps) {
+        const nx = t.x + dx;
+        const ny = t.y + dy;
+        const k = tileKey(nx, ny);
+        if (Math.abs(nx - x) > reach || Math.abs(ny - y) > reach || seen.has(k) || !has(nx, ny))
+          continue;
+        seen.add(k);
+        queue.push({ x: nx, y: ny });
+      }
+    }
+    return ends.every(([dx, dy]) => seen.has(tileKey(x + dx, y + dy)));
+  };
+  // First only tiles whose neighbours still run on, so taking the corner of a
+  // square turns the road instead of leaving a stub; then any tile, and the
+  // stubs left are pruned (pruneStubs).
+  for (const tidy of [true, false]) {
+    for (let changed = true; changed;) {
+      changed = false;
+      for (const t of tiles) {
+        const k = tileKey(t.x, t.y);
+        if (keep.has(k) || !at.has(k) || !inSquare(t.x, t.y)) continue;
+        at.delete(k);
+        const stub =
+          tidy &&
+          steps.some(
+            ([dx, dy]) =>
+              has(t.x + dx, t.y + dy) &&
+              steps.filter(([ex, ey]) => has(t.x + dx + ex, t.y + dy + ey)).length < 2,
+          );
+        // Most detours are close by; the whole network is searched only when not.
+        if (!stub && (bypassed(t.x, t.y, 4) || bypassed(t.x, t.y, Infinity))) changed = true;
+        else at.set(k, t);
+      }
+    }
+  }
+  // Two junctions side by side read as a strip of crossings: the branch that
+  // makes one of them a junction goes, where the network stays in one piece.
+  const degree = (x: number, y: number) => steps.filter(([dx, dy]) => has(x + dx, y + dy)).length;
+  for (const t of tiles) {
+    if (!has(t.x, t.y) || degree(t.x, t.y) < 3) continue;
+    for (const [dx, dy] of steps) {
+      const ux = t.x + dx;
+      const uy = t.y + dy;
+      if (!has(ux, uy) || degree(ux, uy) < 3) continue;
+      // The branches across the line between the two junctions.
+      const branches = [
+        [t.x + dy, t.y + dx],
+        [t.x - dy, t.y - dx],
+        [ux + dy, uy + dx],
+        [ux - dy, uy - dx],
+      ] as const;
+      for (const [bx, by] of branches) {
+        const k = tileKey(bx, by);
+        const b = at.get(k);
+        if (!b || keep.has(k) || degree(t.x, t.y) < 3 || degree(ux, uy) < 3) continue;
+        at.delete(k);
+        if (!bypassed(bx, by, Infinity)) at.set(k, b);
+      }
+    }
+  }
+  return tiles.filter((t) => at.has(tileKey(t.x, t.y)));
 }

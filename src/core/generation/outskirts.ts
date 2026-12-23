@@ -22,8 +22,14 @@ import { farmsteads, tilesUnder } from "./farms";
 // It is not part of the city model (nothing in it belongs to a repository and
 // it does not change the city); the renderer asks for it when it draws.
 
-/** Tiles of land drawn around the map on each side. */
+/** Tiles of land drawn around the map on each side, at the least. */
 export const OUTSKIRTS = 26;
+/**
+ * The land drawn is at least this many tiles across, so a village's map is
+ * framed by as much countryside as a city's and the plain land past it
+ * (renderer backdrop) stays out of view.
+ */
+const LAND_SPAN = 150;
 
 export interface Outskirts {
   /** Ground of the ring around the map (never inside the model's bounds). */
@@ -32,10 +38,14 @@ export interface Outskirts {
   roads: RoadTile[];
   decorations: Decoration[];
   bounds: { minX: number; minY: number; maxX: number; maxY: number };
+  /** Natural water anywhere (terrain.ts), for the land drawn past these tiles. */
+  water: (x: number, y: number) => unknown;
 }
 
-export function generateOutskirts(owner: string, model: CityModel, ring = OUTSKIRTS): Outskirts {
+export function generateOutskirts(owner: string, model: CityModel, ring?: number): Outskirts {
   const inner = model.bounds;
+  const span = Math.min(inner.maxX - inner.minX, inner.maxY - inner.minY) + 1;
+  ring ??= Math.max(OUTSKIRTS, Math.ceil((LAND_SPAN - span) / 2));
   const bounds = {
     minX: inner.minX - ring,
     minY: inner.minY - ring,
@@ -139,5 +149,6 @@ export function generateOutskirts(owner: string, model: CityModel, ring = OUTSKI
     roads,
     decorations: [...farms.filter((f) => !inside(f.x, f.y)), ...decorateFree(owner, free)],
     bounds,
+    water: terrain.geography.water,
   };
 }

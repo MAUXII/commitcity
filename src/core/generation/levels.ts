@@ -71,11 +71,17 @@ function makeLevels(terrain: Terrain, grid: StreetGrid): Levels {
 
   // Block columns and rows by tile: the street lines between them are at
   // start(i) - 1. Found by walking out from the column or row of the last answer.
-  const cell = (axis: "x" | "y", v: number) => {
-    let i = 0;
-    while (grid.start(axis, i) - 1 > v) i--;
-    while (grid.start(axis, i + 1) - 1 <= v) i++;
-    return { i, street: grid.start(axis, i) - 1 === v };
+  const cells = { x: new Map<number, { i: number; street: boolean }>(), y: new Map() };
+  const cell = (axis: "x" | "y", v: number): { i: number; street: boolean } => {
+    let c = cells[axis].get(v);
+    if (!c) {
+      let i = 0;
+      while (grid.start(axis, i) - 1 > v) i--;
+      while (grid.start(axis, i + 1) - 1 <= v) i++;
+      c = { i, street: grid.start(axis, i) - 1 === v };
+      cells[axis].set(v, c);
+    }
+    return c;
   };
   const natural = (bx: number, by: number) => measure(grid.rect({ x: bx, y: by })).level;
   // Neighbouring blocks stand at most one level apart, so no wall along a

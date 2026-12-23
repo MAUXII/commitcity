@@ -199,6 +199,11 @@ export interface LandContext {
   slope: number;
   /** Steps to the outer edge of the land drawn, where woods and fields thin out. */
   rim?: number;
+  /**
+   * Whether a farmed parcel is mostly field. A parcel the woods or the slopes
+   * break into pieces is not farmed at all, so no crop scraps are left about.
+   */
+  whole?: (col: number, row: number) => boolean;
 }
 
 /** A rise to a neighbour of this many world pixels or more is bare rock in places. */
@@ -210,7 +215,7 @@ const STEEP = 10;
  * the city replaces it locally where it builds.
  */
 export function landAt(owner: string, x: number, y: number, c: LandContext): Land {
-  const { geo, shore, parcels, r, slope, rim = Infinity } = c;
+  const { geo, shore, parcels, r, slope, rim = Infinity, whole } = c;
   const f = fieldsOf(owner);
   // Shores are drawn by the renderer's water painter over plain ground: beaches
   // on the sea, sandy, muddy, grassy or rocky banks on lakes and rivers, walled
@@ -233,21 +238,27 @@ export function landAt(owner: string, x: number, y: number, c: LandContext): Lan
   // Steep slopes are bare rock where the crags come through, not everywhere.
   const steep = slope >= STEEP;
   if (steep && wood <= 0.72 && f.crag(x, y) > 0.5) return "rocks";
-  // Rocky outcrops: a few clumps, not a scatter of single stones.
-  if (r >= 6 && f.rocks(x, y) > 0.86) return "rocks";
   const reach = geo.farms > 0.5 ? Infinity : 64;
-  if (r >= 4 && r <= reach && wood < 0.8 && rim >= 3 && slope < 8) {
+  // Farms crowd round town, thinning out with distance.
+  const near = Math.max(0, 0.12 - r * 0.003);
+  const farmed = (q: { col: number; row: number; cx: number; cy: number }) =>
+    f.farmland(q.cx, q.cy) < geo.farms + near && (!whole || whole(q.col, q.row));
+  const farmland = r >= 4 && r <= reach && rim >= 3;
+  // Rocky outcrops: a few clumps, not a scatter of single stones; a whole field
+  // is ploughed over them.
+  if (r >= 6 && f.rocks(x, y) > 0.86 && !(whole && farmland && farmed(parcels.at(x, y))))
+    return "rocks";
+  // A farmed parcel that is mostly open, level land (`whole`) is farmed to its
+  // lines, over the odd wooded or sloping tile, so it is one whole field.
+  if (farmland && ((wood < 0.8 && slope < 8) || whole)) {
     const p = parcels.at(x, y);
-    // Farms crowd round town, thinning out with distance.
-    const near = Math.max(0, 0.12 - r * 0.003);
-    const farmed = (cx: number, cy: number) => f.farmland(cx, cy) < geo.farms + near;
-    if (farmed(p.cx, p.cy)) {
+    if (farmed(p)) {
       if (!p.line) return "field";
       // A line between two farmed parcels is a track or a hedgerow, chosen per
       // parcel side so they don't run on for miles; at the edge of the farmland
       // it is open grass.
       const next = parcels.at(p.lineX ? x + 1 : x, p.lineX ? y : y + 1);
-      if (!farmed(next.cx, next.cy)) return "grass";
+      if (!farmed(next)) return "grass";
       return hash53(`${owner}:track:${p.lineX ? "x" : "y"}${p.col},${p.row}`) % 4 === 0
         ? "track"
         : "hedgerow";

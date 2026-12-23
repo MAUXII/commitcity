@@ -162,6 +162,9 @@ const KEY_SPAN = 1 << 14;
 const KEY_OFFSET = 1 << 13;
 /** A tile as one small integer, a fast key for maps and sets (|x|, |y| < 8192). */
 export const tileKey = (x: number, y: number) => (x + KEY_OFFSET) * KEY_SPAN + (y + KEY_OFFSET);
+/** The x and y of a `tileKey`. */
+export const tileX = (k: number) => Math.floor(k / KEY_SPAN) - KEY_OFFSET;
+export const tileY = (k: number) => (k % KEY_SPAN) - KEY_OFFSET;
 
 /**
  * Ground for every tile in the bounds. The variant comes from a position hash, so
@@ -437,15 +440,15 @@ export function decorateFree(
 }
 
 /**
- * How many rings of blocks around the center are downtown: paved, with street
+ * How many rings of blocks (growth steps, growth.ts) around the center are downtown: paved, with street
  * trees instead of backyards. Downtown grows with the city, the way a dense
  * core grows in city builders; a village or a small town has none (-1).
  */
 export function downtownRadius(repoCount: number, village: boolean): number {
   if (village || repoCount < 20) return -1;
   if (repoCount < 100) return 0;
-  if (repoCount < 250) return 1;
-  return 2;
+  if (repoCount < 250) return 2;
+  return 3;
 }
 
 /** Ring of a block around the center block: 0 for the center, 1 for the eight around it... */
