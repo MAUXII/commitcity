@@ -205,6 +205,52 @@ describe("a city growing from 5 to 400 repositories", () => {
     }
   });
 
+  it("ends no road just short of another one", () => {
+    // Round 2 of the 04.1 review: a road stopped in the grass a tile from the
+    // next road. A dead end is fine where a road leaves the map or serves its
+    // own block, never within two tiles of a road it does not lead to.
+    for (const owner of owners)
+      for (const n of SIZES) {
+        const c = city(owner, n);
+        const keys = new Set(c.roads.map((r) => `${r.x},${r.y}`));
+        const near = (x: number, y: number, reach: number) => {
+          const seen = new Set([`${x},${y}`]);
+          const queue: [number, number][] = [[x, y]];
+          for (let i = 0; i < queue.length; i++) {
+            const [qx, qy] = queue[i]!;
+            for (const [dx, dy] of [
+              [1, 0],
+              [-1, 0],
+              [0, 1],
+              [0, -1],
+            ] as const) {
+              const k = `${qx + dx},${qy + dy}`;
+              if (seen.has(k) || !keys.has(k)) continue;
+              if (Math.abs(qx + dx - x) > reach || Math.abs(qy + dy - y) > reach) continue;
+              seen.add(k);
+              queue.push([qx + dx, qy + dy]);
+            }
+          }
+          return seen;
+        };
+        for (const r of c.roads) {
+          const ends = [
+            `${r.x + 1},${r.y}`,
+            `${r.x - 1},${r.y}`,
+            `${r.x},${r.y + 1}`,
+            `${r.x},${r.y - 1}`,
+          ];
+          if (ends.filter((k) => keys.has(k)).length !== 1) continue;
+          const linked = near(r.x, r.y, 4);
+          for (let dy = -2; dy <= 2; dy++)
+            for (let dx = -2; dx <= 2; dx++) {
+              const k = `${r.x + dx},${r.y + dy}`;
+              expect(!keys.has(k) || linked.has(k), `${owner} ${n} at ${r.x},${r.y}`).toBe(true);
+            }
+        }
+      }
+  });
+
   it("joins every road into one network, every building facing a road, no junction beside another", () => {
     for (const owner of owners)
       for (const n of SIZES) {

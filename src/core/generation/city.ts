@@ -451,17 +451,21 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
   // The rest of the roads out of town inside the map, joined to the streets
   // wherever the blocks cut them; a stub left with no way to the town is dropped.
   const roads: RoadTile[] = uniqueRoads(
-    thinParallels(
-      mainNetwork(
-        streets.length
-          ? connectRoads(
-              [...streets, ...outward.filter((t) => inBounds(t.x, t.y))],
-              [...edges, ...outward],
-              stepCost,
-            )
-          : [],
+    pruneStubs(
+      thinParallels(
+        mainNetwork(
+          streets.length
+            ? connectRoads(
+                [...streets, ...outward.filter((t) => inBounds(t.x, t.y))],
+                [...edges, ...outward],
+                stepCost,
+              )
+            : [],
+        ),
+        fronting,
       ),
       fronting,
+      bounds,
     ),
   );
 
@@ -886,6 +890,45 @@ function mainNetwork<T extends { x: number; y: number }>(tiles: readonly T[]): T
 }
 
 /**
+ * Drops dead ends that serve nothing: a road that stops short in the fields
+ * where a block or a house cut the road out of town, or where the town's
+ * streets took over from it. Streets that front blocks and parks stay, and so
+ * do roads leaving the map.
+ */
+function pruneStubs<T extends { x: number; y: number }>(
+  tiles: readonly T[],
+  keep: ReadonlySet<number>,
+  bounds: { minX: number; minY: number; maxX: number; maxY: number },
+): T[] {
+  const at = new Set(tiles.map((t) => tileKey(t.x, t.y)));
+  const degree = (x: number, y: number) =>
+    +at.has(tileKey(x + 1, y)) +
+    +at.has(tileKey(x - 1, y)) +
+    +at.has(tileKey(x, y + 1)) +
+    +at.has(tileKey(x, y - 1));
+  const prunable = (x: number, y: number) => {
+    const k = tileKey(x, y);
+    return (
+      at.has(k) &&
+      !keep.has(k) &&
+      x > bounds.minX &&
+      x < bounds.maxX &&
+      y > bounds.minY &&
+      y < bounds.maxY &&
+      degree(x, y) <= 1
+    );
+  };
+  const queue = tiles.filter((t) => prunable(t.x, t.y)).map((t) => ({ x: t.x, y: t.y }));
+  while (queue.length) {
+    const { x, y } = queue.pop()!;
+    if (!prunable(x, y)) continue;
+    at.delete(tileKey(x, y));
+    queue.push({ x: x + 1, y }, { x: x - 1, y }, { x, y: y + 1 }, { x, y: y - 1 });
+  }
+  return tiles.filter((t) => at.has(tileKey(t.x, t.y)));
+}
+
+/**
  * Drops road tiles that run right beside another road, where a road out of
  * town meets the town's streets alongside them: any tile of a 2 × 2 square of
  * road that no block fronts, as long as the network stays in one piece. Two
@@ -932,15 +975,52 @@ function thinParallels<T extends { x: number; y: number }>(
     }
     return ends.every(([dx, dy]) => seen.has(tileKey(x + dx, y + dy)));
   };
-  for (let changed = true; changed;) {
-    changed = false;
-    for (const t of tiles) {
-      const k = tileKey(t.x, t.y);
-      if (keep.has(k) || !at.has(k) || !inSquare(t.x, t.y)) continue;
-      at.delete(k);
-      // Most detours are close by; the whole network is searched only when not.
-      if (bypassed(t.x, t.y, 4) || bypassed(t.x, t.y, Infinity)) changed = true;
-      else at.set(k, t);
+  // First only tiles whose neighbours still run on, so taking the corner of a
+  // square turns the road instead of leaving a stub; then any tile, and the
+  // stubs left are pruned (pruneStubs).
+  for (const tidy of [true, false]) {
+    for (let changed = true; changed;) {
+      changed = false;
+      for (const t of tiles) {
+        const k = tileKey(t.x, t.y);
+        if (keep.has(k) || !at.has(k) || !inSquare(t.x, t.y)) continue;
+        at.delete(k);
+        const stub =
+          tidy &&
+          steps.some(
+            ([dx, dy]) =>
+              has(t.x + dx, t.y + dy) &&
+              steps.filter(([ex, ey]) => has(t.x + dx + ex, t.y + dy + ey)).length < 2,
+          );
+        // Most detours are close by; the whole network is searched only when not.
+        if (!stub && (bypassed(t.x, t.y, 4) || bypassed(t.x, t.y, Infinity))) changed = true;
+        else at.set(k, t);
+      }
+    }
+  }
+  // Two junctions side by side read as a strip of crossings: the branch that
+  // makes one of them a junction goes, where the network stays in one piece.
+  const degree = (x: number, y: number) => steps.filter(([dx, dy]) => has(x + dx, y + dy)).length;
+  for (const t of tiles) {
+    if (!has(t.x, t.y) || degree(t.x, t.y) < 3) continue;
+    for (const [dx, dy] of steps) {
+      const ux = t.x + dx;
+      const uy = t.y + dy;
+      if (!has(ux, uy) || degree(ux, uy) < 3) continue;
+      // The branches across the line between the two junctions.
+      const branches = [
+        [t.x + dy, t.y + dx],
+        [t.x - dy, t.y - dx],
+        [ux + dy, uy + dx],
+        [ux - dy, uy - dx],
+      ] as const;
+      for (const [bx, by] of branches) {
+        const k = tileKey(bx, by);
+        const b = at.get(k);
+        if (!b || keep.has(k) || degree(t.x, t.y) < 3 || degree(ux, uy) < 3) continue;
+        at.delete(k);
+        if (!bypassed(bx, by, Infinity)) at.set(k, b);
+      }
     }
   }
   return tiles.filter((t) => at.has(tileKey(t.x, t.y)));

@@ -29,12 +29,12 @@ exports[`generateCity > is deterministic and matches its snapshot (edge-cases) 1
   "catalogVersion": "053cbeee7dbc51",
   "counts": {
     "buildings": 16,
-    "decorations": 386,
+    "decorations": 388,
     "dirt": 28,
     "ground": 1680,
-    "roads": 91,
+    "roads": 87,
   },
-  "digest": "15358629dc95af",
+  "digest": "5510d0ee2340e",
   "generatorVersion": 21,
 }
 `;
