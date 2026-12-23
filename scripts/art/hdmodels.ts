@@ -1065,7 +1065,8 @@ const workshop: Model = {
   name: "workshop",
   family: "industrial",
   levels: [1, 2, 3],
-  variants: ["a", "b"],
+  // a sawtooth, b gable, c flat roof with a parapet, d raised monitor roof.
+  variants: ["a", "b", "c", "d"],
   parts: ({ level, seed, variant }) => {
     const wall = pick(`${seed}w`, [
       WALLS.redBrick,
@@ -1102,12 +1103,58 @@ const workshop: Model = {
           solid: hgable(u, b.v0, u + 13 / 4, b.v1, h, 2.4, "v"),
           paint: roofPaint(rgb("7c8288"), seed, "metal"),
         });
-    } else
+    } else if (variant === "b")
       parts.push({
         solid: hgable(b.u0 - 0.4, b.v0 - 0.4, b.u1 + 0.4, b.v1 + 0.4, h, 3, "u"),
         paint: roofPaint(rgb("6c7278"), seed, "metal"),
       });
-    parts.push(...chimney(12, 3.5, 0, h + 6 + level * 2, WALLS.redBrick, seed));
+    else if (variant === "c") {
+      // Flat roof behind a parapet, with a vent box and a loading canopy.
+      parts.push(
+        { solid: hbox(b.u0, b.v0, h, b.u1, b.v1, h + 0.1), paint: flat(rgb("6e6c68"), seed) },
+        {
+          solid: hbox(b.u0, b.v0, h, b.u1, b.v0 + 0.5, h + 0.9),
+          paint: (s) => wallColor(wall, s, seed),
+        },
+        {
+          solid: hbox(b.u0, b.v1 - 0.5, h, b.u1, b.v1, h + 0.9),
+          paint: (s) => wallColor(wall, s, seed),
+        },
+        {
+          solid: hbox(b.u0, b.v0, h, b.u0 + 0.5, b.v1, h + 0.9),
+          paint: (s) => wallColor(wall, s, seed),
+        },
+        {
+          solid: hbox(b.u1 - 0.5, b.v0, h, b.u1, b.v1, h + 0.9),
+          paint: (s) => wallColor(wall, s, seed),
+        },
+        { solid: hbox(4, 5, h, 7, 8, h + 2.2), paint: flat(rgb("9aa0a4"), seed) },
+        { solid: hbox(3.5, b.v1, 5.4, 9.5, b.v1 + 1.8, 5.8), paint: flat(rgb("4a5058"), seed) },
+      );
+    } else {
+      // Low gable with a raised monitor along the ridge, glazed at the sides.
+      parts.push(
+        {
+          solid: hgable(b.u0 - 0.4, b.v0 - 0.4, b.u1 + 0.4, b.v1 + 0.4, h, 2, "u"),
+          paint: roofPaint(rgb("7a6a5c"), seed, "metal"),
+        },
+        {
+          solid: hbox(b.u0 + 1, 5.5, h + 1, b.u1 - 1, 8.5, h + 3),
+          paint: (s) =>
+            Math.abs(s.n[2]) > 0.9
+              ? rgb("6c6258")
+              : s.p[2] > h + 1.5 && s.p[2] < h + 2.6
+                ? rgb("5a7890")
+                : rgb("7a6a5c"),
+        },
+        {
+          solid: hgable(b.u0 + 0.6, 5.1, b.u1 - 0.6, 8.9, h + 3, 1, "u"),
+          paint: roofPaint(rgb("7a6a5c"), seed, "metal"),
+        },
+      );
+    }
+    if (variant !== "c")
+      parts.push(...chimney(12, 3.5, 0, h + 6 + level * 2, WALLS.redBrick, seed));
     parts.push({
       solid: hbox(10.5, 12.6, 0, 14.5, 15, 2.4),
       paint: (s) => mul(rgb("4a6a8a"), 0.9 + noise(seed, Math.floor(s.p[2])) * 0.2),
@@ -1305,7 +1352,9 @@ const shophouse: Model = {
   name: "shophouse",
   family: "brick",
   levels: [1, 2, 3],
-  variants: ["a", "b", "c"],
+  // a-c stepped gables; d flat roof with a cornice and an awning; e hipped
+  // slate roof with dormers; f eaves to the street with a shop bay.
+  variants: ["a", "b", "c", "d", "e", "f"],
   parts: ({ level, seed, variant }) => {
     const wall = pick(`${seed}w`, [
       WALLS.redBrick,
@@ -1337,17 +1386,71 @@ const shophouse: Model = {
           lit: 0.2,
         }),
       },
-      // The roof ridge runs away from the right-hand street, so the gable faces it.
-      {
-        solid: hgable(b.u0 - 0.3, b.v0 - 0.4, b.u1 + 0.6, b.v1 + 0.4, z1, 6, "u"),
-        paint: roofPaint(roof, seed, "tiles"),
-      },
-      ...chimney(5, 5, z1 + 2, 4, wall, seed),
       {
         solid: hbox(b.u1, b.v0, STOREY - 1.8, b.u1 + 1.6, b.v1, STOREY - 1.3),
         paint: flat(rgb("5a2a24"), seed),
       },
     ];
+    if (variant !== "d") parts.push(...chimney(5, 5, z1 + 2, 4, wall, seed));
+    if (variant === "d") {
+      // Flat roof behind a cornice, and a striped awning over the shop.
+      parts.push(
+        {
+          solid: hbox(b.u0 - 0.4, b.v0 - 0.4, z1, b.u1 + 0.4, b.v1 + 0.4, z1 + 0.8),
+          paint: (s) => (s.n[2] > 0.9 ? rgb("7a7670") : mul(wall.color, 1.15)),
+        },
+        {
+          solid: hbox(b.u1, b.v0 + 0.5, STOREY - 1.2, b.u1 + 2.2, b.v1 - 0.5, STOREY - 0.7),
+          paint: (s) =>
+            Math.floor(s.p[1] / 1.2) % 2
+              ? rgb("e8e0d0")
+              : pick(`${seed}aw`, [rgb("2f6a4a"), rgb("8a2f2a"), rgb("2f4a7a")]),
+        },
+      );
+      return parts;
+    }
+    if (variant === "e") {
+      parts.push(
+        {
+          solid: hhip(b.u0 - 0.3, b.v0 - 0.4, b.u1 + 0.4, b.v1 + 0.4, z1, 4),
+          paint: roofPaint(ROOFS.slate, seed, "tiles"),
+        },
+        {
+          solid: hbox(b.u1 - 2.6, 6.5, z1 + 0.5, b.u1 - 1, 9.5, z1 + 2.4),
+          paint: (s) =>
+            s.n[0] > 0.9 && Math.abs(s.p[1] - 8) < 0.8 && s.p[2] < z1 + 2.1
+              ? rgb("2e3a48")
+              : mul(wall.color, 1.05),
+        },
+        {
+          solid: hgable(b.u1 - 2.9, 6.2, b.u1 - 0.8, 9.8, z1 + 2.4, 1.2, "u"),
+          paint: roofPaint(ROOFS.slate, seed, "tiles"),
+        },
+      );
+      return parts;
+    }
+    if (variant === "f") {
+      // The ridge runs along the street; a bay window above the shop.
+      parts.push(
+        {
+          solid: hgable(b.u0 - 0.4, b.v0 - 0.3, b.u1 + 0.4, b.v1 + 0.3, z1, 4.5, "v"),
+          paint: roofPaint(ROOFS.terracotta, seed, "tiles"),
+        },
+        {
+          solid: hbox(b.u1, 6, STOREY, b.u1 + 1.2, 10, STOREY * 2 - 0.6),
+          paint: (s) =>
+            s.n[0] > 0.9 && s.p[2] > STOREY + 1 && s.p[2] < STOREY * 2 - 1.4
+              ? rgb("3a4a5a")
+              : mul(wall.color, 1.1),
+        },
+      );
+      return parts;
+    }
+    // The roof ridge runs away from the right-hand street, so the gable faces it.
+    parts.push({
+      solid: hgable(b.u0 - 0.3, b.v0 - 0.4, b.u1 + 0.6, b.v1 + 0.4, z1, 6, "u"),
+      paint: roofPaint(roof, seed, "tiles"),
+    });
     // Stepped gable: three brick steps up the street end.
     for (let k = 0; k < 3; k++) {
       const inset = 1 + k * 1.4;

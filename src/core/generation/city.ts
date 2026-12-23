@@ -1,4 +1,4 @@
-import { type AssetCatalog, GROUND_VARIANT_COUNT } from "@/core/assets";
+import { type AssetCatalog, type BuildingManifest, GROUND_VARIANT_COUNT } from "@/core/assets";
 import {
   type Building,
   type CityInput,
@@ -30,6 +30,7 @@ import {
   characterOf,
   facingMisfit,
   hasGarden,
+  styleOf,
   industryAxis,
   landUseOf,
   districtLook,
@@ -77,9 +78,20 @@ const ROAD_RANK: Record<RoadKind, number> = {
 };
 /** About one building in eight keeps a one-tile garden beside it. */
 const GAP_CHANCE = 8;
-/** Drawings are not repeated within this many tiles, models not right next door. */
-const DESIGN_RADIUS = 8;
-const MODEL_RADIUS = 5;
+/**
+ * Drawings are not repeated within this many tiles, nor models (the same
+ * building in other colours) within a street's view (04.2.1).
+ */
+const DESIGN_RADIUS = 10;
+const MODEL_RADIUS = 8;
+/**
+ * Along one street front (same side of the street, facing the same way) a
+ * model repeated within this many tiles costs this much more: the eye reads a
+ * row of houses as a set. Terraces are exempt, since a run of the same terrace
+ * is how a terraced street looks.
+ */
+const ROW_RADIUS = 12;
+const ROW_REPEAT = 12;
 /** Look-alike drawings (districts.ts) are not repeated within this many tiles. */
 const LOOKALIKE_RADIUS = 6;
 /**
@@ -298,24 +310,44 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
     const designs = new Map<string, number>();
     const models = new Map<string, number>();
     const families = new Map<string, number>();
+    // Models already on this street front.
+    const row = new Set<string>();
+    // How far along the street a building is from this one, if it is on the
+    // same front: same facing, same line of frontage.
+    const along = (b: Building) =>
+      b.facing !== p.facing
+        ? Infinity
+        : p.facing % 2 === 0
+          ? b.origin.x + (p.facing === 0 ? b.footprint : 0) !==
+            p.origin.x + (p.facing === 0 ? f : 0)
+            ? Infinity
+            : gap(b)
+          : b.origin.y + (p.facing === 1 ? b.footprint : 0) !==
+              p.origin.y + (p.facing === 1 ? f : 0)
+            ? Infinity
+            : gap(b);
     for (const [j, b] of buildings.entries()) {
       const g = gap(b);
-      if (g >= reach) continue;
+      if (g >= Math.max(reach, ROW_RADIUS)) continue;
       const { design, model, family } = looks[j]!;
+      if (along(b) < ROW_RADIUS) row.add(model);
+      if (g >= reach) continue;
       if (g < DESIGN_RADIUS) designs.set(design, Math.min(g, designs.get(design) ?? g));
       if (g < modelRadius) models.set(model, Math.min(g, models.get(model) ?? g));
       if (g < LOOKALIKE_RADIUS) families.set(family, Math.min(g, families.get(family) ?? g));
     }
     // The closer a repeat, the worse: the same drawing counts double the same
     // model, and a look-alike of a neighbour counts like a model.
-    const penalty = (id: string) => {
+    const penalty = (manifest: BuildingManifest) => {
+      const id = manifest.id;
       const d = designs.get(designOf(id));
       const m = models.get(modelOf(id));
       const l = families.get(lookalikeOf(id));
       return (
         (d === undefined ? 0 : 2 * (DESIGN_RADIUS - d)) +
         (m === undefined ? 0 : modelRadius - m) +
-        (l === undefined ? 0 : LOOKALIKE_RADIUS - l)
+        (l === undefined ? 0 : LOOKALIKE_RADIUS - l) +
+        (row.has(modelOf(id)) && styleOf(manifest) !== "terrace" ? ROW_REPEAT : 0)
       );
     };
     const district = districts.get(p.blockIndex) ?? {
@@ -340,7 +372,7 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
         styleMisfit(district.character, m, district.heavy) +
         facingMisfit(m, p.facing) +
         (civicModels.has(modelName(m.id)) ? 500 : 0) +
-        penalty(m.id),
+        penalty(m),
       wing,
       look,
     );
