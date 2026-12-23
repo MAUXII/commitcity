@@ -32,11 +32,13 @@ import {
   PAK128_ROADS,
   ROADS,
   ROAD_GRADES,
+  SQUARE_JUNCTIONS,
   cutBridgeImage,
   cutRoadImage,
   gradeRoad,
   isOverlay,
   roadCells,
+  squareJunctions,
 } from "./infrastructure";
 import { PAK128 } from "./pak128";
 import { lotCanvas, lotColour, lotGround, place } from "./lots";
@@ -487,7 +489,8 @@ for (const source of SOURCES) {
       return cutRoadImage(sheet, cell);
     });
     const grade = ROAD_GRADES[id];
-    const images = grade ? gradeRoad(cut, grade) : cut;
+    const graded = grade ? gradeRoad(cut, grade) : cut;
+    const images = SQUARE_JUNCTIONS.has(id) ? squareJunctions(graded) : graded;
     images.forEach((img, mask) => writeFileSync(join(out, `mask-${mask}.png`), writePng(img)));
     const manifest = {
       id,

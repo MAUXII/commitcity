@@ -49,8 +49,8 @@ export const ROADS: Record<string, string> = {
 export const ROAD_GRADES: Record<string, RoadGrade> = {
   street: { asphalt: "62666a", sidewalk: "a8a9a3", marking: "d1cfc2" },
   residential: { asphalt: "75797c", sidewalk: "b4b5ae", marking: "d1cfc2" },
-  rural: { asphalt: "717477", marking: "c9c7bb" },
-  avenue: { asphalt: "50565b", marking: "dedcd0" },
+  rural: { asphalt: "6b6e71", marking: "c9c7bb" },
+  avenue: { asphalt: "595e63", marking: "dedcd0" },
 };
 
 export interface RoadGrade {
@@ -107,6 +107,91 @@ export function gradeRoad(images: Img[], grade: RoadGrade): Img[] {
       // Markings keep less of their texture: they are paint, not stone.
       const y = ty + (luma(r, g, b) - sum / n) * (m === "marking" ? 0.5 : 1);
       t.forEach((c, j) => (out.data[i + j] = Math.max(0, Math.min(255, Math.round((c * y) / ty)))));
+    }
+    return out;
+  });
+}
+
+/** Roads whose junctions are redrawn square (see squareJunctions). */
+export const SQUARE_JUNCTIONS = new Set(["avenue", "rural"]);
+
+/**
+ * pak128 draws a junction of a road without sidewalks as an octagon: the
+ * corners between its arms are cut off and edged with paint, which reads as a
+ * patch stuck on the road. This fills the whole tile with asphalt, taken from
+ * the straight tiles where it can be, and draws a closed side the way the
+ * straight tile beside it does, so the edge line runs on unbroken.
+ */
+export function squareJunctions(images: Img[]): Img[] {
+  const along = [images[5]!, images[10]!];
+  const { width, height } = images[15]!;
+  // Asphalt, not paint nor the pale shoulder pak128 draws at a tile's corners.
+  let sum = 0;
+  let n = 0;
+  const crossing = images[15]!.data;
+  for (let i = 0; i < crossing.length; i += 4)
+    if (
+      crossing[i + 3] !== 0 &&
+      materialOf(crossing[i]!, crossing[i + 1]!, crossing[i + 2]!) !== "marking"
+    ) {
+      sum += luma(crossing[i]!, crossing[i + 1]!, crossing[i + 2]!);
+      n++;
+    }
+  const pale = sum / n + 18;
+  const asphaltAt = (img: Img, i: number) => {
+    const d = img.data;
+    return (
+      d[i + 3] !== 0 &&
+      materialOf(d[i]!, d[i + 1]!, d[i + 2]!) !== "marking" &&
+      luma(d[i]!, d[i + 1]!, d[i + 2]!) < pale
+    );
+  };
+  // The open crossing: every pixel of the diamond, asphalt only.
+  const open = { width, height, data: Uint8Array.from(images[15]!.data) } as Img;
+  for (let y = 0; y < height; y++)
+    for (let x = 0; x < width; x++) {
+      const top = diamondTop(x, width);
+      if (y < top || y >= height - top) continue;
+      const i = (y * width + x) * 4;
+      if (asphaltAt(open, i)) continue;
+      const from = along.find((img) => asphaltAt(img, i));
+      if (from) {
+        open.data.set(from.data.subarray(i, i + 4), i);
+        continue;
+      }
+      // Nothing to copy: the nearest asphalt towards the centre.
+      for (let t = 1; t <= 32; t++) {
+        const sx = Math.round(x + ((width / 2 - x) * t) / 32);
+        const sy = Math.round(y + ((height / 2 - y) * t) / 32);
+        const j = (sy * width + sx) * 4;
+        if (asphaltAt(images[15]!, j)) {
+          open.data.set(images[15]!.data.subarray(j, j + 4), i);
+          break;
+        }
+      }
+    }
+  // A closed side, as the straight road running past it draws it: [bit, straight tile, side test].
+  const u = (x: number, y: number) =>
+    (x - width / 2) / (width / 2) + (y - height / 2) / (height / 2);
+  const v = (x: number, y: number) =>
+    -(x - width / 2) / (width / 2) + (y - height / 2) / (height / 2);
+  const sides: [number, Img, (x: number, y: number) => boolean][] = [
+    [1, images[10]!, (x, y) => u(x, y) > 0.3],
+    [4, images[10]!, (x, y) => u(x, y) < -0.3],
+    [2, images[5]!, (x, y) => v(x, y) > 0.3],
+    [8, images[5]!, (x, y) => v(x, y) < -0.3],
+  ];
+  return images.map((img, mask) => {
+    if ([1, 2, 4, 8].filter((b) => mask & b).length < 3) return img;
+    const out = { width, height, data: Uint8Array.from(open.data) } as Img;
+    for (const [bit, straight, side] of sides) {
+      if (mask & bit) continue;
+      for (let y = 0; y < height; y++)
+        for (let x = 0; x < width; x++)
+          if (side(x, y)) {
+            const i = (y * width + x) * 4;
+            out.data.set(straight.data.subarray(i, i + 4), i);
+          }
     }
     return out;
   });
