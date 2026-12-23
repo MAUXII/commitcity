@@ -135,4 +135,10 @@ describe("neighbourhoods", () => {
     expect(styleMisfit("works", heavy, false)).toBeGreaterThanOrEqual(1000);
     expect(styleMisfit("works", heavy, true)).toBeLessThan(1000);
   });
+
+  it("draws everything in the industrial estate as industry, public buildings included", () => {
+    for (let roll = 0; roll < 10; roll++)
+      for (const family of ["brick", "civic", "modern", "residential"] as const)
+        expect(districtLook({ ...traits, family }, "works", 3, roll).family).toBe("industrial");
+  });
 });

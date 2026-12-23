@@ -267,6 +267,18 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
       sizes.set(g.nucleus, (sizes.get(g.nucleus) ?? 0) + 1);
     }
     const rank: Record<Zone, number> = { core: 0, midtown: 1, suburb: 2 };
+    const industrial = new Map<string, boolean>();
+    for (const k of built) {
+      const g = growth.at(k);
+      const use = landUseOf(axis, g.block, g.nucleus, growth.satellites);
+      industrial.set(`${g.block.x},${g.block.y}`, use === "industry" || use === "heavy");
+    }
+    const besideOtherUse = (b: { x: number; y: number }) => {
+      for (let dy = -1; dy <= 1; dy++)
+        for (let dx = -1; dx <= 1; dx++)
+          if (industrial.get(`${b.x + dx},${b.y + dy}`) === false) return true;
+      return false;
+    };
     for (const k of built) {
       const g = growth.at(k);
       const zone = zoneAt(k);
@@ -282,7 +294,8 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
       districts.set(k, {
         character: characterOf(owner, g.nucleus, g.block, zone, hamlet, use),
         cap: levelCap(zone, lowest),
-        heavy: use === "heavy",
+        // Heavy plant only where every built block round it is industry too.
+        heavy: use === "heavy" && !besideOtherUse(g.block),
       });
     }
   }

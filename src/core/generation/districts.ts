@@ -350,7 +350,7 @@ const PREFER: Record<Character, readonly Style[]> = {
   oldtown: ["historic", "shop", "flats", "terrace", "civic", "landmark", "office"],
   market: ["shop", "flats", "terrace", "office", "historic", "civic"],
   terraces: ["terrace", "flats", "historic", "shop", "civic"],
-  works: ["works", "heavy", "shop", "flats", "terrace"],
+  works: ["works", "heavy"],
   garden: ["house", "villa", "cottage", "civic", "modernhouse"],
   estate: ["modernhouse", "house", "cottage", "flats"],
   hamlet: ["cottage", "house", "villa", "civic"],
@@ -394,7 +394,8 @@ export function districtLook(
     family: fam,
     level: Math.max(1, Math.min(l, cap)),
   });
-  if (family === "civic") return look("civic", level);
+  // A public building keeps its look, except in the industrial estate.
+  if (family === "civic" && character !== "works") return look("civic", level);
   const tall = f >= 2 ? Math.max(level, 2) : level;
   switch (character) {
     case "business":
@@ -417,9 +418,9 @@ export function districtLook(
       if (f >= 2 && f <= 3 && civic && roll % 6 === 0) return look("civic", level);
       return look("brick", level);
     case "works":
-      // Workshops, sheds and yards; now and then an office or a corner shop.
+      // Workshops, sheds and yards only: no flats or shops among them, so no
+      // one lives beside a plant (04.2.1).
       if (family === "industrial") return look("industrial", level);
-      if (roll % 5 === 0) return look("brick", Math.min(level, 2));
       return look("industrial", Math.min(level, 2));
     case "garden":
       if (f === 4 && civic && roll % 3 === 0) return look("civic", level);
