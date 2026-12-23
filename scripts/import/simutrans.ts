@@ -14,16 +14,21 @@ export interface SimutransObject {
   images: { x: number; y: number; h: number; file: string; row: number; col: number }[];
 }
 
-/** Reads the object called `name` from a .dat file: rotation 0, phase 0, season 0. */
-export function parseDat(text: string, name: string): SimutransObject {
+/**
+ * Reads the object called `name` from a .dat file: phase 0, season 0, the given
+ * rotation (0 by default). Throws when the object has no images for it.
+ */
+export function parseDat(text: string, name: string, rotation = 0): SimutransObject {
   for (const block of text.split(/^-{2,}.*$/m)) {
     const field = (key: string) => new RegExp(`^${key}\\s*=\\s*(.+?)\\s*$`, "im").exec(block)?.[1];
     if (field("name") !== name) continue;
     const dims = (field("dims") ?? "1,1").split(",").map(Number);
     if (dims[0] !== dims[1]) throw new Error(`${name}: not square (${dims.join(",")})`);
     const images: SimutransObject["images"] = [];
-    const re =
-      /^backimage\[0\]\[(\d+)\]\[(\d+)\]\[(\d+)\]\[0\](?:\[0\])?\s*=\s*([^\s.]+)\.(\d+)\.(\d+)/gim;
+    const re = new RegExp(
+      `^backimage\\[${rotation}\\]\\[(\\d+)\\]\\[(\\d+)\\]\\[(\\d+)\\]\\[0\\](?:\\[0\\])?\\s*=\\s*([^\\s.]+)\\.(\\d+)\\.(\\d+)`,
+      "gim",
+    );
     for (const m of block.matchAll(re))
       images.push({
         x: +m[1]!,
@@ -33,7 +38,7 @@ export function parseDat(text: string, name: string): SimutransObject {
         row: +m[5]!,
         col: +m[6]!,
       });
-    if (images.length === 0) throw new Error(`${name}: no images for view 0`);
+    if (images.length === 0) throw new Error(`${name}: no images for rotation ${rotation}`);
     return { dims: dims[0]!, images };
   }
   throw new Error(`no object named ${name}`);

@@ -28,6 +28,7 @@ import { sortRepos } from "./order";
 import {
   type Character,
   characterOf,
+  facingMisfit,
   industryAxis,
   landUseOf,
   districtLook,
@@ -335,6 +336,7 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
       catalog,
       (m) =>
         styleMisfit(district.character, m, district.heavy) +
+        facingMisfit(m, p.facing) +
         (civicModels.has(modelName(m.id)) ? 500 : 0) +
         penalty(m.id),
       wing,

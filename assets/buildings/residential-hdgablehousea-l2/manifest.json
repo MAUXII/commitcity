@@ -3,7 +3,7 @@
   "family": "residential",
   "footprint": 1,
   "levels": [2],
-  "views": [0],
+  "views": [0, 1, 2, 3],
   "symmetric": false,
   "variants": ["default", "abandoned"],
   "authors": ["CommitCity contributors"],

@@ -446,3 +446,22 @@ export function levelCap(zone: Zone, lowest: Zone): number {
   if (zone === "core" && lowest === "midtown") return 3;
   return STEP_CAP[zone];
 }
+
+/** Styles whose front door reads from the street: houses, terraces, shops. */
+const FRONTED = new Set<Style>(["house", "villa", "cottage", "modernhouse", "terrace", "shop"]);
+/** Cost of a drawing that would turn its back on its street (04.2.1). */
+export const BACK_TO_STREET = 10;
+
+/**
+ * How badly a drawing suits a lot whose street is on side `facing` (0 +x, 1 +y:
+ * the two walls the camera sees; 2 −x, 3 −y: behind the building). A drawing with
+ * a view for that side turns its front to the street; a one-view drawing shows
+ * its front to the camera, so on a lot whose street is behind it, it would turn
+ * its back on the street. Towers, works and public buildings do not mind.
+ */
+export function facingMisfit(manifest: BuildingManifest, facing: number): number {
+  if (facing < 2 || manifest.views.includes(facing as 0 | 1 | 2 | 3)) return 0;
+  // Two views: the building looks the same turned half round.
+  if (manifest.views.length === 2 && manifest.views.includes((facing - 2) as 0 | 1)) return 0;
+  return FRONTED.has(styleOf(manifest)) ? BACK_TO_STREET : 0;
+}

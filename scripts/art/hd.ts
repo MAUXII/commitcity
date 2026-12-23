@@ -127,6 +127,12 @@ export interface RenderOptions {
   samples: number;
   /** World units of height to leave room for. */
   height: number;
+  /**
+   * Quarter turns of the model about the footprint's centre, each taking its +x
+   * side to +y (view 0 → 1). Camera and light stay fixed, so every view keeps the
+   * light from the upper left (ART_DIRECTION.md §5, §8).
+   */
+  turn?: number;
 }
 
 /**
@@ -141,40 +147,50 @@ export function renderHd(parts: readonly HdPart[], opt: RenderOptions) {
   const height = Math.ceil((tiles * 16 + diamondTop) * density);
   const data = new Uint8Array(width * height * 4);
   const shadowParts = parts.filter((p) => !p.noShadow);
+  // World to model: undo the turn about the footprint's centre.
+  const turn = (((opt.turn ?? 0) % 4) + 4) % 4;
+  const centre = tiles * 8;
+  const toModel = (v: Vec, point: boolean): Vec => {
+    let [x, y] = point ? [v[0] - centre, v[1] - centre] : [v[0], v[1]];
+    for (let i = 0; i < turn; i++) [x, y] = [y, -x];
+    return point ? [x + centre, y + centre, v[2]] : [x, y, v[2]];
+  };
+  const view = toModel(VIEW, false);
+  const light = toModel(TO_LIGHT, false);
 
   const trace = (x: number, y: number): RGB | null => {
     // Screen offset in world units from the footprint's top vertex.
-    const o: Vec = [x / 2 + 500, -x / 2 + 500, -y + 500];
+    const o: Vec = toModel([x / 2 + 500, -x / 2 + 500, -y + 500], true);
     let best: { t: number; n: Vec; part: HdPart } | null = null;
     for (const part of parts) {
-      const h = hit(part.solid, o, VIEW);
+      const h = hit(part.solid, o, view);
       if (h && (!best || h.t < best.t - 1e-6)) best = { ...h, part };
     }
     if (!best) return null;
-    const p: Vec = [o[0] + best.t * VIEW[0], o[1] + best.t * VIEW[1], o[2] + best.t * VIEW[2]];
+    const p: Vec = [o[0] + best.t * view[0], o[1] + best.t * view[1], o[2] + best.t * view[2]];
     const n = best.n;
+    // Walls facing ±x are painted like the right wall, ±y like the left one, so a
+    // turned model shows windows (and a back door) on its far walls too.
     const wall =
       Math.abs(n[2]) < 0.05
-        ? n[0] > 0.9
+        ? Math.abs(n[0]) > 0.9
           ? { s: p[1], side: "right" as const }
-          : n[1] > 0.9
+          : Math.abs(n[1]) > 0.9
             ? { s: p[0], side: "left" as const }
-            : n[0] < -0.9 || n[1] < -0.9
-              ? { s: 0, side: "back" as const }
-              : null
+            : null
         : null;
     const painted = best.part.paint({ p, n, wall });
     const { color, emissive, gloss } = Array.isArray(painted)
       ? { color: painted as RGB, emissive: false, gloss: 0 }
       : (painted as { color: RGB; emissive?: boolean; gloss?: number });
     if (emissive) return color;
-    const lambert = Math.max(0, dot(n, TO_LIGHT));
+    const lambert = Math.max(0, dot(n, light));
     let lit = 1;
     if (lambert > 0) {
       const from: Vec = [p[0] + n[0] * 0.02, p[1] + n[1] * 0.02, p[2] + n[2] * 0.02];
       for (const part of shadowParts)
         if (part !== best.part || part.solid.kind !== "convex")
-          if (hit(part.solid, from, TO_LIGHT)) {
+          if (hit(part.solid, from, light)) {
             lit = 0;
             break;
           }
@@ -184,7 +200,7 @@ export function renderHd(parts: readonly HdPart[], opt: RenderOptions) {
     const sky = 0.08 * (n[2] + 1);
     let k = (0.5 + 0.55 * lambert * lit + sky) * ao;
     if (lit === 0 && n[2] > 0.9) k *= 0.92;
-    const spec = gloss ? gloss * Math.max(0, n[2] * 0.3 + dot(n, TO_LIGHT)) ** 8 * 120 : 0;
+    const spec = gloss ? gloss * Math.max(0, n[2] * 0.3 + dot(n, light)) ** 8 * 120 : 0;
     return [color[0] * k + spec, color[1] * k + spec, color[2] * k + spec];
   };
 

@@ -393,6 +393,11 @@ interface Model {
   levels: number[];
   variants: string[];
   parts: (ctx: Ctx & { variant: string }) => HdPart[];
+  /**
+   * The side its front door faces when drawn unturned: 0 the right wall (+x), 1
+   * the left wall (+y). Each view k turns the model so the front faces side k.
+   */
+  front?: (variant: string) => 0 | 1;
 }
 
 const chimney = (
@@ -436,6 +441,7 @@ const pick = <T>(seed: string, list: readonly T[]) => list[Math.floor(noise(seed
 
 /** Detached house with a gable roof, porch, chimney and garden. */
 const gableHouse: Model = {
+  front: (v) => (v === "a" || v === "c" ? 1 : 0),
   name: "gablehouse",
   family: "residential",
   levels: [1, 2, 3],
@@ -541,6 +547,7 @@ const gableHouse: Model = {
 
 /** Square villa with a hip roof and a bay. */
 const villa: Model = {
+  front: () => 1,
   name: "villa",
   family: "residential",
   levels: [1, 2, 3],
@@ -613,6 +620,7 @@ const villa: Model = {
 
 /** L-shaped bungalow with a garage wing. */
 const bungalow: Model = {
+  front: () => 1,
   name: "bungalow",
   family: "residential",
   levels: [1, 2],
@@ -680,6 +688,7 @@ const bungalow: Model = {
 
 /** Narrow townhouse with a mansard roof and dormers. */
 const townhouse: Model = {
+  front: () => 1,
   name: "townhouse",
   family: "brick",
   levels: [1, 2, 3],
@@ -1001,6 +1010,7 @@ const modernHouse: Model = {
 
 /** Corner café or kiosk: one storey, awning, outdoor tables. */
 const cafe: Model = {
+  front: () => 1,
   name: "cafe",
   family: "modern",
   levels: [1],
@@ -1552,30 +1562,37 @@ function fade(png: PNG): PNG {
 }
 
 const root = join("assets", "buildings");
+const VIEWS = [0, 1, 2, 3] as const;
 let count = 0;
 for (const model of HD_MODELS) {
   for (const level of model.levels) {
     for (const variant of model.variants) {
       const id = `${model.family}-hd${model.name}${variant}-l${level}`;
       const seed = `${model.name}:${variant}:${level}`;
-      const img = renderHd(model.parts({ level, seed, variant }), {
-        tiles: 1,
-        density: DENSITY,
-        samples: 2,
-        height: 150,
-      });
-      const png = fit(img);
+      const parts = model.parts({ level, seed, variant });
+      const front = model.front?.(variant) ?? 0;
       const dir = join(root, id);
       rmSync(dir, { recursive: true, force: true });
       mkdirSync(dir, { recursive: true });
-      writeFileSync(join(dir, "view-0.png"), PNG.sync.write(png));
-      writeFileSync(join(dir, "view-0.abandoned.png"), PNG.sync.write(fade(png)));
+      // Four views, each with the front door towards its side of the street.
+      for (const view of VIEWS) {
+        const img = renderHd(parts, {
+          tiles: 1,
+          density: DENSITY,
+          samples: 2,
+          height: 150,
+          turn: (view - front + 4) % 4,
+        });
+        const png = fit(img);
+        writeFileSync(join(dir, `view-${view}.png`), PNG.sync.write(png));
+        writeFileSync(join(dir, `view-${view}.abandoned.png`), PNG.sync.write(fade(png)));
+      }
       const manifest = {
         id,
         family: model.family,
         footprint: 1,
         levels: [level],
-        views: [0],
+        views: VIEWS,
         symmetric: false,
         variants: ["default", "abandoned"],
         authors: ["CommitCity contributors"],

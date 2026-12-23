@@ -202,28 +202,37 @@ for (const source of SOURCES) {
   const density = 2;
   const ids: string[] = [];
   const authors = new Set<string>();
-  const built: { spec: (typeof source.buildings)[number]; fitted: Img; levels: number[] }[] = [];
+  const built: {
+    spec: (typeof source.buildings)[number];
+    fitted: Img;
+    views: Img[];
+    levels: number[];
+  }[] = [];
+  /** Writes a building: `img` is view 0, or every view in order (0 to 3). */
   const writeDense = (
     id: string,
     family: string,
     footprint: number,
     levels: number[],
-    img: Img,
+    img: Img | Img[],
     credited: string[],
   ) => {
     const out = join(ROOT, "buildings", id);
     mkdirSync(out, { recursive: true });
-    writeFileSync(join(out, "view-0.png"), writePng(img));
-    writeFileSync(
-      join(out, "view-0.abandoned.png"),
-      writePng(grade(img, { saturation: 0.35, brightness: 0.78 })),
-    );
+    const views = Array.isArray(img) ? img : [img];
+    views.forEach((view, i) => {
+      writeFileSync(join(out, `view-${i}.png`), writePng(view));
+      writeFileSync(
+        join(out, `view-${i}.abandoned.png`),
+        writePng(grade(view, { saturation: 0.35, brightness: 0.78 })),
+      );
+    });
     const manifest = {
       id,
       family,
       footprint,
       levels,
-      views: [0],
+      views: views.map((_, i) => i),
       symmetric: false,
       variants: ["default", "abandoned"],
       authors: credited,
@@ -251,8 +260,33 @@ for (const source of SOURCES) {
     };
     const footprint = object.dims * 2;
     if (footprint > 4) throw new Error(`${spec.name}: ${object.dims} tiles is too large`);
-    const composed = composeObject(object, load);
-    const fitted = fitDense(spec.lift ? lift(composed, spec.lift) : composed, footprint, density);
+    const fitOf = (o: typeof object) => {
+      const composed = composeObject(o, load);
+      return fitDense(spec.lift ? lift(composed, spec.lift) : composed, footprint, density);
+    };
+    // Simutrans layouts face south (+y, our side 1), east (+x, 0), north (−y, 3)
+    // and west (−x, 2); a building with two layouts has views 0 and 1 only, and
+    // the renderer shows the opposite view for north and west (resolveView). View k is the drawing whose front faces side k (ART_DIRECTION.md §8).
+    // Only houses, terraces and shops need their front to the street: towers,
+    // works and public buildings keep one view, which keeps the atlas small.
+    const fronted = spec.family === "residential" || spec.family === "brick";
+    const layouts = [object];
+    for (let r = 1; r < 4 && fronted; r++) {
+      try {
+        layouts.push(parseDat(dat, spec.name, r));
+      } catch {
+        break;
+      }
+    }
+    const drawn = layouts.map(fitOf);
+    const views =
+      drawn.length >= 4
+        ? [drawn[1]!, drawn[0]!, drawn[3]!, drawn[2]!]
+        : drawn.length >= 2
+          ? [drawn[1]!, drawn[0]!]
+          : [drawn[0]!];
+    // The first layout decides the level and the larger lots, as before views.
+    const fitted = drawn[0]!;
     const level = levelFor({ ...fitted, height: fitted.height / density }, footprint);
     // Houses and public buildings serve a level either side, so suburbs and small
     // towns (which ask for level 1) still find them.
@@ -263,10 +297,10 @@ for (const source of SOURCES) {
           : [1, 2]
         : [level];
     const id = `${spec.family}-${spec.model}-l${levels.join("")}`;
-    writeDense(id, spec.family, footprint, levels, fitted, spec.authors);
+    writeDense(id, spec.family, footprint, levels, views, spec.authors);
     spec.authors.forEach((a) => authors.add(a));
     ids.push(id);
-    if (footprint === 2) built.push({ spec, fitted, levels });
+    if (footprint === 2) built.push({ spec, fitted, views, levels });
   }
 
   // Larger lots from the 2 × 2 buildings: one building on a 3 × 3 lot, or a 4 × 4
@@ -284,11 +318,15 @@ for (const source of SOURCES) {
     // 3 × 3: the taller half of the family, each on its own lot.
     const tall = [...members].sort((a, b) => b.fitted.height - a.fitted.height);
     for (const b of pick(tall.slice(0, Math.ceil(tall.length / 2)), "lot3", 14)) {
-      const canvas = lotCanvas(3, b.fitted.height - 64);
-      place(canvas, 3, lotGround(3, lotColour(b.fitted), b.spec.model), 3, 0, 0);
-      place(canvas, 3, b.fitted, 2, 0.5, 0.5);
+      const ground = lotGround(3, lotColour(b.fitted), b.spec.model);
+      const lots = b.views.map((view) => {
+        const canvas = lotCanvas(3, view.height - 64);
+        place(canvas, 3, ground, 3, 0, 0);
+        place(canvas, 3, view, 2, 0.5, 0.5);
+        return fitDense(canvas, 3, density);
+      });
       const id = `${family}-${b.spec.model}x3-l${b.levels.join("")}`;
-      writeDense(id, family, 3, b.levels, fitDense(canvas, 3, density), b.spec.authors);
+      writeDense(id, family, 3, b.levels, lots, b.spec.authors);
       ids.push(id);
     }
     // 4 × 4: four neighbours, or for offices two towers left and right of a plaza.

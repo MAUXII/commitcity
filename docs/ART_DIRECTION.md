@@ -141,9 +141,11 @@ Four-direction rotation is **deferred** (see `VISION.md`), but assets must be re
 | Item | Specification | Status |
 |---|---|---|
 | Views | A building may provide up to four views: `0`, `1`, `2`, `3` (the view orientation, rotating 90° clockwise each step). | Rule |
-| Required views (current scope) | **View `0` only.** | Rule |
+| Required views (current scope) | **View `0`**; houses, terraces and shops should have all four, so their front can face their street (a one-view house is not placed with its back to its street). | Rule |
 | Required views (once rotation ships) | All four views for buildings. | Proposal |
-| Fallback | If a view is missing, the renderer uses the nearest available view of the same building. A building never disappears. | Rule |
+| Meaning of a view | View `k` is the drawing whose front (entrance, shopfront) faces side `k` of the footprint: 0 = +x, 1 = +y (the two walls the camera sees), 2 = −x, 3 = −y. A building on a lot whose street is on side `k` is drawn with view `k` (04.2.1). | Rule |
+| Fallback | If a view is missing, the renderer uses the opposite view (a building drawn in two views looks the same turned half round), else the nearest available view. A building never disappears. | Rule |
+| Where views come from | Code-drawn buildings (`scripts/art/hdmodels.ts`) render four views by turning the model under the fixed light. pak128 houses, terraces and shops import every layout their source has (south → view 1, east → 0, north → 3, west → 2); towers, works and public buildings keep one view. | Confirmed (04.2.1) |
 | Mirroring | **Not allowed for buildings** (breaks lighting, §5). Allowed for vegetation, small props, and ground decals, where the error is not noticeable. | Rule |
 | Symmetric buildings | A building whose four sides are identical may reuse a single drawing for all views; it must declare this in its manifest (`"symmetric": true`). | Rule |
 | Ground and roads | Ground and road tiles are rotation-safe by design: road shapes are chosen from neighbors on the rotated grid (auto-tiling), so one road set covers all views. | Proposal |

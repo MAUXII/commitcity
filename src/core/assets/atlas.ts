@@ -31,12 +31,13 @@ export function frameKey(manifestId: string, view: View, variant: Variant): stri
 
 /**
  * The view to draw when `view` is wanted. Symmetric buildings always use view 0;
- * otherwise the nearest available view, preferring the next one clockwise on a tie,
- * so a building never disappears (ART_DIRECTION.md §8).
+ * otherwise the opposite view (a building drawn in two views looks the same
+ * turned half round), then the nearest one, preferring the next clockwise, so a
+ * building never disappears (ART_DIRECTION.md §8).
  */
 export function resolveView(manifest: Pick<BuildingManifest, "views" | "symmetric">, view: View) {
   if (manifest.symmetric) return 0;
-  for (const step of [0, 1, 3, 2]) {
+  for (const step of [0, 2, 1, 3]) {
     const candidate = ((view + step) % 4) as View;
     if (manifest.views.includes(candidate)) return candidate;
   }
