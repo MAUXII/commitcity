@@ -2,8 +2,8 @@
 
 import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import { createCatalog, withPlaceholders } from "@/core/assets";
-import { generateCity } from "@/core/generation";
-import type { CityInput, RepoInput } from "@/core/model";
+import { generateCity, generateOutskirts } from "@/core/generation";
+import { type CityInput, MONTH_PREFIX, type MonthInput, type RepoInput } from "@/core/model";
 import { type Orientation, TILE_32 } from "@/core/view";
 import type { CityRenderer } from "@/renderer/city/CityRenderer";
 import { type LoadedAssets, loadAssets } from "@/renderer/city/loadAssets";
@@ -26,6 +26,8 @@ export interface CityStart {
    * the viewer prefers reduced motion. Pointer input is left to the page's CSS.
    */
   passive?: boolean;
+  /** Dev only: a tile to center the camera on, for screenshots framed alike. */
+  at?: { x: number; y: number } | null;
 }
 
 export interface City {
@@ -39,6 +41,9 @@ export interface City {
   selected: RepoInput | null;
   select: (repoId: string | null) => void;
   hovered: RepoInput | null;
+  /** The month a selected or hovered house of the contribution calendar stands for. */
+  selectedMonth: MonthInput | null;
+  hoveredMonth: MonthInput | null;
   stats: { fps: number; sprites: number };
 }
 
@@ -64,7 +69,13 @@ export function useCity(input: CityInput, start: CityStart): City {
     [assets],
   );
   const model = useMemo(() => generateCity(input, catalog), [input, catalog]);
+  // The land around the map, so the world does not end at its edge.
+  const surroundings = useMemo(() => generateOutskirts(input.owner, model), [input, model]);
   const repos = useMemo(() => new Map(input.repos.map((r) => [r.id, r])), [input]);
+  const months = useMemo(
+    () => new Map((input.activity ?? []).map((m) => [`${MONTH_PREFIX}${m.month}`, m])),
+    [input],
+  );
 
   const [selected, setSelected] = useState<string | null>(
     () => input.repos.find((r) => r.name === start.repo)?.id ?? null,
@@ -77,6 +88,7 @@ export function useCity(input: CityInput, start: CityStart): City {
   }
   // Center on a building selected by the URL once the city is on screen.
   const focusPending = useRef(selected !== null);
+  const atPending = useRef(start.at ?? null);
   const shownModel = useRef<typeof model | null>(null);
 
   useEffect(() => {
@@ -127,13 +139,16 @@ export function useCity(input: CityInput, start: CityStart): City {
     if (!ready || !renderer || assets === undefined) return;
     const rotated = shownModel.current === model;
     shownModel.current = model;
-    renderer.setScene({ model, catalog, orientation, tile: TILE_32, assets });
+    renderer.setScene({ model, surroundings, catalog, orientation, tile: TILE_32, assets });
     // Keep the selection in view: on load from the URL, and after a rotation.
     if (selected && (focusPending.current || rotated)) renderer.focus(selected);
     focusPending.current = false;
+    if (atPending.current && !selected)
+      renderer.centerOnTile(atPending.current.x, atPending.current.y);
+    atPending.current = null;
     // `selected` is read only to keep it in view.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready, model, orientation, assets, catalog]);
+  }, [ready, model, surroundings, orientation, assets, catalog]);
 
   useEffect(() => {
     if (ready) rendererRef.current?.setSelected(selected);
@@ -149,7 +164,7 @@ export function useCity(input: CityInput, start: CityStart): City {
       if (!renderer) return;
 
       const cycle = (step: number) => {
-        const ids = model.buildings.map((b) => b.repoId);
+        const ids = model.buildings.filter((b) => !b.wing).map((b) => b.repoId);
         if (ids.length === 0) return;
         const index = selected ? ids.indexOf(selected) : -1;
         const next = ids[(index + step + ids.length) % ids.length]!;
@@ -217,6 +232,8 @@ export function useCity(input: CityInput, start: CityStart): City {
     selected: (selected && repos.get(selected)) || null,
     select: setSelected,
     hovered: (hovered && repos.get(hovered)) || null,
+    selectedMonth: (selected && months.get(selected)) || null,
+    hoveredMonth: (hovered && months.get(hovered)) || null,
     stats,
   };
 }

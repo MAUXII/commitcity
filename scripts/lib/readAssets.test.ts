@@ -111,7 +111,7 @@ describe("readAssets", () => {
       "ground/grass/2",
       "ground/grass/3",
     ]);
-    expect(tiles[1]!.sprites[15]!.textureKey).toBe("road/15");
+    expect(tiles[1]!.sprites[15]!.textureKey).toBe("road/street/15");
     expect(tiles[2]!.sprites[0]!.textureKey).toBe("decoration/tree/0");
   });
 

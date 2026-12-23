@@ -31,15 +31,23 @@ export function isBehind(a: Footprint, b: Footprint): boolean {
  * cover. Uses a topological sort over `isBehind`, with the front-corner depth,
  * then x, then id as the tie-break, so the result is deterministic.
  *
- * O(n²) pairs; this runs only when the city or the orientation changes.
+ * Runs only when the city or the orientation changes; only the pairs that
+ * overlap on screen are compared.
  */
 export function sortByDepth<T extends DepthItem>(items: readonly T[]): T[] {
   const n = items.length;
   const blockers = new Array<number>(n).fill(0);
   const followers: number[][] = items.map(() => []);
 
-  for (let i = 0; i < n; i++) {
-    for (let j = i + 1; j < n; j++) {
+  // Only pairs that overlap on screen can have an order: a sweep over the items
+  // by their left edge finds them without testing every pair.
+  const left = items.map(({ footprint: f }) => f.x - f.y - f.size);
+  const right = items.map(({ footprint: f }) => f.x - f.y + f.size);
+  const byLeft = items.map((_, i) => i).sort((i, j) => left[i]! - left[j]! || i - j);
+  for (let p = 0; p < n; p++) {
+    const i = byLeft[p]!;
+    for (let q = p + 1; q < n && left[byLeft[q]!]! < right[i]!; q++) {
+      const j = byLeft[q]!;
       const a = items[i]!.footprint;
       const b = items[j]!.footprint;
       if (isBehind(a, b)) {

@@ -50,7 +50,7 @@ function setPixel(image: RgbaImage, x: number, y: number, rgba: number[]) {
 
 describe("parsePalette", () => {
   it("reads the 64 project colors", () => {
-    expect(palette.size).toBe(64);
+    expect(palette.size).toBe(89);
     expect(palette.has(0x2e222f)).toBe(true);
   });
 
@@ -84,11 +84,21 @@ describe("parseManifest", () => {
     [{ views: [1] }, '"views" must include view 0'],
     [{ variants: ["abandoned"] }, '"variants" must include "default"'],
     [{ authors: [""] }, '"authors" must be a non-empty list'],
-    [{ license: "MIT" }, '"license" must be "CC-BY-SA-4.0"'],
+    [{ license: "WTFPL" }, '"license" must be "CC-BY-SA-4.0" or a third-party licence'],
+    [{ license: "CC0-1.0" }, 'third-party art needs "source"'],
+    [{ license: "CC0-1.0", source: "ftp://x" }, '"source" must be an https URL'],
     [{ aiAssisted: "no" }, '"aiAssisted" must be true or false'],
   ])("rejects %j", (patch, message) => {
     const { problems } = parseManifest({ ...valid, ...patch }, "brick-office-small");
     expect(problems.join("\n")).toContain(message);
+  });
+
+  it("accepts third-party art with its licence and source", () => {
+    const { problems } = parseManifest(
+      { ...valid, license: "GPL-2.0-only", source: "https://example.org/pack" },
+      "brick-office-small",
+    );
+    expect(problems).toEqual([]);
   });
 
   it("reserves the placeholder prefix", () => {

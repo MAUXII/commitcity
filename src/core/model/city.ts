@@ -24,7 +24,11 @@ export interface CityModel {
   aggregates: Aggregate[];
 }
 
+/** `repoId` of a house of the contribution calendar: "month:" and the month. */
+export const MONTH_PREFIX = "month:";
+
 export interface Building {
+  /** The repository it stands for, or `month:YYYY-MM` for a house of the contribution calendar. */
   repoId: string;
   manifestId: string;
   /** Back (top) corner of the footprint. */
@@ -36,21 +40,64 @@ export interface Building {
   level: number;
   variant: Variant;
   isAnnex: boolean;
+  /**
+   * 1, 2 or 3 for the extra wings a busy repository grows beside its main
+   * building (ARCHITECTURE.md §6.5); absent for the main building. Every wing
+   * shows the same repository.
+   */
+  wing?: number;
 }
 
 /** Road shapes are not stored; the view layer derives them from neighbors. */
+/**
+ * What a road is, for its look: a city `street` (sidewalks, markings), a
+ * `residential` street, an `avenue` or a `rural` road out of town, or a dirt `track`.
+ */
+export type RoadKind = "street" | "residential" | "avenue" | "rural" | "track";
+
+export const ROAD_KINDS: readonly RoadKind[] = [
+  "street",
+  "residential",
+  "avenue",
+  "rural",
+  "track",
+];
+
 export interface RoadTile {
   x: number;
   y: number;
+  /** Absent for a city `street`. */
+  kind?: RoadKind;
+  /**
+   * Height of the road in world pixels; absent when 0. Roads climb between
+   * terraces (generation/levels.ts): across a road its surface is level.
+   */
+  h?: number;
 }
 
-export type GroundKind = "grass" | "dirt" | "pavement";
+export type GroundKind =
+  "grass" | "meadow" | "forest" | "dirt" | "pavement" | "water" | "field" | "rocks" | "sand";
+
+/**
+ * What a water tile belongs to, stored as its ground `variant` (the index here):
+ * the renderer draws each with its own shores.
+ */
+export const WATER_BODIES = ["sea", "lake", "river", "canal", "pond"] as const;
+export type WaterBody = (typeof WATER_BODIES)[number];
 
 export interface GroundTile {
   x: number;
   y: number;
   kind: GroundKind;
   variant: number;
+  /** Height above sea level in world pixels; absent when 0 (generation/terrain.ts). */
+  h?: number;
+  /**
+   * Set on a level terrace (a lot, a park, a road): the tile is flat at its
+   * height `h`, and a retaining wall stands wherever the ground beside it is lower
+   * or higher, instead of the ground sloping into it (generation/levels.ts).
+   */
+  level?: true;
 }
 
 export interface Decoration {
@@ -60,6 +107,8 @@ export interface Decoration {
   variant: number;
   /** Repository whose lot the decoration belongs to. */
   repoId: string;
+  /** Side of the square of tiles it stands on, from (x, y); absent for one tile. */
+  size?: number;
 }
 
 export interface Aggregate {

@@ -1,0 +1,14 @@
+{
+  "id": "brick-pkblock0r0834r0227c0613r0621-l3",
+  "family": "brick",
+  "footprint": 4,
+  "levels": [3],
+  "views": [0],
+  "symmetric": false,
+  "variants": ["default", "abandoned"],
+  "authors": ["Raven", "Fabio Gonella", "MHz", "Patrick"],
+  "license": "Artistic-2.0",
+  "aiAssisted": false,
+  "source": "https://github.com/simutrans/pak128",
+  "density": 2
+}

@@ -1,0 +1,14 @@
+{
+  "id": "brick-pkr0149-l3",
+  "family": "brick",
+  "footprint": 2,
+  "levels": [3],
+  "views": [0],
+  "symmetric": false,
+  "variants": ["default", "abandoned"],
+  "authors": ["Peter J. Dobrovka"],
+  "license": "Artistic-2.0",
+  "aiAssisted": false,
+  "source": "https://github.com/simutrans/pak128",
+  "density": 2
+}

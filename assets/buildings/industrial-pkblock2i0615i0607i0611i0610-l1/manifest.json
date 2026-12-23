@@ -1,0 +1,14 @@
+{
+  "id": "industrial-pkblock2i0615i0607i0611i0610-l1",
+  "family": "industrial",
+  "footprint": 4,
+  "levels": [1],
+  "views": [0],
+  "symmetric": false,
+  "variants": ["default", "abandoned"],
+  "authors": ["Patrick", "Raven", "MHz"],
+  "license": "Artistic-2.0",
+  "aiAssisted": false,
+  "source": "https://github.com/simutrans/pak128",
+  "density": 2
+}

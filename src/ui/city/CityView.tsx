@@ -4,17 +4,20 @@ import { useEffect, useMemo, useState } from "react";
 import { parseCityInput } from "@/core/model";
 import type { Orientation } from "@/core/view";
 import tiny from "../../../fixtures/tiny.json";
+import typical from "../../../fixtures/typical.json";
 import medium from "../../../fixtures/medium.json";
 import large from "../../../fixtures/large.json";
 import edgeCases from "../../../fixtures/edge-cases.json";
-import { InfoPanel } from "./InfoPanel";
+import { InfoPanel, MonthPanel, monthSummary } from "./InfoPanel";
 import { type CityParams, FIXTURES, type FixtureName, cityQuery } from "./params";
+import { grownInput } from "./growth";
 import { useCity } from "./useCity";
 
 const ORIENTATIONS: Orientation[] = [0, 1, 2, 3];
 
 const FIXTURE_DATA: Record<FixtureName, unknown> = {
   tiny,
+  typical,
   medium,
   large,
   "edge-cases": edgeCases,
@@ -26,7 +29,13 @@ const FIXTURE_DATA: Record<FixtureName, unknown> = {
  */
 export function CityView({ initial }: { initial: CityParams }) {
   const [fixture, setFixture] = useState<FixtureName>(initial.fixture);
-  const input = useMemo(() => parseCityInput(FIXTURE_DATA[fixture]), [fixture]);
+  const owner = initial.owner ?? null;
+  const repos = initial.repos ?? null;
+  const input = useMemo(() => {
+    const parsed = parseCityInput(FIXTURE_DATA[fixture]);
+    const grown = repos ? grownInput(parsed, repos) : parsed;
+    return owner ? { ...grown, owner } : grown;
+  }, [fixture, owner, repos]);
   const {
     hostRef,
     buildingCount,
@@ -37,13 +46,15 @@ export function CityView({ initial }: { initial: CityParams }) {
     selected,
     select,
     hovered,
+    selectedMonth,
+    hoveredMonth,
     stats,
   } = useCity(input, initial);
 
   useEffect(() => {
-    const query = cityQuery({ fixture, orientation, repo: selected?.name ?? null });
+    const query = cityQuery({ fixture, orientation, repo: selected?.name ?? null, owner, repos });
     window.history.replaceState(null, "", `?${query}`);
-  }, [fixture, orientation, selected]);
+  }, [fixture, orientation, selected, owner, repos]);
 
   return (
     <div
@@ -93,10 +104,15 @@ export function CityView({ initial }: { initial: CityParams }) {
           {buildingCount} buildings · {stats.fps} fps · {stats.sprites} sprites
         </span>
         <span data-testid="city-hover" style={{ color: "#bbb" }}>
-          {hovered ? hovered.name : "arrows pan · +/- zoom · q/e rotate · n/p next"}
+          {hovered
+            ? hovered.name
+            : hoveredMonth
+              ? monthSummary(hoveredMonth)
+              : "arrows pan · +/- zoom · q/e rotate · n/p next"}
         </span>
       </div>
       {selected && <InfoPanel owner={input.owner} repo={selected} onClose={() => select(null)} />}
+      {selectedMonth && <MonthPanel month={selectedMonth} onClose={() => select(null)} />}
     </div>
   );
 }

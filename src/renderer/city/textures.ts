@@ -24,7 +24,22 @@ export class CityTextures {
     return this.atlas?.texture(textureKey) ?? this.placeholders.texture(textureKey);
   }
 
-  /** Opaque pixels of the texture, for hit testing. */
+  /** Sprite pixels per world pixel (2 for high-detail art). */
+  density(textureKey: string): number {
+    return this.atlas?.texture(textureKey) ? this.atlas.density(textureKey) : 1;
+  }
+
+  /** A seamlessly repeating texture of a ground tile, if the atlas has it. */
+  pattern(textureKey: string) {
+    return this.atlas?.pattern(textureKey);
+  }
+
+  /** Tells high-detail art the current screen pixels per world pixel. */
+  setZoom(zoom: number) {
+    this.atlas?.setScreenPixelsPerWorldPixel(zoom);
+  }
+
+  /** Opaque pixels of the texture, for hit testing, one cell per world pixel. */
   mask(textureKey: string): HitMask {
     return this.atlas?.mask(textureKey) ?? this.placeholders.mask(textureKey);
   }

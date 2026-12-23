@@ -39,6 +39,7 @@ A layer imports only from layers below it. `src/core` must not import React, Nex
 - **Generation output is a contract.** If a change alters the city for existing data, bump `generatorVersion` and say so in the pull request.
 - **Art** follows `docs/ART_DIRECTION.md` exactly: the 2:1 grid, palette colors only, hard alpha, light from the upper left. Run `pnpm validate-assets`, then look at the result in `/dev/city`. For drawing art in code, use the skill in `.claude/skills/isometric-pixel-sprites/`.
 - **Say how AI was used** in the pull request description, and set `"aiAssisted": true` in the manifest of any AI-assisted art.
+- **Visual review.** After every significant visual milestone, run the independent visual review in `docs/VISUAL_QA.md` (screenshots, severities P0–P3, at most three rounds, then escalate to the owner) and record it in `docs/visual-reviews/`. The review conversation's address is personal: keep it in local settings, never in the repository.
 
 <!-- BEGIN:nextjs-agent-rules -->
 

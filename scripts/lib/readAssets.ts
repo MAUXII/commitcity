@@ -107,7 +107,9 @@ export function readAssets(root: string): AssetReport {
       const path = join(dir, file);
       const image = existsSync(path) ? readImage(path) : null;
       if (!image) continue;
-      checkSprite(image, manifest.footprint, palette).forEach((p) => at(path, p));
+      checkSprite(image, manifest.footprint, palette, { density: manifest.density ?? 1 }).forEach(
+        (p) => at(path, p),
+      );
       sprites.push({ view, variant, image });
     }
     if (problems.length === before) buildings.push({ manifest, sprites });
@@ -131,7 +133,14 @@ export function readAssets(root: string): AssetReport {
         const path = join(dir, file);
         const image = existsSync(path) ? readImage(path) : null;
         if (!image) continue;
-        checkTile(image, kind, palette).forEach((p) => at(path, p));
+        checkTile(
+          image,
+          kind,
+          palette,
+          manifest.density ?? 1,
+          manifest.footprint ?? 1,
+          manifest.overlay ?? false,
+        ).forEach((p) => at(path, p));
         sprites.push({ textureKey, image });
       }
       if (problems.length === before) tiles.push({ manifest, sprites });

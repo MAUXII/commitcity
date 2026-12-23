@@ -5,7 +5,7 @@
 import { copyFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PNG } from "pngjs";
-import { type AtlasFrame, type PackedAssets, frameKey, packShelves } from "../src/core/assets";
+import { type AtlasFrame, type PackedAssets, frameKey, packPages } from "../src/core/assets";
 import { readAssets } from "./lib/readAssets";
 
 const root = process.argv[2] ?? "assets";
@@ -19,38 +19,65 @@ if (problems.length > 0) {
 
 const sprites = [
   ...buildings.flatMap(({ manifest, sprites }) =>
-    sprites.map((s) => ({ key: frameKey(manifest.id, s.view, s.variant), image: s.image })),
+    sprites.map((s) => ({
+      key: frameKey(manifest.id, s.view, s.variant),
+      image: s.image,
+      density: manifest.density ?? 1,
+    })),
   ),
-  ...tiles.flatMap(({ sprites }) => sprites.map((s) => ({ key: s.textureKey, image: s.image }))),
+  ...tiles.flatMap(({ manifest, sprites }) =>
+    sprites.map((s) => ({ key: s.textureKey, image: s.image, density: manifest.density ?? 1 })),
+  ),
 ];
-const { positions, width, height } = packShelves(sprites.map((s) => s.image));
+// High-detail sprites get pages of their own, so the renderer can sample them
+// differently when zoomed out (src/renderer/city/assets.ts).
+const positions: { x: number; y: number; page: number }[] = new Array(sprites.length);
+const pages: { width: number; height: number }[] = [];
+for (const density of [...new Set(sprites.map((s) => s.density))].sort()) {
+  const group = sprites.flatMap((s, i) => (s.density === density ? [i] : []));
+  const packed = packPages(group.map((i) => sprites[i]!.image));
+  group.forEach((i, j) => {
+    const p = packed.positions[j]!;
+    positions[i] = { ...p, page: p.page + pages.length };
+  });
+  pages.push(...packed.pages);
+}
 
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 const frames: Record<string, AtlasFrame> = {};
 const catalog: PackedAssets = {
-  image: "atlas.png",
+  images: pages.map((_, i) => `atlas-${i}.png`),
   buildings: buildings.map((b) => b.manifest),
   tiles: tiles.map((t) => t.manifest),
   frames,
 };
 
-if (sprites.length > 0) {
+const atlases = pages.map(({ width, height }) => {
   const atlas = new PNG({ width, height });
   atlas.data.fill(0);
-  sprites.forEach(({ key, image }, i) => {
-    const { x, y } = positions[i]!;
-    frames[key] = { x, y, width: image.width, height: image.height };
-    for (let row = 0; row < image.height; row++) {
-      const from = row * image.width * 4;
-      atlas.data.set(
-        image.data.subarray(from, from + image.width * 4),
-        ((y + row) * width + x) * 4,
-      );
-    }
-  });
-  writeFileSync(join(out, "atlas.png"), PNG.sync.write(atlas));
-}
+  return atlas;
+});
+sprites.forEach(({ key, image, density }, i) => {
+  const { x, y, page } = positions[i]!;
+  const atlas = atlases[page]!;
+  frames[key] = {
+    x,
+    y,
+    width: image.width,
+    height: image.height,
+    ...(page ? { page } : {}),
+    ...(density !== 1 ? { density } : {}),
+  };
+  for (let row = 0; row < image.height; row++) {
+    const from = row * image.width * 4;
+    atlas.data.set(
+      image.data.subarray(from, from + image.width * 4),
+      ((y + row) * atlas.width + x) * 4,
+    );
+  }
+});
+atlases.forEach((atlas, i) => writeFileSync(join(out, `atlas-${i}.png`), PNG.sync.write(atlas)));
 writeFileSync(join(out, "catalog.json"), JSON.stringify(catalog, null, 2) + "\n");
 const uiOut = join("public", "generated", "ui");
 rmSync(uiOut, { recursive: true, force: true });
@@ -58,5 +85,5 @@ mkdirSync(uiOut, { recursive: true });
 for (const { file, path } of ui) copyFileSync(path, join(uiOut, file));
 
 console.log(
-  `✓ Packed ${sprites.length} sprites from ${buildings.length} buildings and ${tiles.length} tile sets into ${out}, and ${ui.length} interface images into ${uiOut}`,
+  `✓ Packed ${sprites.length} sprites on ${pages.length} page(s) from ${buildings.length} buildings and ${tiles.length} tile sets into ${out}, and ${ui.length} interface images into ${uiOut}`,
 );

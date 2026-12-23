@@ -234,51 +234,54 @@ CityInput
   → normalize & sort repos (createdAt, id)
   → select individual repos (≤ 300) and aggregates
   → map each repo to building attributes (family, footprint, level, variant)
-  → assign each repo a lot (chronological spiral)
-  → place building and lot decoration inside each lot
-  → lay roads around occupied blocks
-  → fill ground
+  → pack buildings side by side along the streets (chronological spiral of blocks)
+  → choose each building's drawing, avoiding its neighbours' drawings
+  → lay roads, parks, ground and nature
   → CityModel
 ```
 
-### 6.2 City grid: lots and blocks
+### 6.2 City grid: streets and blocks
 
-The city is a grid of **blocks**. Each block contains **2 × 2 lots**, and each lot is **4 × 4 tiles**. Blocks are separated by 1-tile roads.
+The city is a grid of **blocks** of different sizes, separated by 1-tile roads. Every column of blocks has its own width and every row its own depth, from 4 to 10 tiles, picked by `hash(owner, axis, index)`; the center block is at least 6 × 6. Blocks are therefore rectangles of many shapes, not identical squares. Implemented in `src/core/generation/grid.ts` (generator version 3).
 
 ```
- R R R R R R R R R R
- R [lot][lot] R [lot]…
- R [lot][lot] R
- R R R R R R R R R R
+ R R R R R R R R R R R R R
+ R [b][b][b] R [b][b][b][b] R …
+ R  .  .  .  R [b]        R
+ R [b][b]    R [b][b][b][b] R
+ R R R R R R R R R R R R R
 ```
 
-- Block interior: 8 × 8 tiles. Block period including the road: 9 tiles. **Proposal.**
-- Every repository receives **exactly one lot**, regardless of its building size. **Proposal.**
-- A 4 × 4 lot fits any allowed footprint (1–4). The building sits in the lot's outer corner, against both roads that border the lot, and faces one of them (chosen from its random stream); the rest of the lot is filled with deterministic **lot decoration** belonging to that repository (gardens, trees, parking, sheds), chosen from its own random stream.
+- **Buildings stand side by side.** Each building occupies only its own footprint. A block is filled around its edge: along the front-left side, then front-right, back-right and back-left, each building taking the first free spot against the road where its footprint fits, facing that road. Across the road, the next block does the same, so streets get a building on each side and tall buildings form a skyline. Implemented in `src/core/generation/packing.ts`.
+- About one building in eight keeps a one-tile garden beside it (`hash(owner, repo id)`), so a street is not a solid wall.
+- The space behind the buildings in a block is a backyard: grass and the occasional grove.
 
-**Why one fixed-size lot per repository?** It makes placement depend *only* on creation order. A repository growing from a 2×2 to a 3×3 building never moves any other building. This is the core stability guarantee and makes timelapse trivial.
-
-**Trade-off:** small buildings get large lots, so the city is less dense than a tightly packed layout. Lot decoration compensates visually. The alternative, variable-size packing, is denser but any size change would move later buildings. See §12.
+**Trade-off (generator version 3):** packing makes the city dense and city-like, but a building that grows (more stars) can push the buildings placed after it. Version 2 gave every repository a fixed 4 × 4 lot so that nothing ever moved, at the cost of a sparse grid of identical lots; the owner chose density. See `docs/decisions/0002-*` and §12.
 
 ### 6.3 Placement order: chronological spiral
 
 1. Repositories are sorted by `createdAt`, then `id`.
-2. Lots are enumerated in a fixed **spiral order**: blocks by ring distance from the center (`max(|bx|, |by|)`), then clockwise on screen (at orientation 0) starting from the ring's back corner `(-r, -r)` and moving along +x, +y, -x, -y; within a block, lots go back, right, front, left. Block (0, 0) is centered on the world origin. Implemented in `src/core/generation/spiral.ts`.
-3. The *n*-th repository gets the *n*-th lot.
+2. **Main street first.** The first buildings line both sides of the road between the center block and the block in front of it, taking turns from one side to the other, until that street is full. A town of a few repositories is one short street with houses facing each other.
+3. Every other building goes to the first block, in **spiral order**, with room for its footprint: blocks by ring distance from the center (`max(|bx|, |by|)`), then clockwise on screen (at orientation 0) starting from the ring's back corner `(-r, -r)` and moving along +x, +y, -x, -y. Implemented in `src/core/generation/spiral.ts`.
+4. A block marked as a park (§6.6) is skipped.
 
 Result: the oldest repositories form the city center, and the city grows outward like tree rings.
 
-**Stability guarantees (Confirmed):**
+**Stability guarantees (generator version 3):**
 
 | Change | Effect |
 |---|---|
-| New repository created | Placed in the next lot. Nothing else moves. |
-| Repository gets more stars or commits | Its own building changes size, level, or type. Nothing else moves. |
-| Repository archived | Its own building becomes `abandoned`. Nothing else moves. |
-| Repository deleted, or data scope changed | Newer repositories shift by one lot. *Accepted limitation* (see §12). |
+| New repository created | Placed after all existing ones. Nothing else moves. |
+| Repository gets more commits, or is archived | Its own building changes level or condition. Nothing else moves. |
+| Repository gets more stars and its footprint changes | Its building changes size; buildings placed after it may move. *Accepted* (see `docs/decisions/0002-*`). |
+| Repository deleted, or data scope changed | Newer repositories may move. *Accepted limitation* (see §12). |
 | `generatorVersion` changes | The city may change. Documented in release notes. |
 
-**Timelapse:** a city at date `T` is generated from the repositories with `createdAt ≤ T`. Because of the spiral order, every building is at the same position at every date.
+**Timelapse:** a city at date `T` is generated from the repositories with `createdAt ≤ T`. Because placement only depends on earlier repositories, every building keeps its position at every later date, as long as footprints do not change.
+
+### 6.3.1 Villages
+
+An account with **8 or fewer** repositories is a **village**: every building is drawn from the `village` family (wooden cabins, cottages, farmhouses, a barn, a chapel, a general store, a windmill, a farm and a lodge), whatever its language. The ninth repository turns the village into a town, and buildings take their language families again. The `village` family is never chosen for an unknown language.
 
 ### 6.4 Districts
 
@@ -293,20 +296,29 @@ All thresholds are **proposals** to be tuned with real data.
 
 | Attribute | Rule |
 |---|---|
-| **Footprint** | From stars on a log scale: 0–9 → 1, 10–99 → 2, 100–999 → 3, ≥ 1000 → 4. |
+| **Footprint** | The larger of two scales. Stars, on a log scale: 0–9 → 1, 10–99 → 2, 100–999 → 3, ≥ 1000 → 4. Commits, so an everyday developer's active projects are big buildings even without stars: < 100 → 1, < 400 → 2, < 3000 → 3, ≥ 3000 → 4 (unknown → 1). Forks use stars only, since their commits are mostly their upstream's. |
 | **Level** | From `commitCount`: < 50 → 1, < 500 → 2, ≥ 500 → 3. If `commitCount` is unknown, level 1. |
-| **Family** | From `primaryLanguage` through a mapping table (for example web languages → `modern`, systems languages → `industrial`, scripting languages → `brick`, documentation/config → `residential`). Unknown languages: chosen from the repository's random stream. |
+| **Family** | From `primaryLanguage` through a mapping table (for example web languages → `modern`, systems languages → `industrial`, scripting languages → `brick`, documentation/config → `residential`). Unknown languages: chosen from the repository's random stream, never `village`. In a village (§6.3.1) every building is `village`. |
 | **Variant** | `abandoned` if archived, otherwise `default`. |
+| **Wings** | A busy repository grows extra buildings beside its main one: one wing per 300 commits, at most 3, none for forks. A wing is one size smaller than the main building (minimum 1), shares its family, level and variant, and is placed right after it, so it stands beside it along the street. Every wing shows the same repository on hover and selection. |
+| **Houses** | Every month of `CityInput.activity` with contributions is a house (`repoId` `month:YYYY-MM`): family `residential` (`village` in a village), 2 × 2 from 150 contributions, else 1 × 1; level 1 under 20 contributions, 2 under 80, else 3. Houses and repositories are placed together in time order (a month at its first day), so a new month or repository only ever adds at the edge. Hover and selection show the month and its counts. |
 | **Annex** | Forks: footprint reduced by one (minimum 1) and `isAnnex = true`. |
 | **Manifest** | Chosen among manifests matching family, footprint, level, and variant (see below). If none match, relax family first, then level. A placeholder exists for every footprint, so the search always succeeds. |
 
 **Manifest choice uses rendezvous hashing (Proposal):** each candidate manifest gets a score `hash(repoSeed + manifest.id)` and the highest score wins. When artists add a new building type, only a small fraction of buildings switch to it, instead of the whole city reshuffling as a simple `hash % count` would cause.
 
-### 6.6 Roads, ground, and decoration
+### 6.6 Roads, ground, nature and parks
 
-- Roads surround every block that contains at least one occupied lot. Road shapes (straight, corner, T, crossing) are **not** stored; the view layer derives them from neighbors, so they stay correct under rotation. **Confirmed** (milestone 3.1): each road tile gets a 4-bit mask of its view-space neighbors, which picks one of 16 textures.
-- Ground fills the city bounds plus a 2-tile margin, with variants from a position-based hash (`hash(seed, x, y)`), so ground never depends on repository order. Lots of archived repositories are dirt.
-- Decoration is placed only on free tiles of an occupied lot, from that repository's `decoration` stream. Every lot tile draws its numbers whether or not the building covers it, so a building growing never reshuffles the rest of its lot's decoration.
+- **Roads.** A full block is closed by roads on all four sides. A block still filling up only has road in front of its buildings (one tile beyond each end), so a small town is a street and not a ring of asphalt. Road shapes (straight, corner, T, crossing) are **not** stored; the view layer derives them from neighbors, so they stay correct under rotation. **Confirmed** (milestone 3.1): each road tile gets a 4-bit mask of its view-space neighbors, which picks one of 16 textures.
+- **Ground** fills the city bounds (everything built plus a 4-tile margin of countryside, 5 for a village), with variants from a position-based hash (`hash(seed, x, y)`), so ground never depends on repository order. Free tiles next to an abandoned building are dirt; tiles under woods and groves are `forest` floor, and a few round patches of open grass are a lighter `meadow`.
+- **Geography** (`generation/geography.ts`). Each account gets one archetype from a hash of its login: a coast with a bay and islands, a cape between two seas, a river town, a lake district, a forest settlement, open plains or a valley between pine highlands. Water is a pure function of world position; the center block and the main street are always dry. Blocks whose ground or street ring would touch water are skipped; streets cross rivers on bridges chosen per crossing (§6.10). The countryside around the town (`generation/landscape.ts`) has beaches and rocky or reedy banks near water, farmland in whole parcels with tracks and hedgerows between them, woods with clearings, rock outcrops, and thins out toward the map edge; the renderer continues the edge land or open water to the horizon (`renderer/city/backdrop.ts`). A river meanders naturally, in town too, narrower near the centre.
+- **Relief** (`generation/terrain.ts`, §6.10). A ground tile may carry a height `h` in world pixels, taken from the natural terrain and graded down next to anything built, so every street and building stands at 0. Ground too steep to farm is rock, high ground grows conifers. The render list gives each tile the heights of its four corners (the average of the tiles sharing each vertex) and lifts what stands on a tile by the height under its center. The renderer bends a sloped tile over its corners as a textured mesh (two triangles over the tile's repeating pattern, reaching a pixel or two into its neighbours) and paints the light per chunk (`renderer/city/shading.ts`): a light per vertex from the slope around it, interpolated across each tile like Gouraud shading, drawn as one overlay in normal blending (black for shade, warm sunlight for slopes facing the light). Depth sorting is unchanged, because what is built is flat and each tree stands on one tile; cliffs, height levels for buildings and roads on slopes would need height-aware sorting.
+- **Land beyond the map** (`generation/outskirts.ts`). A ring of 26 tiles around the map is generated from the same terrain (rivers, coasts, hills, woods, farms), outside the city model, so it changes no city and agrees with the map at any size; its outermost tiles level off. It is drawn with the map: its ground in the same chunks at one texel per world pixel (a level of detail; flat tiles there are pattern meshes so the reduced cache leaves no seams), its trees inside the ground chunks. Past the ring the backdrop continues the edge land or open water.
+- **Shores** (`renderer/city/shores.ts`). Tiles within two steps of a shore are painted per pixel from a continuous signed distance to the water (a softmin over tile centers plus noise), so coasts do not follow the tile grid: shallow to deep bands by distance from the land, surf, beaches, mud, rocks, quay walls on canals.
+- **Farms** (`generation/farms.ts`). Some field parcels have a farmstead (4 × 4 tiles) or a farmhouse (2 × 2) in a corner, with a grass yard; decorations may stand on more than one tile (`Decoration.size`, vegetation manifests' `footprint`).
+- **Nature.** Free land grows **wilder away from anything built**: each tile's distance to the nearest road, building or park sets a wildness (0 beside them, about 26 more per tile, with a ragged per-3 × 3 jitter), which is its chance of a tree or bush, so the countryside closes in as woods and an unbuilt block fills with trees while streets stay open. Closer in, trees grow in a few **groves**: the world is cut into 6 × 6 cells, and a cell holds a small round grove around a hashed center with a low chance (lower inside blocks than in the countryside). Elsewhere only a rare bush or flowers. Gardens between buildings get flowers, bushes or a tree; dirt gets weeds. Everything is a position hash, so nature never depends on repository order; it only gives way where a building or road now stands.
+- **Parks.** About one block in ten holds no repository and becomes a park: a pond with a shore, a garden with a fountain, or, on small blocks, a paved plaza. Never one of the first four blocks or the main street, and never two within five blocks of each other in the spiral. A park only appears once the city has grown past it, so a village has none. Water is ground, auto-tiled like roads from a 4-bit mask of water neighbors, and no decoration sits on it.
+- **No repeated skylines.** Each building chooses its drawing (§6.5) after the buildings placed before it, with a penalty for the same drawing within 8 tiles and for the same model in other colours within 3 tiles, closer repeats weighing more. Candidates with the lowest penalty compete by rendezvous score.
 
 ### 6.7 Large accounts (> 300 repositories)
 
@@ -314,7 +326,7 @@ As decided in `VISION.md`, up to 300 repositories are individual buildings (the 
 
 ### 6.8 Collision handling
 
-Collisions are avoided by construction: lots never overlap, buildings never exceed their lot, roads only occupy road tiles, and decoration only occupies free lot tiles. The generator still verifies the invariant **"no two occupants share a tile"** in tests (and in development builds), so a bug fails loudly instead of rendering overlaps.
+Collisions are avoided by construction: buildings are packed into free block tiles only, roads only occupy road tiles, and decoration only occupies free tiles. The generator still verifies the invariant **"no two occupants share a tile"** in tests (and in development builds), so a bug fails loudly instead of rendering overlaps.
 
 ### 6.9 Rotation compatibility
 
@@ -326,6 +338,39 @@ Rotation is a **view transform**, never a regeneration:
 - Depth sorting (§7.2) is always done in view coordinates.
 
 Because `CityModel` never stores screen positions, rotation adds no new generation logic.
+
+### 6.10 Terrain and urban growth
+
+The natural land is its own pure module, `generation/terrain.ts` (ADR 0005): a function of the owner's login and the tile position only, never of the repositories, so a city of 5 and one of 400 repositories stand on the same rivers, coasts, hills, woods and fields. It is computed lazily in 32 × 32 tile chunks and cached per owner; `terrainFor(owner)` returns it.
+
+| Query | Returns |
+|---|---|
+| `water(x, y)` | Natural water (`sea`, `lake`, `river`, `canal`, `pond`) or null |
+| `waterDistance(x, y)` | Steps to the nearest water, 0 on water, capped at `WATER_REACH` (8) |
+| `shore(x, y)` | Nearest water within `SHORE_REACH` (3) steps of a land tile, with its kind and distance |
+| `height(x, y)` | Natural ground height in world pixels (0 at water level) |
+| `slope(x, y)` | Largest rise to a neighbour, in world pixels; `relief(x, y, r)` is the height range in a square |
+| `land(x, y)` | Natural cover: woods, highland conifers, clearing, meadow, field, track, hedgerow, rocks, bank, beach, grass |
+| `buildable(x, y)` | Dry, off the bank, height ≤ `BUILD_HEIGHT` (12) and slope ≤ `BUILD_SLOPE` (6) |
+| `areaBuildable(rect)` | Every tile of a block buildable: the city may grow into it |
+| `suitability(x, y, use)` | 0–1 for `building` or `road`: slope and height lower it, woods and rocks cost a little, riverbanks and coasts within 2–4 steps gain; roads may cross rivers and canals (bridges) |
+| `gradedHeight(h, d)` | Height after building: 0 on built tiles, then natural height capped at `GRADE` (5) px per step away |
+| `farmable(t, x, y)` | A farm building may stand: a dry, level field |
+
+**How the city uses it (implemented, generator version 19).** The town is founded in a lowland basin around `terrain.centre`; hills rise 10–30 steps out along a ragged line, so a growing city meets them. Blocks that are not `areaBuildable` are skipped, like wet ones, and the street network keeps their edges as roads so it stays connected; the city therefore grows along valley floors, riverbanks and coasts and around hills. Built tiles are level; the ground beside them is graded back to the natural height (`gradedHeight`), so a hill near town is cut locally, never flattened globally. Woods and fields give way to clearings only beside what is built. Outside built areas nothing depends on the city: the stability test in `terrain.test.ts` compares cities of 5, 25 and 100 repositories, and a 5 → 400 repository sweep over five archetypes showed no change of water or land cover away from built tiles (height differences only from grading within reach of the bigger city). In development, `/dev/city?fixture=large&owner=<login>&repos=<n>&at=<x>,<y>` previews any city size with a fixed camera.
+
+**Infrastructure on the terrain (implemented, generator version 20).**
+
+- *Roads out of town* (`generation/routes.ts`, a pure function of the terrain, cached per owner): two or three routes leave the centre in directions chosen by the owner's hash and run 96 tiles out. Each is an A* search over tile and heading: steep land (slope > `ROAD_SLOPE`) is closed, climbing and height cost more, turns cost extra, and rivers and canals are crossed straight on a bridge (lakes and the sea never). Tiles on the city's street lines are cheaper, so a route joins the grid where it can. Each route's profile is cut so it never climbs more than 4 px a tile, and the ground beside it is graded down to it. As the city grows, it takes over the parts of the routes that lie inside it.
+- *Terraces* (`generation/levels.ts`): a block is built on a level terrace at its median natural height, rounded to `LEVEL` (8 px), then lowered so that it stands at most one level per block of distance above any block within `SMOOTH_REACH` (3) blocks; a block that would need cutting more than two levels is not built. A block whose relief exceeds `TERRACE_RELIEF` (24 px), or that has steep or wet tiles, is not built either, so hillsides are terraced, never flattened. Only building footprints and paving are `level`; lawns and gardens are soft ground and slope down to whatever is beside them. Street heights follow the terraces of the blocks beside them and are smoothed so a street never climbs more than `STREET_GRADE` (8 px) a tile. Soft ground around what is built is cut and filled back to its natural height at `GRADE` px per step. The model records the result: `GroundTile.h` with `level: true` on a flat terrace, and `RoadTile.h`.
+- *Road categories* (`RoadTile.kind`, generator version 20): `street` (the default, with sidewalks and crossings) within `BUILT_REACH` (2) tiles of a building in a core or midtown block, `residential` near any other building; elsewhere the category of the route the road belongs to (the first route is an `avenue`, the second a `rural` road, the third a `track`). A town road with no buildings beside it takes the category of the route it leads to, up to the next junction, so a road keeps one look between junctions; anything left is `rural`. A junction belongs to the most important road that meets it (avenue, street, residential, rural, track, in that order), so a main road runs on through it and side roads change look where they leave it.
+- *Bridges*: the street network is joined over its cheapest steps, where a climb or a water crossing costs more. Further bridges stand only where a street reaches both banks of a stretch of water at most `MAX_BRIDGE` (5) tiles wide, at least `BRIDGE_SPACING` (10) steps from another bridge. Rivers keep their natural course through town. A deck stands at least `DECK` (4 px, one pak128 height step) above the water.
+- *Rendering* (`view/renderList.ts`): a straight road tile is level across and climbs as one plane along its length; junctions, curves, dead ends and bridge decks are level, and the straight tiles beside them ramp to meet them. A terrace is flat. Soft ground (grass, lawns, gardens) has no walls: each of its corners takes the lowest of the hard tiles (water, roads, terraces) that share it, so it forms a grass bank down to them. Where two hard tiles disagree along an edge facing the camera, a retaining wall fills the step (`RenderList.walls`, drawn as dressed stone). Buildings stand level on their terrace. Raised tiles in front of a lower building are drawn again among the objects (`cap`), so they hide the building's foot. A bridge tile is drawn as the back of a pak128 stone arch bridge under the road surface (`RenderList.under`), with its near parapet among the objects. A straight bank tile next to a deck that is exactly `RAMP_RISE` (4 px) higher is drawn as pak128's matching ramp (its side wall and parapets), so ramp and deck meet without a step.
+- *Road art*: one road set per category (`assets/roads/<kind>`), imported from pak128 (`scripts/import/infrastructure.ts`) and colour-graded at import to neutral greys (`ROAD_GRADES`). Rural roads and tracks are `overlay` sets that leave grass showing inside the tile. See ART_DIRECTION.md §10.
+
+The stability tests in `terrain.test.ts` check geography and layout separately. *Geographical stability*: the terrain away from built tiles is the same for every city size. *Layout stability*: buildings keep their tile, facing and level, and nearly all streets stay, as a city grows from 25 to 60 to 120 repositories.
+
+**Next (organic growth).** The city still grows block by block in a spiral, so it reads as a rectangle. A growth order driven by the terrain would give corridors along valleys and coasts, secondary centres and natural gaps, and districts placed by terrain (waterfront, hillside, valley floor).
 
 ## 7. Rendering architecture
 
@@ -353,7 +398,7 @@ order          =     topological sort over "is behind"
 tie-break      =     front-corner sum (vx + vy + 2 × (footprint - 1)), then vx, then pickId
 ```
 
-Pairs that sit diagonally (behind on one axis, in front on the other) never overlap on screen, so they have no order. The sort is O(n²) and runs only when the city or the orientation changes.
+Pairs that sit diagonally (behind on one axis, in front on the other) never overlap on screen, so they have no order. Only pairs that overlap horizontally are compared (a sweep by left edge); the sort runs only when the city or the orientation changes.
 
 The front-corner sum alone, the original proposal, is **not** enough: a small object standing against the right or left wall of a large one has a lower sum than the large one but must be drawn after it. The milestone 1.1 unit tests include this case (`src/core/view/depth.test.ts`). **Confirmed** by the Milestone 1.1 hard-cases scene in all four orientations. The fallback, if needed, is slicing large sprites into 1-tile-wide vertical strips, each sorted independently.
 
@@ -402,6 +447,7 @@ The adapter lives in `src/data/github` (milestone 5.1). `fetchCityInput(login, o
 | Topic | Approach | Status |
 |---|---|---|
 | API | GitHub GraphQL API: one query on `repositoryOwner`, so users and organizations both work. It returns public repositories the owner owns, oldest first, 100 per page, with stars, primary language, dates, fork and archive flags. A lookup stops after 1,000 repositories; generation handles large accounts (§6.7). | Confirmed |
+| Contribution calendar | For users (not organizations), `fetchCityInput(…, { activity: true })` also reads the contribution calendar: one query for `contributionYears`, then one query per year (the 10 most recent) with an aliased `contributionsCollection` per UTC month, giving `contributionCalendar.totalContributions` and `restrictedContributionsCount` (private work the user chooses to show, as a count only). Any failure there leaves `CityInput.activity` out instead of failing the lookup. `getCityInput` turns it on. | Confirmed |
 | Owner | `CityInput.owner` is the login as GitHub spells it, so every spelling of a login gives the same city seed. | Confirmed |
 | Commit counts | Fetched in the same query through the default branch `history.totalCount`. Empty repositories, branches that point at a tag, and counts that time out (an error next to the data) give `null`. If large accounts make pages slow, drop the field or fetch it separately. | Confirmed (watch) |
 | Errors | Every failure is a typed result, never an exception: `invalid-login` (checked before any request), `not-found`, `rate-limited` (with the reset time from the headers), `unauthorized` (token missing or wrong), `unavailable` (network, server error, unexpected data). | Confirmed |
@@ -427,7 +473,7 @@ The individual-building limit (300) is adjusted to whatever these targets allow.
 |---|---|---|---|
 | Pure generation separated from rendering | Generator inside the renderer | Testable, reusable on the server (preview images), workable in a Web Worker | Confirmed |
 | PixiJS used imperatively | @pixi/react; Canvas 2D; Phaser | Control over sorting, culling, and performance; React stays for UI | Confirmed |
-| One fixed 4×4 lot per repository | Variable-size bin packing | Strongest stability and trivial timelapse, at the cost of density | Proposal |
+| Buildings packed side by side in blocks of varied sizes (v3) | One fixed 4×4 lot per repository (v1–v2) | A city that reads like a city builder; a growing footprint can move later buildings | Confirmed by the owner |
 | Chronological spiral placement | Placement by language district; random placement | Stable, meaningful ("old code in the center"), timelapse-friendly | Proposal |
 | Deleted repositories shift newer ones | Persisting positions in a database | Avoids a database; deletion is rare | Proposal |
 | Language → style, not position | Spatial language districts | Keeps placement stable; districts can come later | Proposal |
@@ -441,7 +487,7 @@ These decisions will be recorded as short ADRs in `docs/decisions/` when they ar
 
 1. Does PixiJS meet the performance targets with real-sized atlases on mobile? *(First milestone.)*
 2. Does front-corner depth sorting hold up with tall buildings in the test scene, or do we need sprite slicing? *(First milestone.)*
-3. Is the 4×4 lot too sparse visually? If so, should small buildings share lots, accepting weaker stability?
+3. ~~Is the 4×4 lot too sparse visually?~~ Yes: replaced by packed streets in generator version 3 (§6.2).
 4. Which activity signal do we use if commit counts are too expensive to fetch?
 5. How do we store history for a timelapse that shows growth, not only creation?
 6. Do we want spatial language districts later, and how do they coexist with chronological placement?

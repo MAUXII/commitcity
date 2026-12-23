@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { checkTile, parseTileManifest, tileFiles } from "./tiles";
-import { parsePalette } from "./validate";
+import { diamondTop, parsePalette } from "./validate";
 
 const palette = parsePalette(readFileSync("assets/palette/commitcity.hex", "utf8"));
 const GRASS = [0x23, 0x90, 0x63, 255];
@@ -34,7 +34,7 @@ describe("parseTileManifest", () => {
       '"kind" must be "ground" for a folder under assets/ground/',
     ]);
     expect(parseTileManifest({ ...manifest, id: "lava" }, "lava", "ground").problems).toEqual([
-      "ground folders must be named one of: grass, dirt, pavement",
+      "ground folders must be named one of: grass, meadow, forest, dirt, pavement, field, rocks, sand",
     ]);
   });
 
@@ -51,7 +51,7 @@ describe("tileFiles", () => {
     expect(tileFiles(ground)[3]).toEqual({ file: "variant-3.png", textureKey: "ground/grass/3" });
     const road = tileFiles({ ...ground, id: "street", kind: "road" });
     expect(road).toHaveLength(16);
-    expect(road[5]).toEqual({ file: "mask-5.png", textureKey: "road/5" });
+    expect(road[5]).toEqual({ file: "mask-5.png", textureKey: "road/street/5" });
     expect(tileFiles({ ...ground, id: "tree", kind: "vegetation" })[2]!.textureKey).toBe(
       "decoration/tree/2",
     );
@@ -94,5 +94,35 @@ describe("vegetation", () => {
     const low = { width: 32, height: 16, data: new Uint8Array(32 * 16 * 4) };
     low.data.set(GRASS, (12 * 32 + 16) * 4);
     expect(checkTile(low, "vegetation", palette)).toEqual([]);
+  });
+});
+
+describe("high-detail tiles", () => {
+  it("accepts a density-2 ground tile of any colour and rejects a 1x canvas size", () => {
+    const tile = { width: 64, height: 32, data: new Uint8Array(64 * 32 * 4) };
+    for (let y = 0; y < 32; y++)
+      for (let x = 0; x < 64; x++) {
+        const top = diamondTop(x, 64);
+        if (y < top || y >= 32 - top) continue;
+        tile.data.set([1, 2, 3, 255], (y * 64 + x) * 4);
+      }
+    expect(checkTile(tile, "ground", new Set(), 2)).toEqual([]);
+    expect(checkTile(tile, "ground", new Set(), 1)[0]).toMatch(/^canvas is 64 × 32 px/);
+  });
+
+  it("reads density from a tile manifest", () => {
+    const json = {
+      id: "tree",
+      kind: "vegetation",
+      authors: ["a"],
+      license: "CC-BY-SA-4.0",
+      aiAssisted: false,
+    };
+    expect(parseTileManifest({ ...json, density: 2 }, "tree", "vegetation").manifest?.density).toBe(
+      2,
+    );
+    expect(parseTileManifest({ ...json, density: 3 }, "tree", "vegetation").problems[0]).toMatch(
+      /density/,
+    );
   });
 });

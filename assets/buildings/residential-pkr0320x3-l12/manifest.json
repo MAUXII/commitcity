@@ -1,0 +1,14 @@
+{
+  "id": "residential-pkr0320x3-l12",
+  "family": "residential",
+  "footprint": 3,
+  "levels": [1, 2],
+  "views": [0],
+  "symmetric": false,
+  "variants": ["default", "abandoned"],
+  "authors": ["Rmax500", "Fabio Gonella"],
+  "license": "Artistic-2.0",
+  "aiAssisted": false,
+  "source": "https://github.com/simutrans/pak128",
+  "density": 2
+}
