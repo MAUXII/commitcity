@@ -130,27 +130,51 @@ export function envelope(
   mode: "min" | "max" = "min",
 ): Float64Array {
   const v = values;
-  const s = mode === "min" ? step : -step;
-  const better = mode === "min" ? (a: number, b: number) => a < b : (a: number, b: number) => a > b;
-  for (let y = 0; y < height; y++) {
-    const row = y * width;
-    for (let x = 1; x < width; x++) {
-      const c = v[row + x - 1]! + s;
-      if (better(c, v[row + x]!)) v[row + x] = c;
+  // One sweep per direction. Min and max are written out apart so the inner
+  // loops compare directly: this runs over the whole map for every city.
+  if (mode === "min") {
+    for (let y = 0; y < height; y++) {
+      const row = y * width;
+      for (let x = 1; x < width; x++) {
+        const c = v[row + x - 1]! + step;
+        if (c < v[row + x]!) v[row + x] = c;
+      }
+      for (let x = width - 2; x >= 0; x--) {
+        const c = v[row + x + 1]! + step;
+        if (c < v[row + x]!) v[row + x] = c;
+      }
     }
-    for (let x = width - 2; x >= 0; x--) {
-      const c = v[row + x + 1]! + s;
-      if (better(c, v[row + x]!)) v[row + x] = c;
+    for (let x = 0; x < width; x++) {
+      for (let y = 1; y < height; y++) {
+        const c = v[(y - 1) * width + x]! + step;
+        if (c < v[y * width + x]!) v[y * width + x] = c;
+      }
+      for (let y = height - 2; y >= 0; y--) {
+        const c = v[(y + 1) * width + x]! + step;
+        if (c < v[y * width + x]!) v[y * width + x] = c;
+      }
     }
-  }
-  for (let x = 0; x < width; x++) {
-    for (let y = 1; y < height; y++) {
-      const c = v[(y - 1) * width + x]! + s;
-      if (better(c, v[y * width + x]!)) v[y * width + x] = c;
+  } else {
+    for (let y = 0; y < height; y++) {
+      const row = y * width;
+      for (let x = 1; x < width; x++) {
+        const c = v[row + x - 1]! - step;
+        if (c > v[row + x]!) v[row + x] = c;
+      }
+      for (let x = width - 2; x >= 0; x--) {
+        const c = v[row + x + 1]! - step;
+        if (c > v[row + x]!) v[row + x] = c;
+      }
     }
-    for (let y = height - 2; y >= 0; y--) {
-      const c = v[(y + 1) * width + x]! + s;
-      if (better(c, v[y * width + x]!)) v[y * width + x] = c;
+    for (let x = 0; x < width; x++) {
+      for (let y = 1; y < height; y++) {
+        const c = v[(y - 1) * width + x]! - step;
+        if (c > v[y * width + x]!) v[y * width + x] = c;
+      }
+      for (let y = height - 2; y >= 0; y--) {
+        const c = v[(y + 1) * width + x]! - step;
+        if (c > v[y * width + x]!) v[y * width + x] = c;
+      }
     }
   }
   return v;

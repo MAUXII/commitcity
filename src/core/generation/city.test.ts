@@ -360,7 +360,7 @@ describe("generateCity", () => {
       times.push(performance.now() - start);
     }
     times.sort((a, b) => a - b);
-    expect(times[2]).toBeLessThan(50);
+    expect(times[2], `runs: ${times.map((t) => t.toFixed(1)).join(", ")} ms`).toBeLessThan(50);
   });
 
   it("changes only a minority of buildings when a manifest is added", () => {
