@@ -4,5 +4,5 @@ One record per visual milestone, following [VISUAL_QA.md](../VISUAL_QA.md): the 
 
 | Milestone | Rounds | Verdict |
 |---|---|---|
-| [04.0.1 Road and infrastructure art](04.0.1.md) | 3 | Approved with warnings |
+| [04.0.1 Road and infrastructure art](04.0.1.md) | 4 | Approved with warnings |
 | [04.1 Organic city growth](04.1.md) | 3 | Approved with warnings |

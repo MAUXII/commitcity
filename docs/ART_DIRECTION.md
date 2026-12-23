@@ -190,17 +190,17 @@ Every family mixes several colour schemes (wall, roof and glass ramps from the p
 ## 10. Ground, roads, and vegetation
 
 - **Ground tiles**: grass, dirt, pavement (current scope). Water is auto-tiled like roads, with 16 shapes from a 4-bit neighbor mask: a sand shore on sides without water, ripples on open water. Each with 2–4 random variants to avoid repetition. **Guideline.**
-- **Roads**: five categories, each a set auto-tiled with a 4-bit neighbor mask (16 shapes: straight, corner, T-junction, crossing, dead end, isolated), all from one family: Simutrans pak128 roads by Fabio Gonella, the artist of the pak128 bridge, halved to density 2 (64 × 32). They are colour-graded at import (`ROAD_GRADES` in `scripts/import/infrastructure.ts`): each pixel keeps its offset from its material's mean, and the means move to neutral, slightly cool greys, so the imported texture survives. **Rule** (Milestone 04.0.1, December 2026).
+- **Roads**: five categories, each a set auto-tiled with a 4-bit neighbor mask (16 shapes: straight, corner, T-junction, crossing, dead end, isolated), all from one family: Simutrans pak128 roads by Fabio Gonella, the artist of the pak128 bridge, halved to density 2 (64 × 32). They are colour-graded at import (`ROAD_GRADES` in `scripts/import/infrastructure.ts`): each pixel keeps its offset from its material's mean, and the means move to neutral, slightly cool greys, so the imported texture survives. Every paved category gets the same asphalt, `#62666a`, with its grain evened out (luma standard deviation 8): the owner rejected surfaces that change tone where categories meet. Categories differ by sidewalks and markings only. **Rule** (Milestone 04.0.1, December 2026).
 
   | Category | Look | Where |
   |---|---|---|
   | `street` | Asphalt `#62666a`, light cobbled sidewalks `#a8a9a3`, thin centre line, zebra crossings at junctions | Beside buildings in the core and midtown |
-  | `residential` | Lighter asphalt `#75797c`, lighter sidewalks `#b4b5ae`, no markings | Beside other buildings and in villages |
-  | `avenue` | Darkest asphalt `#595e63`, bright edge and centre lines `#dedcd0`, no sidewalks | The first road out of town |
-  | `rural` | Asphalt `#6b6e71`, dashed centre line, grass up to the edge (overlay) | The second road out of town, and town roads with no buildings |
+  | `residential` | The same asphalt, lighter sidewalks `#b4b5ae`, no markings | Beside other buildings and in villages |
+  | `avenue` | The same asphalt, bright edge and centre lines `#dedcd0`, no sidewalks | The first road out of town |
+  | `rural` | The same asphalt, dashed centre line, grass up to the edge (overlay) | The second road out of town, and town roads with no buildings |
   | `track` | Dirt, the pak128 colours | The third road out of town |
 
-  Sidewalks end where the buildings do, and a road keeps one category between junctions. A junction takes the category of the most important road that meets it, so the main road runs on through it. Avenue and rural junctions are square: pak128 cuts their corners into an octagon edged with paint, which read as a patch stuck on the road, so the importer fills the tile with asphalt and draws a closed side as the straight road does (`squareJunctions`). Neighbouring categories stay close in tone; markings, not a jump in brightness, carry the hierarchy. Paved roads stay readable at zoom 1 without overpowering buildings: asphalt is darker than sidewalks, sidewalks lighter than lot paving.
+  Sidewalks end where the buildings do, and a road keeps one category between junctions. A junction takes the category of the most important road that meets it, so the main road runs on through it. Avenue and rural junctions are square: pak128 cuts their corners into an octagon edged with paint, which read as a patch stuck on the road, so the importer fills the tile with asphalt and draws a closed side as the straight road does (`squareJunctions`). Paved roads stay readable at zoom 1 without overpowering buildings: asphalt is darker than sidewalks, sidewalks lighter than lot paving.
 - **Vegetation**: trees and bushes on 1×1 tiles, several species and sizes; they may slightly overlap neighboring tiles visually but never the footprint of a building. **Guideline.**
 - **Props**: fountains (3 sizes), benches (two directions and a pair) and lamps (single, double, garden) stand on 1×1 tiles in parks, like vegetation. Fences and small signs later. **Guideline.**
 
@@ -392,6 +392,8 @@ Menus, panels, buttons and cursors share the city's palette and hard pixels, in 
 | Rejected: code-drawn roads with dark purple asphalt and saturated yellow lines (04.0) | Rejected December 2026 |
 | Rejected: pak128 roads in their original warm brown (read as dirt at a distance) | Rejected December 2026 (visual review 04.0.1 round 1) |
 | Rejected: OpenGFX urban roads (darker, high-contrast dashes, less detail than the pak128 buildings; tested in game) | Rejected December 2026 |
+| One asphalt for every paved category; hierarchy from sidewalks and markings | Confirmed by the owner (December 2026) |
+| Rejected: a different asphalt tone per road category (visible seams at junctions) | Rejected by the owner, December 2026 |
 | Rejected: tall retaining walls around whole blocks and ponds; grass banks instead, walls only between hard surfaces | Rejected December 2026 |
 | Lights overlay for night | Proposal (later) |
 
