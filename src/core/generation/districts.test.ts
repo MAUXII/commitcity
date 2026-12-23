@@ -63,6 +63,11 @@ describe("neighbourhoods", () => {
     expect(styleOf({ id: "brick-pkr0139-l3", family: "brick" })).toBe("historic");
   });
 
+  it("retires a lot version on a dark slab but keeps its original", () => {
+    expect(styleOf({ id: "industrial-pki0120x3-l2", family: "industrial" })).toBe("retired");
+    expect(styleOf({ id: "industrial-pki0120-l2", family: "industrial" })).toBe("works");
+  });
+
   it("never chooses a retired drawing while a relaxed request finds another", () => {
     const retired = {
       ...PLACEHOLDER_MANIFESTS[0]!,

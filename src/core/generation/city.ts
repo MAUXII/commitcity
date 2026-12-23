@@ -77,7 +77,11 @@ const DESIGN_RADIUS = 8;
 const MODEL_RADIUS = 5;
 /** Look-alike drawings (districts.ts) are not repeated within this many tiles. */
 const LOOKALIKE_RADIUS = 6;
-/** A town of this many buildings or fewer repeats no model while another fits. */
+/**
+ * The first this many buildings (a small town, or the oldest part of a city) repeat
+ * no model while another fits. Counted in placement order, not by city size, so a
+ * town that grows past it keeps its buildings.
+ */
 const SMALL_TOWN = 40;
 /**
  * A big building (3 × 3 or 4 × 4) is a landmark of the skyline: its model is not
@@ -279,7 +283,7 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
         b.origin.y - (p.origin.y + f),
         p.origin.y - (b.origin.y + b.footprint),
       );
-    const modelRadius = f >= 3 || parts.length <= SMALL_TOWN ? LANDMARK_RADIUS : MODEL_RADIUS;
+    const modelRadius = f >= 3 || i < SMALL_TOWN ? LANDMARK_RADIUS : MODEL_RADIUS;
     const reach = Math.max(DESIGN_RADIUS, modelRadius, LOOKALIKE_RADIUS);
     const designs = new Map<string, number>();
     const models = new Map<string, number>();

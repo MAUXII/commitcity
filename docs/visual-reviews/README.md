@@ -6,3 +6,4 @@ One record per visual milestone, following [VISUAL_QA.md](../VISUAL_QA.md): the 
 |---|---|---|
 | [04.0.1 Road and infrastructure art](04.0.1.md) | 4 | Approved with warnings |
 | [04.1 Organic city growth](04.1.md) | 3 | Approved with warnings |
+| [04.2 Architecture and neighbourhoods](04.2.md) | 2 | Approved with warnings |

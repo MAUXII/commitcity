@@ -136,6 +136,12 @@ const RETIRED = new Set([
   // Vivid green and blue facades that outshout every street they stand on.
   "pki0633", "pki0645", "pki0529", "pkc0060", "pkc0160",
 ]);
+/**
+ * 3 × 3 lot versions whose import sampled a near-black lot from the building's own
+ * shadow (04.2 review round 2): the building stands on a dark slab. The 2 × 2
+ * originals stay in use.
+ */
+const RETIRED_LOTS = new Set(["pki0120x3", "pkc0840x3"]);
 /** Heavy industry (cooling towers, power stations, tank farms, gasholders, silos). */
 // prettier-ignore
 const HEAVY = new Set([
@@ -210,7 +216,12 @@ export function styleOf(manifest: Pick<BuildingManifest, "id" | "family">): Styl
   let style: Style = FAMILY_STYLE[manifest.family];
   const hd = HD_STYLES.find(([prefix]) => model.startsWith(prefix));
   if (hd) style = hd[1];
-  else if (RETIRED.has(model) || manifest.family === "village") style = "retired";
+  else if (
+    RETIRED.has(model) ||
+    RETIRED_LOTS.has(manifest.id.split("-")[1] ?? "") ||
+    manifest.family === "village"
+  )
+    style = "retired";
   else if (HEAVY.has(model)) style = "heavy";
   else if (LANDMARKS.has(model)) style = "landmark";
   else if (manifest.family === "residential") {
