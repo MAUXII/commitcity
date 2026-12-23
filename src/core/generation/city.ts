@@ -54,6 +54,14 @@ import {
 
 /** How far, in tiles, a building gives the street beside it sidewalks. */
 const BUILT_REACH = 2;
+/** Which road a junction belongs to when roads of different kinds meet there. */
+const ROAD_RANK: Record<RoadKind, number> = {
+  track: 0,
+  rural: 1,
+  residential: 2,
+  street: 3,
+  avenue: 4,
+};
 /** About one building in eight keeps a one-tile garden beside it. */
 const GAP_CHANCE = 8;
 /** Drawings are not repeated within this many tiles, models not right next door. */
@@ -414,8 +422,29 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
       if (degree(x + dx, y + dy) <= 2) queue.push({ x: x + dx, y: y + dy });
     }
   }
+  // A junction belongs to its most important road, so a main road runs on
+  // through it and the side roads change look where they leave it.
+  const kindOf = (x: number, y: number) => roadKinds.get(key(x, y)) ?? "rural";
+  // Junctions side by side settle together; a kind only ever rises, so this ends.
+  const junctions = roads.filter((r) => degree(r.x, r.y) >= 3);
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const r of junctions) {
+      const own = kindOf(r.x, r.y);
+      let best = own;
+      for (const [dx, dy] of steps) {
+        if (!roadAt.has(key(r.x + dx, r.y + dy))) continue;
+        const k = kindOf(r.x + dx, r.y + dy);
+        if (ROAD_RANK[k] > ROAD_RANK[best]) best = k;
+      }
+      if (best !== own) {
+        roadKinds.set(key(r.x, r.y), best);
+        changed = true;
+      }
+    }
+  }
   for (const r of roads) {
-    const kind = roadKinds.get(key(r.x, r.y)) ?? "rural";
+    const kind = kindOf(r.x, r.y);
     if (kind !== "street") r.kind = kind;
   }
 

@@ -200,7 +200,7 @@ Every family mixes several colour schemes (wall, roof and glass ramps from the p
   | `rural` | Asphalt `#717477`, dashed centre line, grass up to the edge (overlay) | The second road out of town, and town roads with no buildings |
   | `track` | Dirt, the pak128 colours | The third road out of town |
 
-  Sidewalks end where the buildings do, and a road keeps one category between junctions. Paved roads stay readable at zoom 1 without overpowering buildings: asphalt is darker than sidewalks, sidewalks lighter than lot paving.
+  Sidewalks end where the buildings do, and a road keeps one category between junctions. A junction takes the category of the most important road that meets it, so the main road runs on through it. Paved roads stay readable at zoom 1 without overpowering buildings: asphalt is darker than sidewalks, sidewalks lighter than lot paving.
 - **Vegetation**: trees and bushes on 1×1 tiles, several species and sizes; they may slightly overlap neighboring tiles visually but never the footprint of a building. **Guideline.**
 - **Props**: fountains (3 sizes), benches (two directions and a pair) and lamps (single, double, garden) stand on 1×1 tiles in parks, like vegetation. Fences and small signs later. **Guideline.**
 

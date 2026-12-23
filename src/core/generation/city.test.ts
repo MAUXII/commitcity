@@ -391,6 +391,33 @@ describe("generateCity", () => {
     );
   });
 
+  it("gives each junction to the most important road that meets it", () => {
+    const rank = { track: 0, rural: 1, residential: 2, street: 3, avenue: 4 };
+    let junctions = 0;
+    for (const owner of ["demo0", "demo1", "demo7", "large-dev"])
+      for (const n of [5, 8, 80]) {
+        const input = { ...FIXTURES.large!, owner, repos: FIXTURES.large!.repos.slice(0, n) };
+        const model = generateCity(input, PLACEHOLDER_CATALOG);
+        const kindAt = new Map(model.roads.map((r) => [`${r.x},${r.y}`, r.kind ?? "street"]));
+        for (const r of model.roads) {
+          const around = [
+            [1, 0],
+            [0, 1],
+            [-1, 0],
+            [0, -1],
+          ].flatMap(([dx, dy]) => kindAt.get(`${r.x + dx!},${r.y + dy!}`) ?? []);
+          if (around.length < 3) continue;
+          junctions++;
+          const own = rank[r.kind ?? "street"];
+          expect(
+            around.every((k) => rank[k] <= own),
+            `${owner} ${n} at ${r.x},${r.y}`,
+          ).toBe(true);
+        }
+      }
+    expect(junctions).toBeGreaterThan(20);
+  });
+
   it("builds an empty city for an account with no repositories", () => {
     const model = generateCity({ ...FIXTURES.tiny!, repos: [] }, PLACEHOLDER_CATALOG);
     expect(model.buildings).toEqual([]);
