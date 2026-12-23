@@ -119,7 +119,9 @@ const LANDMARKS = new Set([
 ]);
 /**
  * Drawings no longer chosen: the saturated white-and-red clock tower that stood
- * as the landmark of town after town (04.1 review).
+ * as the landmark of town after town (04.1 review). The code-drawn `village`
+ * family (cabins, barns, windmills) is retired as a whole: its density and
+ * outlines do not match the rest of the city.
  */
 const RETIRED = new Set(["pkrmaxclocktower"]);
 
@@ -168,7 +170,7 @@ export function styleOf(manifest: Pick<BuildingManifest, "id" | "family">): Styl
   let style: Style = FAMILY_STYLE[manifest.family];
   const hd = HD_STYLES.find(([prefix]) => model.startsWith(prefix));
   if (hd) style = hd[1];
-  else if (RETIRED.has(model)) style = "retired";
+  else if (RETIRED.has(model) || manifest.family === "village") style = "retired";
   else if (LANDMARKS.has(model)) style = "landmark";
   else if (manifest.family === "residential") {
     if (COTTAGES.has(model)) style = "cottage";
