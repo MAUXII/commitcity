@@ -76,7 +76,17 @@ export interface RoadTile {
 }
 
 export type GroundKind =
-  "grass" | "meadow" | "forest" | "dirt" | "pavement" | "water" | "field" | "rocks" | "sand";
+  | "grass"
+  /** A mown back garden (yards.ts), a shade brighter than the grass round it. */
+  | "lawn"
+  | "meadow"
+  | "forest"
+  | "dirt"
+  | "pavement"
+  | "water"
+  | "field"
+  | "rocks"
+  | "sand";
 
 /**
  * What a water tile belongs to, stored as its ground `variant` (the index here):

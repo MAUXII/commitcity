@@ -6,13 +6,14 @@ import {
   WATER_SHAPE_COUNT,
 } from "../../src/core/assets";
 import { COLORS, CREDITS, Canvas, type Hex, eachDiamondPixel, noise, writeFolder } from "./kit";
-import { type HdPart, hbox, hcyl, hsphere, renderHd } from "./hd";
+import { type HdPart, hbox, hcyl, hpyramid, hsphere, renderHd } from "./hd";
 import { type Material, box, cylinder, dome, render } from "./solids";
 
 const W = 32;
 const H = 16;
 
-type GroundArt = "grass" | "meadow" | "forest" | "dirt" | "sand" | "field" | "rocks" | "pavement";
+type GroundArt =
+  "grass" | "lawn" | "meadow" | "forest" | "dirt" | "sand" | "field" | "rocks" | "pavement";
 
 /** Paving slabs: joints on the 2:1 grid repeat every half tile, so they line up across tiles. */
 function pavement(variant: number): Canvas {
@@ -38,6 +39,8 @@ const W2 = W * D;
 const H2 = H * D;
 
 type Rgb = readonly [number, number, number];
+const unhex = (h: Hex): Rgb =>
+  [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16)) as unknown as Rgb;
 const hex = ([r, g, b]: Rgb): Hex =>
   [r, g, b]
     .map((v) =>
@@ -56,6 +59,7 @@ const scale = (a: Rgb, f: number): Rgb => [a[0] * f, a[1] * f, a[2] * f];
 /** Bright, clean land tones, matched to the pak128 buildings' grass. */
 const LAND = {
   grass: [104, 148, 50],
+  lawn: [112, 160, 54],
   meadow: [108, 150, 52],
   sand: [212, 196, 148],
   stone: [
@@ -127,7 +131,14 @@ function land(kind: GroundArt, variant: number): Canvas {
   const seed = `land:${kind}:${variant}`;
   const n = (...p: (string | number)[]) => noise(seed, ...p);
   if (kind === "grass") lawn(c, seed, LAND.grass, 14);
-  else if (kind === "meadow") {
+  else if (kind === "lawn") {
+    // A mown garden lawn: a shade brighter than grass, with faint mowing stripes
+    // along the tile's x axis that run on from tile to tile.
+    lawn(c, seed, LAND.lawn, 4);
+    eachDiamondPixel(W2, (x, y) => {
+      if (Math.floor((x + 2 * y) / 16) % 2) c.set(x, y, hex(scale(unhex(c.get(x, y)!), 0.95)));
+    });
+  } else if (kind === "meadow") {
     lawn(c, seed, LAND.meadow, 18);
     // Wild flowers: one bright petal over a dark stem.
     const petals: Rgb[] = [
@@ -436,6 +447,34 @@ function boundary(kind: string, variant: number): Canvas {
   return trimmed(renderHd(parts, { tiles: 1, density: D, samples: 2, height: 8 }));
 }
 
+/**
+ * A garden patio (04.2.1): a round of paving stones behind a house with a small
+ * table under a parasol, in one of three parasol colours. Round, so it reads
+ * the same in every view.
+ */
+function patio(variant: number): Canvas {
+  const stone = ({ p }: { p: readonly [number, number, number] }): Rgb => {
+    const n = noise("patio", Math.floor(p[0] / 2.2), Math.floor(p[1] / 2.2));
+    return scale([176, 168, 152], 0.9 + n * 0.16);
+  };
+  const cloth: Rgb = (
+    [
+      [226, 222, 210],
+      [196, 72, 60],
+      [70, 110, 160],
+    ] as const
+  )[variant % 3]!;
+  const parts: HdPart[] = [
+    { solid: hcyl(8, 8, 6.2, 0, 0.35), paint: stone, noShadow: true },
+    { solid: hcyl(8, 8, 1.8, 2.2, 2.6), paint: () => [236, 232, 224] },
+    { solid: hcyl(8, 8, 0.3, 0.35, 6.4), paint: () => [90, 80, 70] },
+    { solid: hpyramid(4.6, 4.6, 11.4, 11.4, 6.2, 1.6), paint: () => cloth },
+    { solid: hbox(10.4, 7.3, 0.35, 11.6, 8.7, 1.6), paint: () => [120, 84, 56] },
+    { solid: hbox(4.4, 7.3, 0.35, 5.6, 8.7, 1.6), paint: () => [120, 84, 56] },
+  ];
+  return trimmed(renderHd(parts, { tiles: 1, density: D, samples: 2, height: 8 }));
+}
+
 const STONE: Material = { ramp: ["625565", "7f708a", "9babb2", "c7dcd0"] };
 const POOL: Material = { ramp: ["323353", "4d65b4", "4d9be6", "8fd3ff"] };
 const WOOD: Material = { ramp: ["45293f", "6e2727", "9e4539", "cd683d"] };
@@ -522,6 +561,7 @@ const root = "assets";
 // they meet cleanly.
 for (const kind of [
   "grass",
+  "lawn",
   "meadow",
   "forest",
   "dirt",
@@ -559,6 +599,7 @@ for (const kind of [
   "fence",
   "garden-hedge",
   "garden-wall",
+  "patio",
   "fountain",
   "bench",
   "lamp",
@@ -566,7 +607,7 @@ for (const kind of [
   const files: Record<string, Canvas> = {};
   const low = kind === "flowers" || kind === "weeds" || kind === "reeds";
   const divides = kind === "fence" || kind === "garden-hedge" || kind === "garden-wall";
-  const dense = low || kind === "hedge" || divides;
+  const dense = low || kind === "hedge" || divides || kind === "patio";
   for (let v = 0; v < DECORATION_VARIANT_COUNT; v++)
     files[`variant-${v}.png`] = low
       ? lowPlants(kind, v)
@@ -574,7 +615,9 @@ for (const kind of [
         ? hedge(v)
         : divides
           ? boundary(kind, v)
-          : prop(kind, v);
+          : kind === "patio"
+            ? patio(v)
+            : prop(kind, v);
   writeFolder({
     dir: join(root, "vegetation", kind),
     manifest: { id: kind, kind: "vegetation", ...CREDITS, ...(dense ? { density: D } : {}) },

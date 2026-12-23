@@ -47,7 +47,7 @@ import { DECK, LEVEL, STREET_GRADE, envelope, levelsFor } from "./levels";
 import { roadsFor } from "./routes";
 import { farmsteads, tilesUnder } from "./farms";
 import { growthFor } from "./growth";
-import { type YardHouse, yardsOf } from "./yards";
+import { type DividerKind, type YardHouse, yardsOf } from "./yards";
 import {
   GROUND_MARGIN,
   connectRoads,
@@ -75,6 +75,18 @@ const ROAD_RANK: Record<RoadKind, number> = {
   residential: 2,
   street: 3,
   avenue: 4,
+};
+/**
+ * What divides back gardens in each kind of neighbourhood (04.2.1): hedges and
+ * fences round houses, brick walls in the older, denser streets.
+ */
+const DIVIDERS: Partial<Record<Character, readonly DividerKind[]>> = {
+  garden: ["garden-hedge", "fence", "garden-hedge"],
+  estate: ["fence", "garden-hedge"],
+  hamlet: ["fence", "garden-hedge"],
+  terraces: ["garden-wall", "garden-hedge"],
+  oldtown: ["garden-wall", "garden-hedge"],
+  market: ["garden-wall", "fence"],
 };
 /** About one building in eight keeps a one-tile garden beside it. */
 const GAP_CHANCE = 8;
@@ -723,14 +735,22 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
   // paved, like the dense core of a city builder, while the suburbs keep their
   // gardens and groves. A block still filling up keeps its empty part green.
   const downtown = new Set<number>();
+  const manifestById = new Map(catalog.buildings.map((m) => [m.id, m]));
   buildings.forEach((b, i) => {
     const space = byIndex.get(placements[i]!.blockIndex)!;
     // Both sides of the main street belong to downtown; satellites have none.
     const g = growth.at(space.index);
     if (radius < 0 || g.nucleus !== 0) return;
     if (radius === 0 ? space.index > MAIN_STREET_BLOCK : zoneAt(space.index) !== "core") return;
-    for (let dx = -PAVED_REACH; dx < b.footprint + PAVED_REACH; dx++)
-      for (let dy = -PAVED_REACH; dy < b.footprint + PAVED_REACH; dy++) {
+    // A small town's main street paves only round its shops and public
+    // buildings, a step out; its houses keep their gardens (04.2.1).
+    const reach = radius === 0 ? 1 : PAVED_REACH;
+    if (radius === 0) {
+      const m = manifestById.get(b.manifestId);
+      if (m && hasGarden(m)) return;
+    }
+    for (let dx = -reach; dx < b.footprint + reach; dx++)
+      for (let dy = -reach; dy < b.footprint + reach; dy++) {
         const x = b.origin.x + dx;
         const y = b.origin.y + dy;
         if (space.inside(x, y)) downtown.add(key(x, y));
@@ -739,9 +759,10 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
 
   // Back gardens (04.2.1): each house owns the land behind it toward the middle
   // of its block, divided from its neighbours by fences, hedges and low walls.
-  const manifestById = new Map(catalog.buildings.map((m) => [m.id, m]));
   const yards = new Set<number>();
   const dividers: Decoration[] = [];
+  const lawns = new Set<number>();
+  const patios = new Set<number>();
   const housesIn = new Map<number, YardHouse[]>();
   buildings.forEach((b, i) => {
     const m = manifestById.get(b.manifestId);
@@ -758,7 +779,19 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
       const k = key(x, y);
       return !blocked.has(k) && !inPark.has(k) && !downtown.has(k) && !kinds.has(k);
     };
-    const plot = yardsOf(owner, space.rect, houses, open);
+    const character = districts.get(space.index)?.character ?? (village ? "hamlet" : "garden");
+    const plot = yardsOf(owner, space.rect, houses, open, DIVIDERS[character]);
+    for (const k of plot.yards.keys()) lawns.add(k);
+    for (const t of plot.patios) {
+      patios.add(key(t.x, t.y));
+      dividers.push({
+        x: t.x,
+        y: t.y,
+        kind: "patio",
+        variant: hash53(`${owner}:patio:${t.x},${t.y}`) % 3,
+        repoId: "yard",
+      });
+    }
     // Every open tile of a block with houses is garden land, whoever owns it, so
     // its plants stay put when a new house redraws the boundaries.
     for (let x = space.rect.x; x < space.rect.x + space.rect.w; x++)
@@ -774,6 +807,8 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
         repoId: "yard",
       });
   }
+
+  for (const k of lawns) kinds.set(k, "lawn");
 
   // The countryside grows wilder away from anything built: woods close in at the
   // edge, with a shaded floor under them, and lighter meadows in the open grass.
@@ -935,7 +970,7 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
   for (let y = bounds.minY; y <= bounds.maxY; y++) {
     for (let x = bounds.minX; x <= bounds.maxX; x++) {
       const k = key(x, y);
-      if (blocked.has(k) || inPark.has(k) || kinds.get(k) === "water") continue;
+      if (blocked.has(k) || inPark.has(k) || patios.has(k) || kinds.get(k) === "water") continue;
       const yard = yards.has(k) && !gardens.has(k);
       const garden = gardens.has(k) || yard;
       if (downtown.has(k) && kinds.get(k) !== "dirt") {

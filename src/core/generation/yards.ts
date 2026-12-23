@@ -38,8 +38,13 @@ export interface BlockArea {
 
 /** A garden reaches at most this far past the middle of its block into an empty half. */
 const PAST_MIDDLE = 3;
-/** A garden is at most this many tiles deep, so a block still filling up keeps open land. */
-const DEPTH = 4;
+/**
+ * How deep a garden is, by the house's footprint: two tiles behind a cottage,
+ * three behind a house, four behind a big one, so a block still filling up
+ * keeps open land and a garden stays in proportion to its house.
+ */
+const DEPTH: Record<number, number> = { 1: 2, 2: 3 };
+const depthOf = (size: number) => DEPTH[size] ?? 4;
 /** Leftover tiles beside gardens join the nearest one within this many steps. */
 const SIDE_REACH = 2;
 
@@ -61,7 +66,8 @@ export function yardsOf(
   block: BlockArea,
   houses: readonly YardHouse[],
   open: (x: number, y: number) => boolean,
-): { yards: Map<number, number>; dividers: Divider[] } {
+  kinds: readonly DividerKind[] = ["garden-hedge", "fence", "garden-wall"],
+): { yards: Map<number, number>; dividers: Divider[]; patios: { x: number; y: number }[] } {
   const yards = new Map<number, number>();
   const inside = (x: number, y: number) =>
     x >= block.x && x < block.x + block.w && y >= block.y && y < block.y + block.h;
@@ -84,7 +90,7 @@ export function yardsOf(
         const past = (px: number, py: number) =>
           bx !== 0 ? (px + 0.5 - midX) * bx : (py + 0.5 - midY) * by;
         // A lane continues the house's own garden; it does not jump over another's.
-        for (let depth = 0; depth < DEPTH && inside(x, y) && open(x, y); depth++) {
+        for (let depth = 0; depth < depthOf(h.size) && inside(x, y) && open(x, y); depth++) {
           const owned = yards.get(tileKey(x, y));
           if (owned !== undefined && owned !== i) break;
           if (owned === undefined) {
@@ -122,15 +128,14 @@ export function yardsOf(
     for (const [k, n] of add) yards.set(k, n);
   }
 
-  // A divider wherever two gardens meet, or a garden meets open land.
+  // A divider wherever two gardens meet, or a garden meets open land: each
+  // house keeps one kind all round its garden (the older house's between two),
+  // so a boundary runs on in one material instead of changing every few tiles.
   const dividers: Divider[] = [];
-  const kindOf = (a: number, b: number): DividerKind | null => {
-    const roll =
-      hash53(`${owner}:divider:${block.x},${block.y}:${Math.min(a, b)}:${Math.max(a, b)}`) % 20;
-    // A garden is closed off from open land too, so it reads as a garden.
-    if (a < 0 || b < 0) return roll < 12 ? "garden-hedge" : roll < 17 ? "fence" : "garden-wall";
-    return roll < 2 ? null : roll < 9 ? "garden-hedge" : roll < 16 ? "fence" : "garden-wall";
-  };
+  const material = houses.map(
+    (h) => kinds[hash53(`${owner}:divider:${h.x},${h.y}`) % kinds.length]!,
+  );
+  const kindOf = (a: number, b: number) => material[a < 0 ? b : b < 0 ? a : Math.min(a, b)]!;
   for (let y = block.y; y < block.y + block.h; y++)
     for (let x = block.x; x < block.x + block.w; x++) {
       if (!inside(x, y) || !open(x, y)) continue;
@@ -141,9 +146,19 @@ export function yardsOf(
         if (!inside(nx, ny) || !open(nx, ny)) continue;
         const b = yards.get(tileKey(nx, ny)) ?? -1;
         if (a === b) continue;
-        const kind = kindOf(a, b);
-        if (kind) dividers.push({ x, y, edge, kind });
+        dividers.push({ x, y, edge, kind: kindOf(a, b) });
       }
     }
-  return { yards, dividers };
+  // A paved patio behind the middle of each house's back wall, where its garden
+  // begins: the house opens onto its garden.
+  const patios: { x: number; y: number }[] = [];
+  houses.forEach((h, i) => {
+    if (h.size < 2) return;
+    const [fx, fy] = STEP[h.facing];
+    const mid = Math.floor(h.size / 2);
+    const x = fx === 0 ? h.x + mid : fx > 0 ? h.x - 1 : h.x + h.size;
+    const y = fy === 0 ? h.y + mid : fy > 0 ? h.y - 1 : h.y + h.size;
+    if (yards.get(tileKey(x, y)) === i) patios.push({ x, y });
+  });
+  return { yards, dividers, patios };
 }

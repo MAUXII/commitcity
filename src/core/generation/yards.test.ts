@@ -30,19 +30,30 @@ describe("yardsOf", () => {
     expect(yards.get(tileKey(5, 2))).toBe(2);
   });
 
-  it("divides neighbouring gardens along their shared edges only", () => {
+  it("divides gardens from each other and from open land, one material per house", () => {
     const taken = under(front);
     const open = (x: number, y: number) => !taken.has(tileKey(x, y));
     const { yards, dividers } = yardsOf("o", block, front, open);
+    const kinds = new Map<number, Set<string>>();
     for (const d of dividers) {
       const n = d.edge === 0 ? tileKey(d.x + 1, d.y) : tileKey(d.x, d.y + 1);
       const a = yards.get(tileKey(d.x, d.y));
       const b = yards.get(n);
-      expect(a).not.toBeUndefined();
-      expect(b).not.toBeUndefined();
+      expect(a ?? b).not.toBeUndefined();
       expect(a).not.toBe(b);
+      const owner = a === undefined ? b! : b === undefined ? a : Math.min(a, b);
+      kinds.set(owner, (kinds.get(owner) ?? new Set()).add(d.kind));
     }
     expect(dividers.length).toBeGreaterThan(0);
+    for (const k of kinds.values()) expect(k.size).toBe(1);
+  });
+
+  it("keeps a garden in proportion to its house", () => {
+    const small = [{ x: 0, y: 5, size: 1, facing: 1 as const }];
+    const taken = under(small);
+    const { yards } = yardsOf("o", block, small, (x, y) => !taken.has(tileKey(x, y)));
+    // Two tiles deep behind a one-tile cottage.
+    expect([...yards.keys()].sort()).toEqual([tileKey(0, 3), tileKey(0, 4)].sort());
   });
 
   it("is deterministic", () => {
