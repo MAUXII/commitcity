@@ -370,7 +370,9 @@ describe("generateCity", () => {
     times.sort((a, b) => a - b);
     const { minX, minY, maxX, maxY } = model.bounds;
     const tiles = (maxX - minX + 1) * (maxY - minY + 1);
-    expect(times[2]).toBeLessThan((50 * tiles) / 10_464);
+    expect(times[2], `runs: ${times.map((t) => t.toFixed(1)).join(", ")} ms`).toBeLessThan(
+      (50 * tiles) / 10_464,
+    );
   });
 
   it("changes only a minority of buildings when a manifest is added", () => {
