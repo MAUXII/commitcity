@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { PLACEHOLDER_MANIFESTS, createCatalog } from "@/core/assets";
-import { characterOf, districtLook, levelCap, modelName, styleMisfit, styleOf } from "./districts";
+import {
+  characterOf,
+  districtLook,
+  industryAxis,
+  landUseOf,
+  levelCap,
+  modelName,
+  styleMisfit,
+  styleOf,
+} from "./districts";
 import { chooseManifest } from "./buildings";
 
 const traits = {
@@ -84,5 +93,46 @@ describe("neighbourhoods", () => {
       (m) => styleMisfit("hamlet", m),
     );
     expect(m.id).toBe(other.id);
+  });
+
+  it("keeps industry in a strip along one road out, heavy plant in its middle, away from satellites", () => {
+    const east = { x: 1, y: 0 };
+    expect(landUseOf(east, { x: 1, y: 0 }, 0)).toBeUndefined();
+    expect(landUseOf(east, { x: 2, y: 0 }, 0)).toBe("buffer");
+    expect(landUseOf(east, { x: 3, y: 1 }, 0)).toBe("industry");
+    expect(landUseOf(east, { x: 4, y: 0 }, 0)).toBe("industry");
+    expect(landUseOf(east, { x: 6, y: 0 }, 0)).toBe("heavy");
+    expect(landUseOf(east, { x: 6, y: 2 }, 0)).toBe("buffer");
+    expect(landUseOf(east, { x: 6, y: 4 }, 0)).toBeUndefined();
+    expect(landUseOf(east, { x: -6, y: 0 }, 0)).toBeUndefined();
+    // A satellite village keeps houses, and the estate stops short of it.
+    expect(landUseOf(east, { x: 6, y: 0 }, 1)).toBeUndefined();
+    expect(landUseOf(east, { x: 6, y: 0 }, 0, [{ x: 8, y: 1 }])).toBeUndefined();
+    expect(characterOf("demo0", 0, { x: 6, y: 0 }, "suburb", false, "heavy")).toBe("works");
+    expect(characterOf("demo0", 0, { x: 6, y: 2 }, "suburb", false, "buffer")).toBe("market");
+  });
+
+  it("follows a country road out of town, not the avenue or a road to a satellite", () => {
+    const line = (dx: number, dy: number, kind: string) =>
+      Array.from({ length: 30 }, (_, i) => ({ x: dx * (i + 10), y: dy * (i + 10), kind }));
+    const tiles = [...line(1, 0, "avenue"), ...line(-1, 0, "rural"), ...line(0, 1, "rural")];
+    const roads = {
+      tiles,
+      kindAt: (x: number, y: number) => tiles.find((t) => t.x === x && t.y === y)?.kind,
+    };
+    const axis = industryAxis("demo0", { x: 0, y: 0 }, [{ x: 0, y: 5 }], roads)!;
+    expect(Math.round(axis.x)).toBe(-1);
+    expect(Math.round(axis.y)).toBe(0);
+  });
+
+  it("never allows heavy plant outside the heart of the estate", () => {
+    const heavy = {
+      ...PLACEHOLDER_MANIFESTS[0]!,
+      id: "industrial-pki0630x3-l2",
+      family: "industrial" as const,
+    };
+    expect(styleOf(heavy)).toBe("heavy");
+    expect(styleMisfit("works", heavy, false)).toBeGreaterThanOrEqual(1000);
+    expect(styleMisfit("works", heavy, true)).toBeLessThan(1000);
   });
 });

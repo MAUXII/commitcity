@@ -22,7 +22,7 @@ export type Character =
   | "market"
   /** Midtown: brick terraces, town houses and flats. */
   | "terraces"
-  /** Midtown or suburbs: workshops, yards and works. */
+  /** The industrial estate (`landUseOf`): workshops, yards and works. */
   | "works"
   /** Suburbs: traditional detached houses and villas. */
   | "garden"
@@ -31,12 +31,115 @@ export type Character =
   /** A village, a small satellite or a town of a few blocks: cottages and houses. */
   | "hamlet";
 
-/** Characters a neighbourhood of each zone takes, in turn across the city. */
+/**
+ * Characters a neighbourhood of each zone takes, in turn across the city. Works
+ * are not among them: industry has its own estate (`landUseOf`).
+ */
 const CHARACTERS: Record<Zone, readonly Character[]> = {
   core: ["business", "oldtown"],
-  midtown: ["market", "terraces", "works"],
-  suburb: ["garden", "estate", "garden", "works"],
+  midtown: ["market", "terraces"],
+  suburb: ["garden", "estate"],
 };
+
+/**
+ * Land set aside from homes: the industrial estate (light industry, with heavy
+ * plant only deep inside it) and the buffer of shops and low offices around it.
+ */
+export type LandUse = "industry" | "heavy" | "buffer";
+
+/** Blocks from the centre, along the estate's axis, where the industrial estate begins. */
+const INDUSTRY_FROM = 3;
+/** Blocks from the centre, along the axis, where heavy plant may stand. */
+const HEAVY_FROM = 5;
+/** Half-widths across the axis, in blocks: heavy plant, the estate, its buffer. */
+const HEAVY_HALF = 0.6;
+const INDUSTRY_HALF = 1.6;
+const BUFFER_HALF = 2.6;
+/** Blocks (Chebyshev) kept free of industry round a satellite village's founding block. */
+const SATELLITE_CLEAR = 3;
+
+/** Road tiles this far from the centre (Manhattan) tell which way a road leaves town. */
+const AXIS_NEAR = 12;
+const AXIS_FAR = 40;
+/** Fewest road tiles in a direction for industry to follow it out. */
+const AXIS_TILES = 6;
+
+/**
+ * The direction the industrial estate grows in: one of the roads out of town,
+ * binned into eight compass directions, picked by the owner's hash, a country
+ * road before the main avenue (the avenue is the town's front door). A unit
+ * vector in tile (and block) space, or undefined for a town with no road out.
+ */
+export function industryAxis(
+  owner: string,
+  centre: { x: number; y: number },
+  satellites: readonly BlockPosition[],
+  roads: {
+    tiles: readonly { x: number; y: number }[];
+    kindAt(x: number, y: number): string | undefined;
+  },
+): { x: number; y: number } | undefined {
+  const bins = new Map<number, { tiles: number; avenue: boolean }>();
+  for (const t of roads.tiles) {
+    const dx = t.x - centre.x;
+    const dy = t.y - centre.y;
+    const d = Math.abs(dx) + Math.abs(dy);
+    if (d < AXIS_NEAR || d > AXIS_FAR) continue;
+    const bin = (Math.round((Math.atan2(dy, dx) / Math.PI) * 4) + 8) % 8;
+    const b = bins.get(bin) ?? { tiles: 0, avenue: false };
+    b.tiles++;
+    if (roads.kindAt(t.x, t.y) === "avenue") b.avenue = true;
+    bins.set(bin, b);
+  }
+  // Not towards a satellite village: industry should not grow into it.
+  const towards = new Set(
+    satellites.map((b) => (Math.round((Math.atan2(b.y, b.x) / Math.PI) * 4) + 8) % 8),
+  );
+  const near = (bin: number) =>
+    [...towards].some((t) => Math.min((bin - t + 8) % 8, (t - bin + 8) % 8) <= 1);
+  const candidates = [...bins.entries()].filter(([bin, b]) => b.tiles >= AXIS_TILES && !near(bin));
+  if (candidates.length === 0) return undefined;
+  const country = candidates.filter(([, b]) => !b.avenue);
+  const pool = (country.length > 0 ? country : candidates)
+    .map(([bin]) => bin)
+    .sort((a, b) => a - b);
+  const bin = pool[hash53(`${owner}:industry`) % pool.length]!;
+  const a = (bin * Math.PI) / 4;
+  return { x: Math.cos(a), y: Math.sin(a) };
+}
+
+/**
+ * The town's land-use plan (04.2.1): industry takes a strip of the town about
+ * three blocks wide along one road out (`axis`, a unit vector in block space),
+ * from INDUSTRY_FROM blocks out; heavy plant only on its middle line from
+ * HEAVY_FROM out, so a cooling tower stands two blocks or more from any house;
+ * a block of shops and low offices lines each side and its town end as a buffer. Satellites have
+ * no industry. A pure function of the block, so land is set aside before it is
+ * built and a block keeps its use as the town grows. The estate keeps clear of the
+ * satellite villages.
+ */
+export function landUseOf(
+  axis: { x: number; y: number } | undefined,
+  block: BlockPosition,
+  nucleus: number,
+  satellites: readonly BlockPosition[] = [],
+): LandUse | undefined {
+  if (!axis || nucleus !== 0) return undefined;
+  if (
+    satellites.some(
+      (s) => Math.max(Math.abs(s.x - block.x), Math.abs(s.y - block.y)) <= SATELLITE_CLEAR,
+    )
+  )
+    return undefined;
+  const along = block.x * axis.x + block.y * axis.y;
+  const across = Math.abs(block.x * axis.y - block.y * axis.x);
+  if (along < INDUSTRY_FROM - 1) return undefined;
+  if (along < INDUSTRY_FROM) return across <= BUFFER_HALF ? "buffer" : undefined;
+  if (across <= HEAVY_HALF && along >= HEAVY_FROM) return "heavy";
+  if (across <= INDUSTRY_HALF) return "industry";
+  if (across <= BUFFER_HALF) return "buffer";
+  return undefined;
+}
 
 /** Blocks per side of a neighbourhood. */
 const NEIGHBOURHOOD = 3;
@@ -52,8 +155,11 @@ export function characterOf(
   block: BlockPosition,
   zone: Zone,
   hamlet: boolean,
+  use?: LandUse,
 ): Character {
   if (hamlet) return "hamlet";
+  if (use === "industry" || use === "heavy") return "works";
+  if (use === "buffer") return "market";
   const h = hash53(`${owner}:district:${nucleus}`);
   const cx = Math.floor((block.x + (h % NEIGHBOURHOOD)) / NEIGHBOURHOOD);
   const cy = Math.floor((block.y + (Math.floor(h / 7) % NEIGHBOURHOOD)) / NEIGHBOURHOOD);
@@ -244,7 +350,7 @@ const PREFER: Record<Character, readonly Style[]> = {
   oldtown: ["historic", "shop", "flats", "terrace", "civic", "landmark", "office"],
   market: ["shop", "flats", "terrace", "office", "historic", "civic"],
   terraces: ["terrace", "flats", "historic", "shop", "civic"],
-  works: ["works", "heavy", "flats", "terrace", "shop", "modernhouse"],
+  works: ["works", "heavy", "shop", "flats", "terrace"],
   garden: ["house", "villa", "cottage", "civic", "modernhouse"],
   estate: ["modernhouse", "house", "cottage", "flats"],
   hamlet: ["cottage", "house", "villa", "civic"],
@@ -253,14 +359,18 @@ const PREFER: Record<Character, readonly Style[]> = {
 /**
  * How badly a drawing fits a neighbourhood: 0 for its first style, a little
  * more for each later one, a lot for a style it does not list or for heavy
- * industry in a block capped below three storeys (`cap`, next to houses). Retired
+ * industry outside the heart of the industrial estate (`heavy` false). Retired
  * drawings come last of all.
  */
-export function styleMisfit(character: Character, manifest: BuildingManifest, cap = 3): number {
+export function styleMisfit(
+  character: Character,
+  manifest: BuildingManifest,
+  heavy = false,
+): number {
   const style = styleOf(manifest);
   if (style === "retired") return REJECTED;
-  // Heavy industry only where nothing lower stands next door.
-  if (style === "heavy" && cap < 3) return 1000;
+  // Heavy plant only deep in the industrial estate, far from homes.
+  if (style === "heavy" && !heavy) return 1000;
   const i = PREFER[character].indexOf(style);
   return i === -1 ? 1000 : i * 2;
 }
@@ -307,9 +417,10 @@ export function districtLook(
       if (f >= 2 && f <= 3 && civic && roll % 6 === 0) return look("civic", level);
       return look("brick", level);
     case "works":
+      // Workshops, sheds and yards; now and then an office or a corner shop.
       if (family === "industrial") return look("industrial", level);
-      if (f >= 2 && roll % 2 === 0) return look("industrial", Math.min(level, 2));
-      return look("brick", Math.min(level, 2));
+      if (roll % 5 === 0) return look("brick", Math.min(level, 2));
+      return look("industrial", Math.min(level, 2));
     case "garden":
       if (f === 4 && civic && roll % 3 === 0) return look("civic", level);
       return look("residential", Math.min(level, 2));

@@ -28,6 +28,8 @@ import { sortRepos } from "./order";
 import {
   type Character,
   characterOf,
+  industryAxis,
+  landUseOf,
   districtLook,
   levelCap,
   lookalikeOf,
@@ -236,7 +238,10 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
   // Neighbourhoods (districts.ts): each block takes the character of its
   // neighbourhood, and a block beside a lower zone steps its buildings down. A
   // village, a small satellite and a town of a couple of blocks are hamlets.
-  const districts = new Map<number, { character: Character; cap: number }>();
+  const districts = new Map<number, { character: Character; cap: number; heavy: boolean }>();
+  const axis = village
+    ? undefined
+    : industryAxis(owner, terrain.centre, growth.satellites, highways);
   {
     const built = [...zones.keys()];
     const at = new Map<string, Zone>();
@@ -258,9 +263,11 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
         }
       const size = sizes.get(g.nucleus)!;
       const hamlet = village || (g.nucleus === 0 ? size < TOWN_BLOCKS : size < SATELLITE_DISTRICT);
+      const use = landUseOf(axis, g.block, g.nucleus, growth.satellites);
       districts.set(k, {
-        character: characterOf(owner, g.nucleus, g.block, zone, hamlet),
+        character: characterOf(owner, g.nucleus, g.block, zone, hamlet, use),
         cap: levelCap(zone, lowest),
+        heavy: use === "heavy",
       });
     }
   }
@@ -311,6 +318,7 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
     const district = districts.get(p.blockIndex) ?? {
       character: village ? "hamlet" : "garden",
       cap: 2,
+      heavy: false,
     };
     const look = districtLook(
       traits,
@@ -326,7 +334,7 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
       p,
       catalog,
       (m) =>
-        styleMisfit(district.character, m, district.cap) +
+        styleMisfit(district.character, m, district.heavy) +
         (civicModels.has(modelName(m.id)) ? 500 : 0) +
         penalty(m.id),
       wing,
