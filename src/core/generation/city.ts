@@ -104,6 +104,8 @@ const MODEL_RADIUS = 8;
  */
 const ROW_RADIUS = 12;
 const ROW_REPEAT = 12;
+/** Twentieths of the houses with room for one that get a patio set. */
+const PATIO_SHARE = 7;
 /** Look-alike drawings (districts.ts) are not repeated within this many tiles. */
 const LOOKALIKE_RADIUS = 6;
 /**
@@ -782,13 +784,17 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
     const character = districts.get(space.index)?.character ?? (village ? "hamlet" : "garden");
     const plot = yardsOf(owner, space.rect, houses, open, DIVIDERS[character]);
     for (const k of plot.yards.keys()) lawns.add(k);
+    // About one house in three has a patio set: a parasol behind every house
+    // reads as a rule, not as households (04.2.1 review round 2).
     for (const t of plot.patios) {
+      const roll = hash53(`${owner}:patio:${t.x},${t.y}`);
+      if (roll % 20 >= PATIO_SHARE) continue;
       patios.add(key(t.x, t.y));
       dividers.push({
         x: t.x,
         y: t.y,
         kind: "patio",
-        variant: hash53(`${owner}:patio:${t.x},${t.y}`) % 3,
+        variant: Math.floor(roll / 20) % 3,
         repoId: "yard",
       });
     }
