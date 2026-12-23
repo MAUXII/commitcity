@@ -1,25 +1,23 @@
 import type { Facing, Footprint } from "@/core/model";
 import type { BlockRect, StreetGrid } from "./grid";
-import { blockAt } from "./spiral";
+import { type BlockPosition, blockAt } from "./spiral";
 
-/** Spiral index of the block across the main street from the center block. */
-export const MAIN_STREET_BLOCK = (() => {
-  for (let k = 1; ; k++) {
-    const b = blockAt(k);
-    if (b.x === 0 && b.y === 1) return k;
-  }
-})();
+/**
+ * Index, in the growth order, of the block across the main street from the
+ * center block: the growth order (growth.ts) always starts with these two.
+ */
+export const MAIN_STREET_BLOCK = 1;
 
 // Buildings stand side by side along the streets, like a city builder
 // (ARCHITECTURE.md §6.3). Each block is walked around its edge, and a building
 // takes the first free spot along a road where its footprint fits. Blocks are
-// opened in spiral order, so the oldest repositories form the center.
+// opened in growth order (growth.ts), so the oldest repositories form the center.
 
 /** Where one building stands. */
 export interface Placement {
   origin: { x: number; y: number };
   facing: Facing;
-  /** Spiral index of its block. */
+  /** Index of its block in the growth order. */
   blockIndex: number;
 }
 
@@ -133,19 +131,20 @@ export class BlockSpace {
  * Places footprints in order. The first buildings line both sides of the main
  * street, the road between the center block and the block in front of it,
  * taking turns from one side to the other like houses in a village. After that,
- * each building goes to the first block, in spiral order, with room for it;
+ * each building goes to the first block, in growth order, with room for it;
  * `skip` marks blocks kept free (parks).
  */
 export function packBuildings(
   grid: StreetGrid,
   items: readonly { footprint: Footprint; gap: boolean }[],
   skip: (blockIndex: number) => boolean,
+  positionOf: (blockIndex: number) => BlockPosition = testOrder,
 ): { placements: Placement[]; blocks: BlockSpace[] } {
   const blocks: BlockSpace[] = [];
   const open = (index: number) => {
     while (blocks.length <= index) {
       const k = blocks.length;
-      blocks.push(new BlockSpace(grid.rect(blockAt(k)), k));
+      blocks.push(new BlockSpace(grid.rect(positionOf(k)), k));
     }
     return blocks[index]!;
   };
@@ -178,4 +177,12 @@ export function packBuildings(
     }
   });
   return { placements, blocks };
+}
+
+/** The spiral with the main street's block moved to index 1, for tests without terrain. */
+function testOrder(k: number): BlockPosition {
+  if (k === 1) return { x: 0, y: 1 };
+  if (k === 0) return { x: 0, y: 0 };
+  const spiralMain = 6; // blockAt(6) is (0, 1)
+  return blockAt(k <= spiralMain ? k - 1 : k);
 }

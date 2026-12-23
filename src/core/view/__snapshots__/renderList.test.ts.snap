@@ -203,9 +203,8 @@ exports[`buildRenderList > matches the stored render list of the tiny city in al
     ],
     "orientation": 0,
     "roadShapes": [
-      "road/avenue/1",
-      "road/avenue/5",
       "road/residential/5",
+      "road/rural/1",
       "road/rural/4",
       "road/rural/5",
     ],
@@ -411,10 +410,9 @@ exports[`buildRenderList > matches the stored render list of the tiny city in al
     ],
     "orientation": 1,
     "roadShapes": [
-      "road/avenue/10",
-      "road/avenue/2",
       "road/residential/10",
       "road/rural/10",
+      "road/rural/2",
       "road/rural/8",
     ],
   },
@@ -619,10 +617,9 @@ exports[`buildRenderList > matches the stored render list of the tiny city in al
     ],
     "orientation": 2,
     "roadShapes": [
-      "road/avenue/4",
-      "road/avenue/5",
       "road/residential/5",
       "road/rural/1",
+      "road/rural/4",
       "road/rural/5",
     ],
   },
@@ -827,11 +824,10 @@ exports[`buildRenderList > matches the stored render list of the tiny city in al
     ],
     "orientation": 3,
     "roadShapes": [
-      "road/avenue/10",
-      "road/avenue/8",
       "road/residential/10",
       "road/rural/10",
       "road/rural/2",
+      "road/rural/8",
     ],
   },
 ]

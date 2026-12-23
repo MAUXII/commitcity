@@ -24,7 +24,7 @@ const roll = (key: string, n: number) => hash53(key) % n;
 
 /**
  * Roughly one block in ten is a park, never one of the first four or the main
- * street, and never two within five blocks of each other in the spiral.
+ * street, and never two within five blocks of each other in growth order.
  */
 export function isParkBlock(owner: string, blockIndex: number): boolean {
   const candidate = (k: number) =>

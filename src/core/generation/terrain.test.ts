@@ -7,6 +7,7 @@ import { generateOutskirts } from "./outskirts";
 import { BUILD_HEIGHT, BUILD_SLOPE, GRADE, gradedHeight, terrainFor } from "./terrain";
 import { LEVEL, TERRACE_RELIEF, levelsFor } from "./levels";
 import { StreetGrid } from "./grid";
+import { roadsFor } from "./routes";
 
 const owners = ["demo0", "demo1", "demo2", "demo3", "demo4", "demo6", "demo7"];
 
@@ -91,11 +92,12 @@ describe("a growing city", () => {
   it("keeps its water, land and hills where they are", () => {
     for (const owner of ["demo0", "demo3", "demo6"]) {
       const big = generateCity(grown(owner, 100), PLACEHOLDER_CATALOG);
-      // Tiles near anything the large city built may be cleared or graded.
-      const near = new Set<string>();
-      const built = [
-        ...big.roads,
-        ...big.buildings.flatMap((b) => {
+      // Tiles near anything a city built may be cleared or graded: the large
+      // city's buildings, streets and terraced lots, and the stretches of road
+      // out of town the small one still had where the large one grew over them.
+      const builtBy = (c: CityModel) => [
+        ...c.roads,
+        ...c.buildings.flatMap((b) => {
           const tiles = [];
           for (let dx = 0; dx < b.footprint; dx++)
             for (let dy = 0; dy < b.footprint; dy++)
@@ -103,12 +105,22 @@ describe("a growing city", () => {
           return tiles;
         }),
       ];
-      for (const t of built)
-        for (let dx = -8; dx <= 8; dx++)
-          for (let dy = -8; dy <= 8; dy++) near.add(`${t.x + dx},${t.y + dy}`);
+      const nearTo = (built: { x: number; y: number }[]) => {
+        const near = new Set<string>();
+        for (const t of built)
+          for (let dx = -8; dx <= 8; dx++)
+            for (let dy = -8; dy <= 8; dy++) near.add(`${t.x + dx},${t.y + dy}`);
+        return near;
+      };
       const reference = land(owner, big);
       for (const count of [5, 25]) {
-        const small = land(owner, generateCity(grown(owner, count), PLACEHOLDER_CATALOG));
+        const smallCity = generateCity(grown(owner, count), PLACEHOLDER_CATALOG);
+        const small = land(owner, smallCity);
+        const t = terrainFor(owner);
+        const lots = big.ground.filter(
+          (g) => g.kind !== "water" && (g.h ?? 0) > t.height(g.x, g.y),
+        );
+        const near = nearTo([...builtBy(big), ...lots, ...smallCity.roads]);
         let compared = 0;
         for (const [key, tile] of small) {
           const other = reference.get(key);
@@ -146,7 +158,7 @@ describe("a growing city", () => {
     }
   });
 
-  it("keeps its buildings, their levels and nearly all its streets as it grows", () => {
+  it("keeps its buildings, their levels and all its streets as it grows", () => {
     for (const owner of ["demo0", "demo3", "demo6"]) {
       const cities = [25, 60, 120].map((n) => generateCity(grown(owner, n), PLACEHOLDER_CATALOG));
       for (let i = 0; i + 1 < cities.length; i++) {
@@ -161,9 +173,13 @@ describe("a growing city", () => {
           const at = `${b.origin.x},${b.origin.y}`;
           expect(hb.get(at)).toBe(hs.get(at));
         }
+        // Every street stays; only stretches of a road out of town give way,
+        // where the town has grown over them and its own streets take over.
         const roads = new Set(big.roads.map((r) => `${r.x},${r.y}`));
-        const kept = small.roads.filter((r) => roads.has(`${r.x},${r.y}`)).length;
-        expect(kept / small.roads.length).toBeGreaterThan(0.85);
+        const outward = roadsFor(terrainFor(owner));
+        const lost = small.roads.filter((r) => !roads.has(`${r.x},${r.y}`));
+        expect(lost.filter((r) => !outward.has(r.x, r.y))).toEqual([]);
+        expect(lost.length / small.roads.length).toBeLessThan(0.2);
       }
     }
   });
