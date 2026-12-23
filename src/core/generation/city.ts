@@ -30,6 +30,7 @@ import {
   characterOf,
   districtLook,
   levelCap,
+  lookalikeOf,
   modelName,
   styleMisfit,
 } from "./districts";
@@ -73,7 +74,11 @@ const ROAD_RANK: Record<RoadKind, number> = {
 const GAP_CHANCE = 8;
 /** Drawings are not repeated within this many tiles, models not right next door. */
 const DESIGN_RADIUS = 8;
-const MODEL_RADIUS = 3;
+const MODEL_RADIUS = 5;
+/** Look-alike drawings (districts.ts) are not repeated within this many tiles. */
+const LOOKALIKE_RADIUS = 6;
+/** A town of this many buildings or fewer repeats no model while another fits. */
+const SMALL_TOWN = 40;
 /**
  * A big building (3 × 3 or 4 × 4) is a landmark of the skyline: its model is not
  * repeated within this many tiles while any other model fits.
@@ -261,7 +266,7 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
 
   // Buildings in placement order, each steering away from its neighbours' drawings.
   const buildings: Building[] = [];
-  const looks: { design: string; model: string }[] = [];
+  const looks: { design: string; model: string; family: string }[] = [];
   parts.forEach(({ id, traits, wing }, i) => {
     const p = placements[i]!;
     const f = traits.footprint;
@@ -274,23 +279,29 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
         b.origin.y - (p.origin.y + f),
         p.origin.y - (b.origin.y + b.footprint),
       );
-    const modelRadius = f >= 3 ? LANDMARK_RADIUS : MODEL_RADIUS;
-    const reach = Math.max(DESIGN_RADIUS, modelRadius);
+    const modelRadius = f >= 3 || parts.length <= SMALL_TOWN ? LANDMARK_RADIUS : MODEL_RADIUS;
+    const reach = Math.max(DESIGN_RADIUS, modelRadius, LOOKALIKE_RADIUS);
     const designs = new Map<string, number>();
     const models = new Map<string, number>();
+    const families = new Map<string, number>();
     for (const [j, b] of buildings.entries()) {
       const g = gap(b);
       if (g >= reach) continue;
-      const { design, model } = looks[j]!;
+      const { design, model, family } = looks[j]!;
       if (g < DESIGN_RADIUS) designs.set(design, Math.min(g, designs.get(design) ?? g));
       if (g < modelRadius) models.set(model, Math.min(g, models.get(model) ?? g));
+      if (g < LOOKALIKE_RADIUS) families.set(family, Math.min(g, families.get(family) ?? g));
     }
-    // The closer a repeat, the worse: the same drawing counts double the same model.
+    // The closer a repeat, the worse: the same drawing counts double the same
+    // model, and a look-alike of a neighbour counts like a model.
     const penalty = (id: string) => {
       const d = designs.get(designOf(id));
       const m = models.get(modelOf(id));
+      const l = families.get(lookalikeOf(id));
       return (
-        (d === undefined ? 0 : 2 * (DESIGN_RADIUS - d)) + (m === undefined ? 0 : modelRadius - m)
+        (d === undefined ? 0 : 2 * (DESIGN_RADIUS - d)) +
+        (m === undefined ? 0 : modelRadius - m) +
+        (l === undefined ? 0 : LOOKALIKE_RADIUS - l)
       );
     };
     const district = districts.get(p.blockIndex) ?? {
@@ -311,7 +322,7 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
       p,
       catalog,
       (m) =>
-        styleMisfit(district.character, m) +
+        styleMisfit(district.character, m, district.cap) +
         (civicModels.has(modelName(m.id)) ? 500 : 0) +
         penalty(m.id),
       wing,
@@ -322,7 +333,11 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
       civicCount++;
     }
     buildings.push(building);
-    looks.push({ design: designOf(building.manifestId), model: modelOf(building.manifestId) });
+    looks.push({
+      design: designOf(building.manifestId),
+      model: modelOf(building.manifestId),
+      family: lookalikeOf(building.manifestId),
+    });
   });
 
   // A full block is closed by roads all round. A block still filling up only has

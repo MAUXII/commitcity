@@ -78,6 +78,8 @@ export type Style =
   | "cottage"
   | "modernhouse"
   | "civic"
+  /** Cooling towers, tank farms, power stations: works quarters away from houses. */
+  | "heavy"
   /** A unique, exotic landmark: the business or old-town core only. */
   | "landmark"
   /** Kept in the catalogue but never chosen while anything else fits. */
@@ -123,7 +125,45 @@ const LANDMARKS = new Set([
  * family (cabins, barns, windmills) is retired as a whole: its density and
  * outlines do not match the rest of the city.
  */
-const RETIRED = new Set(["pkrmaxclocktower"]);
+// prettier-ignore
+const RETIRED = new Set([
+  "pkrmaxclocktower",
+  // 04.2 review round 1: a white sign bubble baked into the sprite; a facade of statues.
+  "pkc0621", "pkblock6r0224c0621r0832c1015", "pkc0918",
+  // Off-style houses: a flat pink box on a near-black lot, dark lots, saturated red
+  // or orange roofs, a stark white-and-blue box, a dark gothic tower house.
+  "pkr0115", "pkr0314", "pkr0213", "pkr0214", "pkr0113", "pkr0518", "pkr0224",
+  // Vivid green and blue facades that outshout every street they stand on.
+  "pki0633", "pki0645", "pki0529", "pkc0060", "pkc0160",
+]);
+/** Heavy industry (cooling towers, power stations, tank farms, gasholders, silos). */
+// prettier-ignore
+const HEAVY = new Set([
+  "pki0630", "pki0659", "pki0136", "pki0513", "pki0515", "pki0518", "pki0527",
+  "pki0519", "pki0525", "pki0526", "pki0625", "pki0607", "pki0608", "pki0704",
+]);
+/**
+ * Drawings that read as the same building at a glance: one artist's series of
+ * facades, or code-drawn variants a, b, c of one model. Repeats of a family
+ * nearby are avoided like repeats of a model.
+ */
+const LOOKALIKES: readonly (readonly string[])[] = [
+  ["pkr0131", "pkr0133", "pkr0134", "pkr0135", "pkr0137", "pkr0138", "pkr0139", "pkr0145", "pkr0146", "pkr0149"],
+  ["pkr0127", "pkr0227", "pkr0327", "pkr0219"],
+  ["pkr0525", "pkr0527", "pkr0528", "pkr0619", "pkr0622", "pkr0129"],
+  ["pkr0631", "pkr0632"],
+  ["pkr0717", "pkr0718"],
+  ["pkr0834", "pkr0836"],
+  ["pkr0720", "pkr0723", "pkr0724"],
+  ["pkr0014", "pkr0020"],
+]; // prettier-ignore
+const LOOKALIKE = new Map(LOOKALIKES.flatMap((g) => g.map((m) => [m, g[0]!] as const)));
+
+/** The family of look-alike drawings a drawing belongs to. */
+export function lookalikeOf(manifestId: string): string {
+  const model = modelName(manifestId);
+  return LOOKALIKE.get(model) ?? (model.startsWith("hd") ? model.replace(/[a-d]$/, "") : model);
+}
 
 /** "civic-pkstpeterx3-l23" → "pkstpeter": a drawing and its larger lot are one model. */
 export function modelName(manifestId: string): string {
@@ -171,6 +211,7 @@ export function styleOf(manifest: Pick<BuildingManifest, "id" | "family">): Styl
   const hd = HD_STYLES.find(([prefix]) => model.startsWith(prefix));
   if (hd) style = hd[1];
   else if (RETIRED.has(model) || manifest.family === "village") style = "retired";
+  else if (HEAVY.has(model)) style = "heavy";
   else if (LANDMARKS.has(model)) style = "landmark";
   else if (manifest.family === "residential") {
     if (COTTAGES.has(model)) style = "cottage";
@@ -181,26 +222,34 @@ export function styleOf(manifest: Pick<BuildingManifest, "id" | "family">): Styl
   return style;
 }
 
-/** Styles each character prefers, best first. */
+/**
+ * Styles each character prefers, best first. The later ones are compatible
+ * neighbours (flats in an old town, a shop among terraces): each step costs
+ * a little, less than a look-alike next door, so a quarter keeps its main
+ * style for most buildings and mixes in the others instead of repeating itself.
+ */
 const PREFER: Record<Character, readonly Style[]> = {
-  business: ["office", "flats", "shop", "civic", "landmark"],
-  oldtown: ["historic", "shop", "terrace", "civic", "landmark"],
+  business: ["office", "flats", "shop", "landmark", "civic", "historic"],
+  oldtown: ["historic", "shop", "flats", "terrace", "civic", "landmark", "office"],
   market: ["shop", "flats", "terrace", "office", "historic", "civic"],
-  terraces: ["terrace", "flats", "historic", "civic"],
-  works: ["works", "flats", "terrace", "modernhouse"],
-  garden: ["house", "villa", "cottage", "civic"],
-  estate: ["modernhouse", "house", "flats"],
-  hamlet: ["cottage", "house", "civic"],
+  terraces: ["terrace", "flats", "historic", "shop", "civic"],
+  works: ["works", "heavy", "flats", "terrace", "shop", "modernhouse"],
+  garden: ["house", "villa", "cottage", "civic", "modernhouse"],
+  estate: ["modernhouse", "house", "cottage", "flats"],
+  hamlet: ["cottage", "house", "villa", "civic"],
 };
 
 /**
  * How badly a drawing fits a neighbourhood: 0 for its first style, a little
- * more for each later one, a lot for a style it does not list. Retired
+ * more for each later one, a lot for a style it does not list or for heavy
+ * industry in a block capped below three storeys (`cap`, next to houses). Retired
  * drawings come last of all.
  */
-export function styleMisfit(character: Character, manifest: BuildingManifest): number {
+export function styleMisfit(character: Character, manifest: BuildingManifest, cap = 3): number {
   const style = styleOf(manifest);
   if (style === "retired") return REJECTED;
+  // Heavy industry only where nothing lower stands next door.
+  if (style === "heavy" && cap < 3) return 1000;
   const i = PREFER[character].indexOf(style);
   return i === -1 ? 1000 : i * 2;
 }
@@ -228,6 +277,9 @@ export function districtLook(
   const tall = f >= 2 ? Math.max(level, 2) : level;
   switch (character) {
     case "business":
+      // Now and then a signature building on the skyline, while the city has room
+      // for another public building.
+      if (f >= 2 && civic && roll % 6 === 0) return look("civic", 3);
       if (f === 1 && family !== "modern") return look("brick", tall);
       return look("modern", tall);
     case "oldtown":

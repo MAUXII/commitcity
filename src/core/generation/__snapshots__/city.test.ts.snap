@@ -59,7 +59,7 @@ exports[`generateCity > is deterministic and matches its snapshot (large) 1`] = 
     "R_large-dev_205 placeholder-modern-2 @1,1 level 1 facing 0",
     "R_large-dev_239 placeholder-modern-2 @1,-1 level 2 facing 0 abandoned",
     "R_large-dev_240 placeholder-brick-1 @2,3 level 1 facing 1",
-    "R_large-dev_318 placeholder-modern-2 @1,-3 level 2 facing 0",
+    "R_large-dev_318 placeholder-civic-2 @1,-3 level 2 facing 0",
     "R_large-dev_085 placeholder-brick-1 @2,-4 level 1 facing 0",
     "R_large-dev_284 placeholder-brick-1 @-3,-4 level 1 facing 3 annex",
     "R_large-dev_215 placeholder-brick-1 @-2,-4 level 1 facing 3",
@@ -480,7 +480,7 @@ exports[`generateCity > is deterministic and matches its snapshot (large) 1`] = 
     "ground": 16320,
     "roads": 1032,
   },
-  "digest": "163a6940d0d8c3",
+  "digest": "93daaa1cea5be",
   "generatorVersion": 22,
 }
 `;
