@@ -38,6 +38,8 @@ export interface BlockArea {
 
 /** A garden reaches at most this far past the middle of its block into an empty half. */
 const PAST_MIDDLE = 3;
+/** A garden is at most this many tiles deep, so a block still filling up keeps open land. */
+const DEPTH = 4;
 /** Leftover tiles beside gardens join the nearest one within this many steps. */
 const SIDE_REACH = 2;
 
@@ -82,7 +84,7 @@ export function yardsOf(
         const past = (px: number, py: number) =>
           bx !== 0 ? (px + 0.5 - midX) * bx : (py + 0.5 - midY) * by;
         // A lane continues the house's own garden; it does not jump over another's.
-        while (inside(x, y) && open(x, y)) {
+        for (let depth = 0; depth < DEPTH && inside(x, y) && open(x, y); depth++) {
           const owned = yards.get(tileKey(x, y));
           if (owned !== undefined && owned !== i) break;
           if (owned === undefined) {
@@ -97,33 +99,36 @@ export function yardsOf(
   grow(0);
   grow(PAST_MIDDLE);
 
-  // Leftover strips beside gardens (between two houses, at a corner) join the
+  // Leftover strips between gardens (between two houses, at a corner) join the
   // garden next to them, in rings, so a garden never takes a far-off patch.
   for (let ring = 0; ring < SIDE_REACH; ring++) {
     const add: [number, number][] = [];
     for (let y = block.y; y < block.y + block.h; y++)
       for (let x = block.x; x < block.x + block.w; x++) {
         if (!free(x, y)) continue;
+        // Only tiles held between gardens (two or more sides): a tile past the
+        // end of one garden stays open land.
+        let first: number | undefined;
+        let sides = 0;
         for (const [dx, dy] of [STEP[3], STEP[2], STEP[0], STEP[1]]) {
           const n = yards.get(tileKey(x + dx, y + dy));
-          if (n !== undefined) {
-            add.push([tileKey(x, y), n]);
-            break;
-          }
+          if (n === undefined) continue;
+          first ??= n;
+          sides++;
         }
+        if (first !== undefined && sides >= 2) add.push([tileKey(x, y), first]);
       }
     if (!add.length) break;
     for (const [k, n] of add) yards.set(k, n);
   }
 
-  // A divider wherever two gardens meet.
+  // A divider wherever two gardens meet, or a garden meets open land.
   const dividers: Divider[] = [];
   const kindOf = (a: number, b: number): DividerKind | null => {
     const roll =
       hash53(`${owner}:divider:${block.x},${block.y}:${Math.min(a, b)}:${Math.max(a, b)}`) % 20;
-    // Where a garden meets the shared green it stays open: a lone run of fence
-    // in a lawn reads as a stray piece, not as a boundary.
-    if (a < 0 || b < 0) return null;
+    // A garden is closed off from open land too, so it reads as a garden.
+    if (a < 0 || b < 0) return roll < 12 ? "garden-hedge" : roll < 17 ? "fence" : "garden-wall";
     return roll < 2 ? null : roll < 9 ? "garden-hedge" : roll < 16 ? "fence" : "garden-wall";
   };
   for (let y = block.y; y < block.y + block.h; y++)
