@@ -37,20 +37,25 @@ export const ROADS: Record<string, string> = {
   track: "road_030",
 };
 
+/** The one asphalt every paved road is graded to, and how much its texture varies (luma standard deviation). */
+const ASPHALT = "62666a";
+const ASPHALT_GRAIN = 8;
+
 /**
  * The colours each paved road is graded to. pak128's asphalt is a warm brown
  * that reads as dirt beside CommitCity's buildings, and its sidewalks are as
  * dark as the asphalt, so junctions blur at a distance. Grading keeps the
  * texture (each pixel's offset from its material's mean) and moves the means
- * to neutral, slightly cool greys: darker asphalt, lighter sidewalks, off-white
- * markings. The categories differ in tone so they read apart without labels.
- * Dirt tracks keep their own colours.
+ * to neutral, slightly cool greys: asphalt, lighter sidewalks, off-white
+ * markings. Every paved road has the same asphalt, with its grain evened out,
+ * so a road changing category does not change surface; sidewalks and markings
+ * tell the categories apart. Dirt tracks keep their own colours.
  */
 export const ROAD_GRADES: Record<string, RoadGrade> = {
-  street: { asphalt: "62666a", sidewalk: "a8a9a3", marking: "d1cfc2" },
-  residential: { asphalt: "75797c", sidewalk: "b4b5ae", marking: "d1cfc2" },
-  rural: { asphalt: "6b6e71", marking: "c9c7bb" },
-  avenue: { asphalt: "595e63", marking: "dedcd0" },
+  street: { asphalt: ASPHALT, sidewalk: "a8a9a3", marking: "d1cfc2" },
+  residential: { asphalt: ASPHALT, sidewalk: "b4b5ae", marking: "d1cfc2" },
+  rural: { asphalt: ASPHALT, marking: "c9c7bb" },
+  avenue: { asphalt: ASPHALT, marking: "dedcd0" },
 };
 
 export interface RoadGrade {
@@ -72,10 +77,10 @@ const luma = (r: number, g: number, b: number) => 0.299 * r + 0.587 * g + 0.114 
 
 /** Grades a road's 16 images together (see ROAD_GRADES); a material without a target stays asphalt. */
 export function gradeRoad(images: Img[], grade: RoadGrade): Img[] {
-  const sums: Record<Material, [number, number]> = {
-    asphalt: [0, 0],
-    sidewalk: [0, 0],
-    marking: [0, 0],
+  const sums: Record<Material, [number, number, number]> = {
+    asphalt: [0, 0, 0],
+    sidewalk: [0, 0, 0],
+    marking: [0, 0, 0],
   };
   const pick = (r: number, g: number, b: number): Material => {
     const m = materialOf(r, g, b);
@@ -88,6 +93,7 @@ export function gradeRoad(images: Img[], grade: RoadGrade): Img[] {
       const sum = sums[pick(r, g, b)];
       sum[0] += luma(r, g, b);
       sum[1]++;
+      sum[2] += luma(r, g, b) ** 2;
     }
   const target: Record<Material, string> = {
     asphalt: grade.asphalt,
@@ -100,12 +106,15 @@ export function gradeRoad(images: Img[], grade: RoadGrade): Img[] {
       if (out.data[i + 3] === 0) continue;
       const [r, g, b] = [out.data[i]!, out.data[i + 1]!, out.data[i + 2]!];
       const m = pick(r, g, b);
-      const [sum, n] = sums[m];
+      const [sum, n, squares] = sums[m];
       const hex = target[m];
       const t = [0, 2, 4].map((j) => parseInt(hex.slice(j, j + 2), 16));
       const ty = luma(t[0]!, t[1]!, t[2]!);
-      // Markings keep less of their texture: they are paint, not stone.
-      const y = ty + (luma(r, g, b) - sum / n) * (m === "marking" ? 0.5 : 1);
+      // Markings keep less of their texture: they are paint, not stone. Asphalt
+      // takes one grain, so every road's surface looks alike.
+      const spread = Math.sqrt(Math.max(1, squares / n - (sum / n) ** 2));
+      const scale = m === "marking" ? 0.5 : m === "asphalt" ? ASPHALT_GRAIN / spread : 1;
+      const y = ty + (luma(r, g, b) - sum / n) * scale;
       t.forEach((c, j) => (out.data[i + j] = Math.max(0, Math.min(255, Math.round((c * y) / ty)))));
     }
     return out;
