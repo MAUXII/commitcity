@@ -178,6 +178,11 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
   // Buildings in placement order, each steering away from its neighbours' drawings.
   const buildings: Building[] = [];
   const looks: { design: string; model: string }[] = [];
+  // Buildings by the NEAR × NEAR cell their origin is in, so each one looks
+  // only at the buildings around it.
+  const NEAR = 16;
+  const nearby = new Map<number, number[]>();
+  let widest = 1;
   parts.forEach(({ id, traits, wing }, i) => {
     const p = placements[i]!;
     const f = traits.footprint;
@@ -194,13 +199,19 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
     const reach = Math.max(DESIGN_RADIUS, modelRadius);
     const designs = new Map<string, number>();
     const models = new Map<string, number>();
-    for (const [j, b] of buildings.entries()) {
-      const g = gap(b);
-      if (g >= reach) continue;
-      const { design, model } = looks[j]!;
-      if (g < DESIGN_RADIUS) designs.set(design, Math.min(g, designs.get(design) ?? g));
-      if (g < modelRadius) models.set(model, Math.min(g, models.get(model) ?? g));
-    }
+    const x0 = Math.floor((p.origin.x - reach - widest) / NEAR);
+    const x1 = Math.floor((p.origin.x + f + reach) / NEAR);
+    const y0 = Math.floor((p.origin.y - reach - widest) / NEAR);
+    const y1 = Math.floor((p.origin.y + f + reach) / NEAR);
+    for (let cy = y0; cy <= y1; cy++)
+      for (let cx = x0; cx <= x1; cx++)
+        for (const j of nearby.get(key(cx, cy)) ?? []) {
+          const g = gap(buildings[j]!);
+          if (g >= reach) continue;
+          const { design, model } = looks[j]!;
+          if (g < DESIGN_RADIUS) designs.set(design, Math.min(g, designs.get(design) ?? g));
+          if (g < modelRadius) models.set(model, Math.min(g, models.get(model) ?? g));
+        }
     // The closer a repeat, the worse: the same drawing counts double the same model.
     const penalty = (id: string) => {
       const d = designs.get(designOf(id));
@@ -221,6 +232,11 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
       wing,
       look,
     );
+    const cell = key(Math.floor(building.origin.x / NEAR), Math.floor(building.origin.y / NEAR));
+    const bucket = nearby.get(cell);
+    if (bucket) bucket.push(buildings.length);
+    else nearby.set(cell, [buildings.length]);
+    widest = Math.max(widest, building.footprint);
     buildings.push(building);
     looks.push({ design: designOf(building.manifestId), model: modelOf(building.manifestId) });
   });
