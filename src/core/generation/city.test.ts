@@ -180,7 +180,7 @@ describe("generateCity", () => {
     expect(after.buildings).toHaveLength(before.buildings.length + 1);
   });
 
-  it("builds a village of wooden houses for a handful of repositories", () => {
+  it("builds a village (a hamlet of houses) for a handful of repositories", () => {
     const model = generateCity(FIXTURES.tiny!, PLACEHOLDER_CATALOG);
     expect(model.buildings.map((b) => b.family)).toEqual(["village", "village"]);
     // The two houses face each other across the main street.
@@ -311,9 +311,10 @@ describe("generateCity", () => {
       }
     expect(big.length).toBeGreaterThan(20);
     // Within 10 tiles a model repeats only when all six are already close by:
-    // 4 pairs here (the river packs the valley town tighter), against 7 when big
-    // buildings only avoid their next-door models.
-    expect(close).toBeLessThanOrEqual(4);
+    // 6 pairs here, against 7 when big buildings only avoid their next-door
+    // models. Neighbourhoods (districts.ts) draw a quarter from one family, so
+    // six models per family run out sooner than in a mixed city.
+    expect(close).toBeLessThanOrEqual(6);
   });
 
   it("never puts a building or decoration on water, and roads only as short straight bridges", () => {

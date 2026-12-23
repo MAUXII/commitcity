@@ -281,14 +281,14 @@ Result: the oldest repositories form the city center, and the city grows outward
 
 ### 6.3.1 Villages
 
-An account with **8 or fewer** repositories is a **village**: every building is drawn from the `village` family (wooden cabins, cottages, farmhouses, a barn, a chapel, a general store, a windmill, a farm and a lodge), whatever its language. The ninth repository turns the village into a town, and buildings take their language families again. The `village` family is never chosen for an unknown language.
+An account with **8 or fewer** repositories is a **village**: every building keeps the `village` family in the model, whatever its language, and is drawn as a **hamlet** (§6.12): cottages and traditional houses at the detail of the rest of the city. The ninth repository turns the village into a town, and buildings take their language families again. The `village` family is never chosen for an unknown language. Since generator version 22 the old code-drawn `village` drawings (cabins, barns, windmills) are no longer chosen; they stay in the catalogue for placeholders and history.
 
 ### 6.4 Districts
 
 `VISION.md` lists "primary language → district". With chronological placement, spatially grouping languages into districts would conflict with stability (a new language would need space somewhere).
 
 - **Current scope (Proposal):** language determines the **building family** (style), not position. Visual clusters still emerge because developers tend to use the same language in the same period.
-- **Later (Open):** spatial districts, for example dedicated wedges of the growth order per language.
+- **Neighbourhoods (generator version 22):** districts by character rather than by language, §6.12.
 
 ### 6.5 Repository-to-building mapping
 
@@ -403,6 +403,15 @@ The stability tests in `terrain.test.ts` check geography and layout separately. 
 Tests (`growth.test.ts`): no road ends within two tiles of a road it does not lead to; a farmed parcel is a whole field or no field; the order starts at the main street and never repeats a block; every block touches an earlier block of its own centre; the order is the same however far it is asked for; 60 built blocks fill well under their bounding box (a spiral fills it); a coastal town has more blocks near the sea than a square town of the same size; satellites appear only in large towns; and for seven archetypes at 5, 25, 50, 100, 200 and 400 repositories, buildings never move, all roads form one network, every building faces a road and no junction stands beside another.
 
 Cost: a town that follows a narrow valley or a coast spans a longer map than a square one; the 320-repository fixture (a valley) generates in a median of about 47–49 ms (p95 55–64 ms) against 39 ms before (a cache in `levels.street` pays for most of it). The 50 ms test is therefore close to its limit and can fail on a busy machine; the largest stages are the ground loop (about 9 ms), `decorateFree` (about 7 ms) and `fillGround` (about 3 ms).
+
+### 6.12 Neighbourhoods (generator version 22, Milestone 04.2)
+
+`generation/districts.ts`. A neighbourhood is a square of 3 × 3 blocks of the street grid, offset per owner and satellite. It takes a **character** from its zone: the core is a `business` quarter (offices and towers) or an `oldtown` (tall historic brick, shops, public buildings); midtown is a `market` (shops, flats, low offices), `terraces` (brick row houses and flats) or `works` (workshops and yards); suburbs are `garden` (traditional houses and villas), `estate` (bungalows and modern houses) or `works` again. Characters alternate across the grid so two side-by-side neighbourhoods of a zone never share one. A village, a satellite of fewer than six blocks and a town of fewer than three blocks are **hamlets**: cottages and houses, at most two storeys.
+
+- **Look, not data.** A character decides the family and level a building is drawn with (`districtLook`) and ranks drawings by **style** (`styleOf`: office, flats, historic, terrace, shop, works, villa, house, cottage, modern house, civic, landmark). A drawing whose style the character does not list is chosen only when nothing else fits. The repository keeps its family, size and level in the model.
+- **Scale steps.** A block next to a lower zone (8-neighbourhood in the block grid) is capped: core or midtown beside the suburbs at two storeys, so the skyline steps down instead of ending in a cliff (`levelCap`).
+- **Public buildings.** One for the town plus one per 30 buildings; each model once per city while another fits (a drawing and its 3 × 3 lot count as one model). Exotic landmarks (television tower, cathedral, pagoda, mosque, arch, observatory) suit only the core. The saturated white-and-red clock tower is **retired**: `chooseManifest` relaxes the request before it settles for a rejected drawing.
+- **Stability.** A block's character depends only on the owner, its satellite and its grid position; its zone can still change as the town grows (§6.11).
 
 ## 7. Rendering architecture
 

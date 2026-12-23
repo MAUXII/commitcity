@@ -22,10 +22,17 @@ import {
   modelOf,
   wingTraits,
   wingsFromCommits,
-  zonedLook,
 } from "./buildings";
 import { StreetGrid } from "./grid";
 import { sortRepos } from "./order";
+import {
+  type Character,
+  characterOf,
+  districtLook,
+  levelCap,
+  modelName,
+  styleMisfit,
+} from "./districts";
 import { MAIN_STREET_BLOCK, packBuildings } from "./packing";
 import { isParkBlock, parkBlock } from "./parks";
 import { LAND_GROUND, type Land, fieldsOf, landscapeMargin } from "./landscape";
@@ -88,6 +95,11 @@ const MIDTOWN_SHARE = 0.33;
 const SATELLITE_DISTRICT = 6;
 /** Blocks at the heart of a satellite district that are midtown. */
 const SATELLITE_HEART = 3;
+/**
+ * One public building (a church, a school, a town hall) for the town, and one
+ * more for every this many buildings placed so far.
+ */
+const CIVIC_EVERY = 30;
 /** Downtown pavement reaches this many tiles from a building, within its block. */
 const PAVED_REACH = 2;
 /** Longest stretch of water a street bridges, in tiles. */
@@ -212,6 +224,41 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
   }
   const zoneAt = (blockIndex: number) => zones.get(blockIndex) ?? "suburb";
 
+  // Neighbourhoods (districts.ts): each block takes the character of its
+  // neighbourhood, and a block beside a lower zone steps its buildings down. A
+  // village, a small satellite and a town of a couple of blocks are hamlets.
+  const districts = new Map<number, { character: Character; cap: number }>();
+  {
+    const built = [...zones.keys()];
+    const at = new Map<string, Zone>();
+    const sizes = new Map<number, number>();
+    for (const k of built) {
+      const g = growth.at(k);
+      at.set(`${g.block.x},${g.block.y}`, zoneAt(k));
+      sizes.set(g.nucleus, (sizes.get(g.nucleus) ?? 0) + 1);
+    }
+    const rank: Record<Zone, number> = { core: 0, midtown: 1, suburb: 2 };
+    for (const k of built) {
+      const g = growth.at(k);
+      const zone = zoneAt(k);
+      let lowest = zone;
+      for (let dy = -1; dy <= 1; dy++)
+        for (let dx = -1; dx <= 1; dx++) {
+          const z = at.get(`${g.block.x + dx},${g.block.y + dy}`);
+          if (z && rank[z] > rank[lowest]) lowest = z;
+        }
+      const size = sizes.get(g.nucleus)!;
+      const hamlet = village || (g.nucleus === 0 ? size < TOWN_BLOCKS : size < SATELLITE_DISTRICT);
+      districts.set(k, {
+        character: characterOf(owner, g.nucleus, g.block, zone, hamlet),
+        cap: levelCap(zone, lowest),
+      });
+    }
+  }
+  /** Public buildings already in the city, by model: each stands once while another fits. */
+  const civicModels = new Set<string>();
+  let civicCount = 0;
+
   // Buildings in placement order, each steering away from its neighbours' drawings.
   const buildings: Building[] = [];
   const looks: { design: string; model: string }[] = [];
@@ -246,18 +293,34 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
         (d === undefined ? 0 : 2 * (DESIGN_RADIUS - d)) + (m === undefined ? 0 : modelRadius - m)
       );
     };
-    const zone = zoneAt(p.blockIndex);
-    const look = village ? traits : zonedLook(traits, zone, hash53(`${owner}:look:${id}:${wing}`));
+    const district = districts.get(p.blockIndex) ?? {
+      character: village ? "hamlet" : "garden",
+      cap: 2,
+    };
+    const look = districtLook(
+      traits,
+      district.character,
+      district.cap,
+      hash53(`${owner}:look:${id}:${wing}`),
+      civicCount < 1 + Math.floor(i / CIVIC_EVERY),
+    );
     const building = createBuilding(
       owner,
       { id },
       traits,
       p,
       catalog,
-      (m) => penalty(m.id),
+      (m) =>
+        styleMisfit(district.character, m) +
+        (civicModels.has(modelName(m.id)) ? 500 : 0) +
+        penalty(m.id),
       wing,
       look,
     );
+    if (building.manifestId.startsWith("civic-")) {
+      civicModels.add(modelName(building.manifestId));
+      civicCount++;
+    }
     buildings.push(building);
     looks.push({ design: designOf(building.manifestId), model: modelOf(building.manifestId) });
   });

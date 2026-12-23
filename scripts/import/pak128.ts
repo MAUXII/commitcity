@@ -14,6 +14,12 @@ export interface SimutransSpec {
   /** sha256 of every image file the object uses. */
   images: Record<string, string>;
   authors: string[];
+  /**
+   * Lifts near-black neutral greys (a roof drawn almost black) to this colour's
+   * shade, keeping the source's texture: pixels with every channel below 48 and
+   * channels within 6 of each other.
+   */
+  lift?: [number, number, number];
 }
 
 export const PAK128 = {
@@ -432,6 +438,8 @@ export const PAK128 = {
         "res_05_05.png": "2e9270779b1e93f29986634fb93d88d23e086443dfe8d75e8e671cf5cf4d1534",
       },
       authors: ["Patrick"],
+      // Its roof is drawn near-black: slate grey instead (04.2 review).
+      lift: [92, 98, 108],
     },
     {
       model: "pkr0507",

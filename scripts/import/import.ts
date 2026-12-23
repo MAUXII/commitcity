@@ -82,6 +82,24 @@ function download(url: string, sha256: string): Buffer {
   return data;
 }
 
+/**
+ * Near-black neutral pixels (every channel below 48, within 6 of each other)
+ * become shades of `to`, from 55 % of it for black to 100 % at the threshold,
+ * so a roof drawn almost black keeps its texture in a readable slate.
+ */
+function lift(img: Img, to: [number, number, number]): Img {
+  const data = img.data.slice();
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i + 3]! === 0) continue;
+    const [r, g, b] = [data[i]!, data[i + 1]!, data[i + 2]!];
+    const hi = Math.max(r, g, b);
+    if (hi >= 48 || hi - Math.min(r, g, b) > 6) continue;
+    const t = 0.55 + 0.45 * (hi / 48);
+    data.set([Math.round(to[0] * t), Math.round(to[1] * t), Math.round(to[2] * t)], i);
+  }
+  return { ...img, data };
+}
+
 function levelFor(sprite: Img, footprint: number): 1 | 2 | 3 {
   const above = sprite.height - footprint * 16;
   return above >= 36 + footprint * 6 ? 3 : above >= 16 + footprint * 4 ? 2 : 1;
@@ -233,7 +251,8 @@ for (const source of SOURCES) {
     };
     const footprint = object.dims * 2;
     if (footprint > 4) throw new Error(`${spec.name}: ${object.dims} tiles is too large`);
-    const fitted = fitDense(composeObject(object, load), footprint, density);
+    const composed = composeObject(object, load);
+    const fitted = fitDense(spec.lift ? lift(composed, spec.lift) : composed, footprint, density);
     const level = levelFor({ ...fitted, height: fitted.height / density }, footprint);
     // Houses and public buildings serve a level either side, so suburbs and small
     // towns (which ask for level 1) still find them.
