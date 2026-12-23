@@ -402,7 +402,7 @@ The stability tests in `terrain.test.ts` check geography and layout separately. 
 
 Tests (`growth.test.ts`): no road ends within two tiles of a road it does not lead to; a farmed parcel is a whole field or no field; the order starts at the main street and never repeats a block; every block touches an earlier block of its own centre; the order is the same however far it is asked for; 60 built blocks fill well under their bounding box (a spiral fills it); a coastal town has more blocks near the sea than a square town of the same size; satellites appear only in large towns; and for seven archetypes at 5, 25, 50, 100, 200 and 400 repositories, buildings never move, all roads form one network, every building faces a road and no junction stands beside another.
 
-Cost: a town that follows a narrow valley or a coast spans a longer map than a square one; the 320-repository fixture (a valley) generates in a median of about 47–49 ms (p95 55–64 ms) against 39 ms before (a cache in `levels.street` pays for most of it). The 50 ms test is therefore close to its limit and can fail on a busy machine; the largest stages are the ground loop (about 9 ms), `decorateFree` (about 7 ms) and `fillGround` (about 3 ms).
+Cost: a town that follows a narrow valley or a coast spans a longer map than a square one: the 320-repository fixture (a valley) grew from 10 464 to 16 320 tiles and generates in about 46 ms against 37 ms before, while the cost per tile fell. Its time test therefore allows 50 ms per 10 464 tiles of map, the old budget per tile (a cache in `levels.street` pays for most of the rest).
 
 ## 7. Rendering architecture
 

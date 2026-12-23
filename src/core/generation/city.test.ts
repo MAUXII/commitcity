@@ -353,9 +353,14 @@ describe("generateCity", () => {
     }
   });
 
-  it("generates the 320-repository fixture in under 50 ms", () => {
+  // The budget is per tile of the map: 50 ms for the 10 464 tiles (96 × 109)
+  // this fixture covered up to generator version 20. Since version 21 the city
+  // follows its valley and the map is larger, so the budget grows with it while
+  // the cost per tile stays the same as before (docs/visual-reviews/04.1.md).
+  it("generates the 320-repository fixture within 50 ms per 10 464 tiles of map", () => {
     const input = FIXTURES.large!;
-    for (let i = 0; i < 3; i++) generateCity(input, PLACEHOLDER_CATALOG);
+    let model = generateCity(input, PLACEHOLDER_CATALOG);
+    for (let i = 0; i < 2; i++) model = generateCity(input, PLACEHOLDER_CATALOG);
     const times: number[] = [];
     for (let i = 0; i < 5; i++) {
       const start = performance.now();
@@ -363,7 +368,9 @@ describe("generateCity", () => {
       times.push(performance.now() - start);
     }
     times.sort((a, b) => a - b);
-    expect(times[2]).toBeLessThan(50);
+    const { minX, minY, maxX, maxY } = model.bounds;
+    const tiles = (maxX - minX + 1) * (maxY - minY + 1);
+    expect(times[2]).toBeLessThan((50 * tiles) / 10_464);
   });
 
   it("changes only a minority of buildings when a manifest is added", () => {
