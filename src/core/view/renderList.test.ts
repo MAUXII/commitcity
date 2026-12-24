@@ -2,11 +2,18 @@ import { describe, expect, it } from "vitest";
 import tiny from "../../../fixtures/tiny.json";
 import { PLACEHOLDER_CATALOG } from "@/core/assets";
 import { generateCity } from "@/core/generation";
-import { type CityModel, parseCityInput } from "@/core/model";
+import { type CityModel, type RoadKind, parseCityInput } from "@/core/model";
 import { isBehind } from "./depth";
 import { rotateFootprint } from "./orientation";
 import { TILE_32, footprintAnchor, screenToWorld } from "./projection";
-import { buildRenderList, buildingKey, parseBuildingKey, roadKey, roadMask } from "./renderList";
+import {
+  buildRenderList,
+  buildingKey,
+  parseBuildingKey,
+  roadKey,
+  roadMask,
+  sidewalkEnd,
+} from "./renderList";
 import type { Orientation } from "./types";
 
 const ORIENTATIONS: Orientation[] = [0, 1, 2, 3];
@@ -214,5 +221,28 @@ describe("building keys", () => {
       );
       expect(list.walls).toHaveLength(0);
     }
+  });
+});
+
+describe("sidewalkEnd", () => {
+  const kinds = (entries: [string, RoadKind | undefined][]) => new Map(entries);
+  it("tapers a straight town street toward the road out of town it runs on as", () => {
+    const at = kinds([
+      ["0,0", "residential"],
+      ["1,0", "rural"],
+      ["-1,0", "residential"],
+    ]);
+    expect(sidewalkEnd({ x: 0, y: 0 }, 5, "residential", at)).toBe(0);
+    expect(roadKey(5, "residential", 0)).toBe("road/residential/5-end0");
+  });
+  it("leaves junctions, bends, country roads and streets between two town streets alone", () => {
+    const at = kinds([
+      ["1,0", undefined],
+      ["-1,0", "residential"],
+      ["0,1", "rural"],
+    ]);
+    expect(sidewalkEnd({ x: 0, y: 0 }, 5, undefined, at)).toBeUndefined();
+    expect(sidewalkEnd({ x: 0, y: 0 }, 7, undefined, at)).toBeUndefined();
+    expect(sidewalkEnd({ x: 0, y: 0 }, 5, "rural", at)).toBeUndefined();
   });
 });

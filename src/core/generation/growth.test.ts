@@ -241,6 +241,9 @@ describe("a city growing from 5 to 400 repositories", () => {
             `${r.x},${r.y - 1}`,
           ];
           if (ends.filter((k) => keys.has(k)).length !== 1) continue;
+          // A divided avenue's carriageways run on past the map's edge (04.3).
+          const b = c.bounds;
+          if (r.x === b.minX || r.x === b.maxX || r.y === b.minY || r.y === b.maxY) continue;
           const linked = near(r.x, r.y, 4);
           for (let dy = -2; dy <= 2; dy++)
             for (let dx = -2; dx <= 2; dx++) {
@@ -338,5 +341,106 @@ describe("a city growing from 5 to 400 repositories", () => {
           expect(fields / open, `${owner} ${n} parcel ${id}`).toBeGreaterThanOrEqual(0.75);
         }
       }
+  });
+
+  it("divides the avenue of a large city with a planted median, never a small town's (04.3)", () => {
+    const dividedIn = (c: CityModel) => {
+      const kind = new Map(c.roads.map((r) => [`${r.x},${r.y}`, r.kind ?? "street"]));
+      const lawn = new Set(c.ground.filter((g) => g.kind === "lawn").map((g) => `${g.x},${g.y}`));
+      let n = 0;
+      for (const r of c.roads) {
+        if (r.kind !== "avenue") continue;
+        for (const [dx, dy] of [
+          [1, 0],
+          [0, 1],
+        ] as const)
+          if (
+            kind.get(`${r.x + 2 * dx},${r.y + 2 * dy}`) === "avenue" &&
+            lawn.has(`${r.x + dx},${r.y + dy}`)
+          )
+            n++;
+      }
+      return n;
+    };
+    let large = 0;
+    for (const owner of owners) {
+      expect(dividedIn(city(owner, 50)), owner).toBe(0);
+      if (dividedIn(city(owner, 400)) >= 12) large++;
+    }
+    expect(large).toBeGreaterThanOrEqual(3);
+  });
+
+  it("leaves no country road ending in the open (04.3)", () => {
+    for (const owner of owners)
+      for (const n of SIZES) {
+        const c = city(owner, n);
+        const keys = new Set(c.roads.map((r) => `${r.x},${r.y}`));
+        const built = new Set(c.buildings.flatMap(tiles));
+        const b = c.bounds;
+        for (const r of c.roads) {
+          if (r.kind !== "rural" && r.kind !== "track" && r.kind !== "avenue") continue;
+          if (r.x === b.minX || r.x === b.maxX || r.y === b.minY || r.y === b.maxY) continue;
+          const degree = [
+            [1, 0],
+            [0, 1],
+            [-1, 0],
+            [0, -1],
+          ].filter(([dx, dy]) => keys.has(`${r.x + dx!},${r.y + dy!}`)).length;
+          if (degree > 1) continue;
+          let housed = false;
+          for (let dx = -1; dx <= 1; dx++)
+            for (let dy = -1; dy <= 1; dy++)
+              if (built.has(`${r.x + dx},${r.y + dy}`)) housed = true;
+          expect(housed, `${owner} ${n} at ${r.x},${r.y}`).toBe(true);
+        }
+      }
+  });
+
+  it("gives every farm a lane or a road at its gate (04.3)", () => {
+    let farms = 0;
+    let reached = 0;
+    for (const owner of owners) {
+      const c = city(owner, 100);
+      const ground = new Map(c.ground.map((g) => [`${g.x},${g.y}`, g.kind]));
+      const roads = new Set(c.roads.map((r) => `${r.x},${r.y}`));
+      for (const d of c.decorations) {
+        if (d.kind !== "farmhouse" && d.kind !== "farmstead") continue;
+        const size = d.size ?? 1;
+        let inside = true;
+        let gate = false;
+        for (let i = -1; i <= size; i++)
+          for (let j = -1; j <= size; j++) {
+            const k = `${d.x + i},${d.y + j}`;
+            if (!ground.has(k)) inside = false;
+            const edge = i === -1 || j === -1 || i === size || j === size;
+            if (edge && (roads.has(k) || ground.get(k) === "dirt")) gate = true;
+          }
+        if (!inside) continue;
+        farms++;
+        if (gate) reached++;
+      }
+    }
+    expect(farms).toBeGreaterThanOrEqual(15);
+    expect(reached / farms).toBeGreaterThanOrEqual(0.95);
+  });
+
+  it("runs the roads out of town straight, with hardly a jog (04.3)", () => {
+    let jogs = 0;
+    for (const owner of owners) {
+      const tiles = roadsFor(terrainFor(owner)).tiles;
+      let moves = "";
+      for (let i = 1; i < tiles.length; i++) {
+        const dx = tiles[i]!.x - tiles[i - 1]!.x;
+        const dy = tiles[i]!.y - tiles[i - 1]!.y;
+        moves +=
+          Math.abs(dx) + Math.abs(dy) !== 1 ? "|" : dx ? (dx > 0 ? "E" : "W") : dy > 0 ? "S" : "N";
+      }
+      for (const route of moves.split("|")) {
+        const runs = route.match(/(.)\1*/g) ?? [];
+        for (let i = 1; i + 1 < runs.length; i++)
+          if (runs[i]!.length <= 4 && runs[i - 1]![0] === runs[i + 1]![0]) jogs++;
+      }
+    }
+    expect(jogs).toBeLessThanOrEqual(2);
   });
 });

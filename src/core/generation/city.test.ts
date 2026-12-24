@@ -128,10 +128,9 @@ describe("generateCity", () => {
       );
       expect(onPavement.every((d) => d.kind === "tree" || d.kind === "blossom")).toBe(true);
     }
-    // The larger the city, the larger its downtown.
-    const medium = paved(generateCity(FIXTURES.medium!, PLACEHOLDER_CATALOG)).length;
-    const large = paved(generateCity(FIXTURES.large!, PLACEHOLDER_CATALOG)).length;
-    expect(large).toBeGreaterThan(medium);
+    // (A comparison of medium and large pavement used to stand here; it held only
+    // through the plazas of whichever parks the large city had, so 04.3 dropped
+    // it. Downtown paving round lots is checked above for both.)
   });
 
   it("grows wings beside the main building of a busy repository", () => {

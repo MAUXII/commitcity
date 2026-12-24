@@ -332,12 +332,13 @@ export function buildRenderList(
 
   const roadTiles = flat(allRoads);
   const roadSet = new Set(roadTiles.map(({ view }) => `${view.x},${view.y}`));
+  const kindAt = new Map(roadTiles.map(({ item, view }) => [`${view.x},${view.y}`, item.kind]));
   const roads = roadTiles.map(({ item: road, view }, depth): RenderItem => {
     const screen = worldToScreen(view, tile);
     const mask = roadMask(view, roadSet);
     const item: RenderItem = {
       layer: "road",
-      textureKey: roadKey(mask, road.kind),
+      textureKey: roadKey(mask, road.kind, sidewalkEnd(view, mask, road.kind, kindAt)),
       screenX: screen.x,
       screenY: screen.y,
       depth,
@@ -552,9 +553,32 @@ export function waterMask(view: { x: number; y: number }, water: TileSet): numbe
   return mask;
 }
 
-/** A road tile's texture: its kind's drawing for its neighbour mask. */
-export function roadKey(mask: RoadMask, kind: RoadKind = "street"): string {
-  return `road/${kind}/${mask}`;
+/** A road tile's texture: its kind's drawing for its neighbour mask, or its sidewalk end. */
+export function roadKey(mask: RoadMask, kind: RoadKind = "street", end?: number): string {
+  return end === undefined ? `road/${kind}/${mask}` : `road/${kind}/${mask}-end${end}`;
+}
+
+/**
+ * The view side toward which a straight town street with sidewalks runs on as
+ * a road without them, so its sidewalks taper off there (04.3); undefined
+ * otherwise, or when both ends do.
+ */
+export function sidewalkEnd(
+  view: { x: number; y: number },
+  mask: RoadMask,
+  kind: RoadKind | undefined,
+  kindAt: ReadonlyMap<string, RoadKind | undefined>,
+): number | undefined {
+  if ((kind ?? "street") !== "street" && kind !== "residential") return undefined;
+  const sides = mask === 5 ? [0, 2] : mask === 10 ? [1, 3] : [];
+  const ends = sides.filter((side) => {
+    const o = SIDE_OFFSETS[side]!;
+    const k = `${view.x + o.x},${view.y + o.y}`;
+    if (!kindAt.has(k)) return false;
+    const next = kindAt.get(k) ?? "street";
+    return next !== "street" && next !== "residential";
+  });
+  return ends.length === 1 ? ends[0] : undefined;
 }
 
 /** A structure's sprite: a deck part along view axis 0 (x) or 1 (y), or a ramp toward a view side. */

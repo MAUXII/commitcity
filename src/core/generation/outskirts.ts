@@ -12,7 +12,8 @@ import { DECK } from "./levels";
 import { LAND_GROUND } from "./landscape";
 import { HIGH, farmable, terrainFor } from "./terrain";
 import { decorateFree, groundSeedOf, groundVariant, tileKey } from "./surroundings";
-import { farmsteads, tilesUnder } from "./farms";
+import { divideAvenues, medianPlanting } from "./avenues";
+import { farmsteads, terrainLane, tilesUnder } from "./farms";
 
 // The land around the map (ADR 0001: pure and deterministic). The city's model
 // covers the town and a margin of countryside; past it the same terrain
@@ -56,8 +57,12 @@ export function generateOutskirts(owner: string, model: CityModel, ring?: number
     x >= inner.minX && x <= inner.maxX && y >= inner.minY && y <= inner.maxY;
   const terrain = terrainFor(owner);
   const highways = roadsFor(terrain);
+  // The road keeps the look it has on the map: a small town's road out is a
+  // country road all the way, not an avenue past the map's edge (04.3).
+  const avenue = model.roads.some((r) => r.kind === "avenue");
   const kindOf = (x: number, y: number): { kind?: RoadKind } => {
-    const kind = highways.kindAt(x, y);
+    let kind = highways.kindAt(x, y);
+    if (kind === "avenue" && !avenue) kind = "rural";
     return kind && kind !== "street" ? { kind } : {};
   };
   const parcels = terrain.parcels;
@@ -130,13 +135,59 @@ export function generateOutskirts(owner: string, model: CityModel, ring?: number
   // Farms, as on the map (farms.ts): a parcel the map's edge cuts keeps its own.
   const byTile = new Map<number, GroundTile>();
   for (const g of ground) byTile.set(tileKey(g.x, g.y), g);
-  const fields = ground.filter((g) => g.kind === "field");
+  // A divided avenue on the map runs on divided (avenues.ts): its second
+  // carriageway and planted median continue from the map's edge.
+  const divided = new Set<number>();
+  const medianDecorations: Decoration[] = [];
+  if (model.roads.some((r) => r.kind === "avenue" && !highways.has(r.x, r.y))) {
+    const level = new Map<number, number>();
+    for (const r of [...model.roads, ...roads]) level.set(tileKey(r.x, r.y), r.h ?? 0);
+    const levelOf = (t: { x: number; y: number }) => level.get(tileKey(t.x, t.y)) ?? 0;
+    const split = divideAvenues([...model.roads, ...roads], {
+      bounds,
+      dividable: (x, y) => !terrain.water(x, y) && highways.has(x, y),
+      open: (x, y, main) =>
+        !inside(x, y) &&
+        !terrain.water(x, y) &&
+        rimOf(x, y) >= 10 &&
+        Math.abs(highways.ground(x, y) - levelOf(main)) <= 8,
+    });
+    for (const t of [...split.roads, ...split.medians]) {
+      const g = byTile.get(tileKey(t.x, t.y));
+      if (!g || inside(t.x, t.y)) continue;
+      const h = levelOf(t.main);
+      if (h) g.h = h;
+      else delete g.h;
+      divided.add(tileKey(t.x, t.y));
+    }
+    for (const t of split.roads) {
+      const g = byTile.get(tileKey(t.x, t.y));
+      if (!g || inside(t.x, t.y)) continue;
+      g.kind = "grass";
+      const h = levelOf(t.main);
+      roads.push(h ? { x: t.x, y: t.y, h, kind: "avenue" } : { x: t.x, y: t.y, kind: "avenue" });
+    }
+    for (const t of split.medians) {
+      const g = byTile.get(tileKey(t.x, t.y));
+      if (!g || inside(t.x, t.y)) continue;
+      g.kind = "lawn";
+      const planted = medianPlanting(owner, t);
+      if (planted) medianDecorations.push(planted);
+    }
+  }
+  const fields = ground.filter((g) => g.kind === "field" && !divided.has(tileKey(g.x, g.y)));
+  // A farm no lane reaches is not built (farms.ts `terrainLane`).
+  const lanesOf = new Map<Decoration, { x: number; y: number }[]>();
   const farms = farmsteads(
     owner,
     parcels,
     fields,
     (x, y) => farmable(terrain, x, y) && !highways.near(x, y) && (inside(x, y) || rimOf(x, y) >= 3),
-  );
+  ).filter((farm) => {
+    const lane = terrainLane(farm, terrain, highways);
+    if (lane) lanesOf.set(farm, lane);
+    return lane !== null;
+  });
   for (const farm of farms)
     for (const t of tilesUnder(farm)) {
       const g = byTile.get(tileKey(t.x, t.y));
@@ -144,10 +195,31 @@ export function generateOutskirts(owner: string, model: CityModel, ring?: number
       g.kind = "grass";
       g.variant = groundVariant(groundSeed, t.x, t.y);
     }
+  // Their lanes, as on the map: where the map draws the farm, it draws the lane.
+  const lanes = new Set<number>();
+  for (const farm of farms) {
+    if (inside(farm.x, farm.y)) continue;
+    for (const t of lanesOf.get(farm) ?? []) {
+      const g = byTile.get(tileKey(t.x, t.y));
+      if (!g || g.kind === "water") continue;
+      g.kind = "dirt";
+      g.variant = groundVariant(groundSeed, t.x, t.y);
+      lanes.add(tileKey(t.x, t.y));
+    }
+  }
   return {
     ground,
     roads,
-    decorations: [...farms.filter((f) => !inside(f.x, f.y)), ...decorateFree(owner, free)],
+    decorations: [
+      ...farms.filter((f) => !inside(f.x, f.y)),
+      ...medianDecorations,
+      ...decorateFree(
+        owner,
+        lanes.size || divided.size
+          ? free.filter((t) => !lanes.has(tileKey(t.x, t.y)) && !divided.has(tileKey(t.x, t.y)))
+          : free,
+      ),
+    ],
     bounds,
     water: terrain.geography.water,
   };

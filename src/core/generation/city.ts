@@ -45,7 +45,8 @@ import { LAND_GROUND, type Land, fieldsOf, landscapeMargin } from "./landscape";
 import { GRADE, HIGH, farmable, terrainFor } from "./terrain";
 import { DECK, LEVEL, STREET_GRADE, envelope, levelsFor } from "./levels";
 import { roadsFor } from "./routes";
-import { farmsteads, tilesUnder } from "./farms";
+import { divideAvenues, medianPlanting } from "./avenues";
+import { farmsteads, terrainLane, tilesUnder } from "./farms";
 import { growthFor } from "./growth";
 import { type DividerKind, type YardHouse, yardsOf } from "./yards";
 import {
@@ -128,6 +129,10 @@ const TOWN_BLOCKS = 3;
 const CITY_BLOCKS = 6;
 /** Below this many repositories the road out of town is a country road, not an avenue. */
 const AVENUE_REPOS = 25;
+/** From this many repositories the avenue out of town is divided, with a median (04.3). */
+const DIVIDED_REPOS = 100;
+/** Most the land beside a divided avenue may differ from its road, in world pixels. */
+const DIVIDED_STEP = 8;
 /** Share of the town's built blocks, in growth order, that are its core and its midtown. */
 const CORE_SHARE = 0.12;
 const MIDTOWN_SHARE = 0.33;
@@ -468,7 +473,15 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
   // Streets join up along the blocks in use and, where the city grew around a
   // hill, over it: the edges of the hillside blocks it skipped.
   // Woods and meadows left between neighbourhoods are crossed the same way.
-  const climbs = blocks.filter((b) => b.index < last && (steep(b.index) || green(b.index)));
+  // So are blocks kept for a park that has not opened yet (too few neighbours).
+  const parked = new Set(parkBlocks.map((b) => b.index));
+  const climbs = blocks.filter(
+    (b) =>
+      b.index < last &&
+      (steep(b.index) ||
+        green(b.index) ||
+        (isParkBlock(owner, b.index) && blockUse(b.index) === "build" && !parked.has(b.index))),
+  );
   const edges = [...used, ...parks, ...climbs]
     .map((b) => b.rect)
     .flatMap((r) => sides.flatMap((s) => roadAlong(r, s)));
@@ -704,6 +717,62 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
     if (kind !== "street") r.kind = kind;
   }
 
+  // A country road that stops short (at a lake shore, against a block) with
+  // nothing beside it is cut back to the road it leaves, so no road out of town
+  // ends in the open (04.3). Town streets keep their ends: they front lots.
+  {
+    const at = new Map(roads.map((r) => [key(r.x, r.y), r]));
+    const ends = (r: RoadTile) =>
+      r.x !== bounds.minX &&
+      r.x !== bounds.maxX &&
+      r.y !== bounds.minY &&
+      r.y !== bounds.maxY &&
+      (r.kind === "rural" || r.kind === "track" || r.kind === "avenue") &&
+      steps.filter(([dx, dy]) => at.has(key(r.x + dx, r.y + dy))).length <= 1 &&
+      !near(r.x, r.y);
+    const near = (x: number, y: number) => {
+      for (let dx = -1; dx <= 1; dx++)
+        for (let dy = -1; dy <= 1; dy++) if (housed.has(key(x + dx, y + dy))) return true;
+      return false;
+    };
+    let queue = roads.filter(ends);
+    while (queue.length) {
+      for (const r of queue) at.delete(key(r.x, r.y));
+      const next: RoadTile[] = [];
+      for (const r of queue)
+        for (const [dx, dy] of steps) {
+          const n = at.get(key(r.x + dx, r.y + dy));
+          if (n && ends(n)) next.push(n);
+        }
+      queue = [...new Set(next)];
+    }
+    if (at.size !== roads.length) {
+      const keep = roads.filter((r) => at.has(key(r.x, r.y)));
+      roads.length = 0;
+      roads.push(...keep);
+    }
+  }
+
+  // A large city's avenue is a dual carriageway out in the open (avenues.ts).
+  const occupied = new Set<number>([...housed, ...zoneOfTile.keys()]);
+  for (const p of parks)
+    for (let dx = 0; dx < p.rect.w; dx++)
+      for (let dy = 0; dy < p.rect.h; dy++) occupied.add(key(p.rect.x + dx, p.rect.y + dy));
+  const mainHeight = (t: { x: number; y: number }) =>
+    highways.heightAt(t.x, t.y) ?? terrain.height(t.x, t.y);
+  const divided =
+    repos.length >= DIVIDED_REPOS
+      ? divideAvenues(roads, {
+          bounds,
+          dividable: (x, y) => !terrain.water(x, y) && highways.has(x, y),
+          open: (x, y, main) =>
+            !occupied.has(key(x, y)) &&
+            !terrain.water(x, y) &&
+            Math.abs(highways.ground(x, y) - mainHeight(main)) <= DIVIDED_STEP,
+        })
+      : { roads: [], medians: [] };
+  for (const t of divided.roads) roads.push({ x: t.x, y: t.y, kind: "avenue" });
+
   // Ground kinds and the tiles nothing stands on.
   const kinds = new Map<number, GroundKind>();
   const blocked = new Set<number>();
@@ -724,6 +793,16 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
 
   const parkDecorations: Decoration[] = parks.flatMap((p) => p.layout.decorations);
   for (const d of parkDecorations) blocked.add(key(d.x, d.y));
+  // The median of a divided avenue: a mown strip planted with a tree every
+  // other tile and shrubs between.
+  const medianDecorations: Decoration[] = [];
+  for (const t of divided.medians) {
+    const k = key(t.x, t.y);
+    kinds.set(k, "lawn");
+    blocked.add(k);
+    const planted = medianPlanting(owner, t);
+    if (planted) medianDecorations.push(planted);
+  }
   const inPark = new Set<number>();
   for (const p of parks)
     for (let dx = 0; dx < p.rect.w; dx++)
@@ -852,6 +931,18 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
     if (terrain.water(r.x, r.y)) h = Math.max(h, DECK);
     hard[cell(r.x, r.y)] = h;
     if (h) r.h = h;
+  }
+  // Across a divided avenue, carriageways and median, the road is level.
+  {
+    const byKey = new Map(roads.map((r) => [key(r.x, r.y), r]));
+    for (const t of [...divided.roads, ...divided.medians]) {
+      const h = hard[cell(t.main.x, t.main.y)]!;
+      hard[cell(t.x, t.y)] = h;
+      const r = byKey.get(key(t.x, t.y));
+      if (!r) continue;
+      if (h) r.h = h;
+      else delete r.h;
+    }
   }
   // The roads out of town keep their cut through the land where the town did
   // not take them up (beyond the map, or replaced by its streets), so the land
@@ -1033,7 +1124,7 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
   // the edge its corner is on (outskirts.ts draws the others).
   const inMap = (x: number, y: number) =>
     x >= bounds.minX && x <= bounds.maxX && y >= bounds.minY && y <= bounds.maxY;
-  const farms = farmsteads(
+  const sited = farmsteads(
     owner,
     parcels,
     fieldTiles,
@@ -1042,6 +1133,34 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
       !highways.near(x, y) &&
       (!inMap(x, y) || kinds.get(key(x, y)) === "field"),
   );
+  // Every farm has a lane (04.3): a dirt track along the field tracks, parcel
+  // lines and open grass to the nearest road out of town or field track, from
+  // the terrain alone (farms.ts), so it is the same lane on the map and beyond
+  // it. A farm with a street at its gate needs none; where the town has taken
+  // the land, the town wins.
+  const roadKeySet = new Set(roads.map((r) => key(r.x, r.y)));
+  const atGate = (farm: Decoration) => {
+    const size = farm.size ?? 1;
+    for (let i = -1; i <= size; i++)
+      for (let j = -1; j <= size; j++) if (roadKeySet.has(key(farm.x + i, farm.y + j))) return true;
+    return false;
+  };
+  const laneKeys = new Set<number>();
+  const farms = sited.filter((farm) => {
+    if (atGate(farm)) return true;
+    const lane = terrainLane(farm, terrain, highways);
+    // A farm no lane reaches is not built.
+    if (!lane) return false;
+    for (const t of lane) {
+      const k = key(t.x, t.y);
+      if (!inMap(t.x, t.y) || blocked.has(k) || inBlock.has(k) || inPark.has(k)) continue;
+      if (gardens.has(k) || yards.has(k) || downtown.has(k) || kinds.get(k) === "water") continue;
+      laneKeys.add(k);
+      kinds.set(k, "dirt");
+      variants.delete(k);
+    }
+    return true;
+  });
   for (const farm of farms)
     for (const t of tilesUnder(farm)) {
       if (!inMap(t.x, t.y)) continue;
@@ -1050,8 +1169,9 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
     }
   const decorations = [
     ...parkDecorations,
+    ...medianDecorations,
     ...farms.filter((f) => inMap(f.x, f.y)),
-    ...decorateFree(owner, free),
+    ...decorateFree(owner, laneKeys.size ? free.filter((t) => !laneKeys.has(key(t.x, t.y))) : free),
     ...dividers,
   ];
   const ground = fillGround(owner, bounds, kinds, variants);

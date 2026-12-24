@@ -44,6 +44,8 @@ import { PAK128 } from "./pak128";
 import { lotCanvas, lotColour, lotGround, place } from "./lots";
 import { clearSimutransKey, composeObject, parseDat } from "./simutrans";
 import { hash53 } from "../../src/core/random";
+import { writeSidewalkEnds } from "./road-ends";
+import { SIDEWALK_ROADS } from "../../src/core/assets/tiles";
 import { type BuildingSpec, SOURCES, type Source, TILE_SOURCES } from "./sources";
 import {
   type NatureSource,
@@ -549,6 +551,9 @@ for (const source of SOURCES) {
     const graded = grade ? gradeRoad(cut, grade) : cut;
     const images = SQUARE_JUNCTIONS.has(id) ? squareJunctions(graded) : graded;
     images.forEach((img, mask) => writeFileSync(join(out, `mask-${mask}.png`), writePng(img)));
+    // Streets with sidewalks get tapered sidewalk ends, which leave ground showing.
+    const ends = (SIDEWALK_ROADS as readonly string[]).includes(id);
+    if (ends) writeSidewalkEnds(out);
     const manifest = {
       id,
       kind: "road",
@@ -557,7 +562,7 @@ for (const source of SOURCES) {
       aiAssisted: false,
       source: PAK128_ROADS.page,
       density: 2,
-      ...(isOverlay(images) ? { overlay: true } : {}),
+      ...(ends || isOverlay(images) ? { overlay: true } : {}),
     };
     writeFileSync(join(out, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
     ids.push(`roads/${id}`);

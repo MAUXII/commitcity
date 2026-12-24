@@ -97,7 +97,13 @@ describe("readAssets", () => {
     const range = (n: number, name: string) =>
       Array.from({ length: n }, (_, i) => `${name}-${i}.png`);
     write("ground", "grass", "ground", range(4, "variant"), 16);
-    write("roads", "street", "road", range(16, "mask"), 16);
+    write(
+      "roads",
+      "street",
+      "road",
+      [...range(16, "mask"), "end-5-0.png", "end-5-2.png", "end-10-1.png", "end-10-3.png"],
+      16,
+    );
     write("vegetation", "tree", "vegetation", range(3, "variant"), 24);
     write("vegetation", "cactus", "vegetation", range(3, "variant"), 24);
 

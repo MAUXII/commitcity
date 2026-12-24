@@ -122,6 +122,19 @@ export function parseTileManifest(
   return { manifest: m as unknown as TileManifest, problems };
 }
 
+/** Road kinds with sidewalks: their straight tiles have a tapered end (04.3). */
+export const SIDEWALK_ROADS = ["street", "residential"] as const;
+/**
+ * The straight tiles with a sidewalk end: along view x (mask 5) ending toward
+ * view +x or -x, along view y (mask 10) toward +y or -y.
+ */
+export const SIDEWALK_ENDS: readonly { mask: 5 | 10; side: 0 | 1 | 2 | 3 }[] = [
+  { mask: 5, side: 0 },
+  { mask: 5, side: 2 },
+  { mask: 10, side: 1 },
+  { mask: 10, side: 3 },
+];
+
 /** The PNGs a tile folder must contain, with the render-list texture key each one serves. */
 export function tileFiles(manifest: TileManifest): { file: string; textureKey: string }[] {
   const range = (n: number) => Array.from({ length: n }, (_, i) => i);
@@ -132,10 +145,18 @@ export function tileFiles(manifest: TileManifest): { file: string; textureKey: s
         textureKey: `ground/${manifest.id}/${i}`,
       }));
     case "road":
-      return range(ROAD_SHAPE_COUNT).map((mask) => ({
-        file: `mask-${mask}.png`,
-        textureKey: `road/${manifest.id}/${mask}`,
-      }));
+      return [
+        ...range(ROAD_SHAPE_COUNT).map((mask) => ({
+          file: `mask-${mask}.png`,
+          textureKey: `road/${manifest.id}/${mask}`,
+        })),
+        ...((SIDEWALK_ROADS as readonly string[]).includes(manifest.id) ? SIDEWALK_ENDS : []).map(
+          ({ mask, side }) => ({
+            file: `end-${mask}-${side}.png`,
+            textureKey: `road/${manifest.id}/${mask}-end${side}`,
+          }),
+        ),
+      ];
     case "water":
       return range(WATER_SHAPE_COUNT).map((mask) => ({
         file: `mask-${mask}.png`,
