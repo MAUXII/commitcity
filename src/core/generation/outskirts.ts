@@ -8,7 +8,7 @@ import {
   WATER_BODIES,
 } from "@/core/model";
 import { roadsFor } from "./routes";
-import { DECK } from "./levels";
+import { DECK, levelLaneBends } from "./levels";
 import { LAND_GROUND } from "./landscape";
 import { HIGH, farmable, terrainFor } from "./terrain";
 import { decorateFree, groundSeedOf, groundVariant, tileKey } from "./surroundings";
@@ -269,6 +269,17 @@ export function generateOutskirts(owner: string, model: CityModel, ring?: number
         g.variant = groundVariant(groundSeed, t.x, t.y);
         lanes.add(k);
       }
+  }
+  if (lanes.size) {
+    levelLaneBends(roads);
+    // The ground under a lane is the lane's own height.
+    for (const r of roads) {
+      if (r.kind !== "lane") continue;
+      const g = byTile.get(tileKey(r.x, r.y));
+      if (!g) continue;
+      if (r.h) g.h = r.h;
+      else delete g.h;
+    }
   }
   // Past the land drawn the roads go on, over the plain land of the backdrop,
   // so none ends at the edge of the world (04.3 review, P1-03): every road at

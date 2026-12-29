@@ -48,7 +48,15 @@ import { MAIN_STREET_BLOCK, packBuildings } from "./packing";
 import { isParkBlock, parkBlock } from "./parks";
 import { LAND_GROUND, type Land, fieldsOf, landscapeMargin } from "./landscape";
 import { GRADE, HIGH, farmable, terrainFor } from "./terrain";
-import { DECK, LEVEL, STREET_GRADE, envelope, levelsFor } from "./levels";
+import {
+  DECK,
+  LEVEL,
+  STREET_GRADE,
+  envelope,
+  levelLaneBends,
+  levelsFor,
+  straightRoad,
+} from "./levels";
 import { roadsFor } from "./routes";
 import { divideAvenues, medianPlanting } from "./avenues";
 import { farmApron, farmLane, farmsteads, laneCost, terrainLane, tilesUnder } from "./farms";
@@ -1275,14 +1283,8 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
   {
     const at = new Map(roads.map((r) => [key(r.x, r.y), r]));
     const isRoad = (x: number, y: number) => at.has(key(x, y));
-    const levelPiece = (r: RoadTile) => {
-      if (terrain.water(r.x, r.y)) return true;
-      const alongX = isRoad(r.x + 1, r.y) && isRoad(r.x - 1, r.y);
-      const alongY = isRoad(r.x, r.y + 1) && isRoad(r.x, r.y - 1);
-      const sideX = isRoad(r.x + 1, r.y) || isRoad(r.x - 1, r.y);
-      const sideY = isRoad(r.x, r.y + 1) || isRoad(r.x, r.y - 1);
-      return !((alongX && !sideY) || (alongY && !sideX));
-    };
+    const levelPiece = (r: RoadTile) =>
+      !!terrain.water(r.x, r.y) || !straightRoad(r.x, r.y, isRoad);
     const queue = roads.filter((r) => terrain.water(r.x, r.y));
     while (queue.length) {
       const r = queue.pop()!;
@@ -1534,6 +1536,8 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
       kinds.set(key(t.x, t.y), "grass");
       variants.delete(key(t.x, t.y));
     }
+  // A winding lane never breaks into a step between two bends (04.5).
+  if (laneKeys.size) levelLaneBends(roads);
   // A driveway is kept only where a car could drive onto it (04.4 review): the
   // street in front is level with the driveway, and level along that stretch,
   // so no retaining wall or ramp stands between the asphalt and the car.
@@ -1587,9 +1591,13 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
     for (let dx = 0; dx < b.footprint; dx++)
       for (let dy = 0; dy < b.footprint; dy++)
         footprints.add(key(b.origin.x + dx, b.origin.y + dy));
+  // Under a lane the ground is the lane's own height, levelled at its bends.
+  const laneHeight = new Map(
+    roads.filter((r) => r.kind === "lane").map((r) => [key(r.x, r.y), r.h ?? 0]),
+  );
   for (const g of ground) {
     if (g.kind === "water") continue;
-    const h = heightAt(g.x, g.y);
+    const h = laneHeight.get(key(g.x, g.y)) ?? heightAt(g.x, g.y);
     if (h) g.h = h;
     const k = key(g.x, g.y);
     if (
