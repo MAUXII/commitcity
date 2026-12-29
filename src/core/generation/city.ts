@@ -109,8 +109,8 @@ const DRIVEWAY_CHARACTERS: ReadonlySet<Character> = new Set([
   "hamlet",
   "terraces",
 ]);
-/** Tiles from both a works building and a house that are planted as a belt (04.4). */
-const BUFFER_REACH = 2;
+/** Open ground within this many tiles of both a works building and a house is planted as a belt (04.4). */
+const BUFFER_REACH = 4;
 const BUFFER_TREES = ["tree", "pine", "tree", "birch"] as const;
 /** Fifths of the driveways with a car parked on them. */
 const CAR_SHARE = 3;
@@ -1021,7 +1021,7 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
     }
   }
 
-  // A planted belt between works and homes (04.4): open ground within reach of
+  // A planted belt between works and homes (04.4): open ground within BUFFER_REACH of
   // both a works building and a house is planted thick with trees, on either
   // side of the street, so a yard of tanks never stands bare against a garden.
   const bufferDecorations: Decoration[] = [];

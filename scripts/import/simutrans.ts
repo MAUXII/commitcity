@@ -93,29 +93,61 @@ export function clearSimutransKey(img: Img): Img {
 }
 
 /**
- * Clears pak128's drop shadows (04.4): a checkerboard of pure black pixels on
- * the ground beside a building, which over CommitCity's ground reads as a black
- * grid. A pure black pixel with no pure black pixel beside it is shadow; black
- * drawn as part of a building comes in runs.
+ * Softens pak128's drop shadows (04.4): a checkerboard of pure black pixels,
+ * which over CommitCity's ground reads as a black grid. Pure black in small
+ * clusters (up to SHADOW_CLUSTER pixels) is shadow: on the drawing's own lot it
+ * becomes a darker tone of the pixels round it; over open ground it is cleared.
+ * Black drawn as part of a building comes in larger runs and stays.
  */
+const SHADOW_CLUSTER = 12;
 export function clearDitherShadow(img: Img): Img {
   const { width, height } = img;
   const src = img.data;
   const data = src.slice();
+  const at = (x: number, y: number) => (y * width + x) * 4;
+  const inside = (x: number, y: number) => x >= 0 && y >= 0 && x < width && y < height;
   const black = (x: number, y: number) => {
-    if (x < 0 || y < 0 || x >= width || y >= height) return false;
-    const i = (y * width + x) * 4;
+    if (!inside(x, y)) return false;
+    const i = at(x, y);
     return src[i + 3]! > 0 && src[i] === 0 && src[i + 1] === 0 && src[i + 2] === 0;
   };
+  const seen = new Uint8Array(width * height);
   for (let y = 0; y < height; y++)
-    for (let x = 0; x < width; x++)
-      if (
-        black(x, y) &&
-        !black(x - 1, y) &&
-        !black(x + 1, y) &&
-        !black(x, y - 1) &&
-        !black(x, y + 1)
-      )
-        data.fill(0, (y * width + x) * 4, (y * width + x) * 4 + 4);
+    for (let x = 0; x < width; x++) {
+      if (!black(x, y) || seen[y * width + x]) continue;
+      const cluster: [number, number][] = [[x, y]];
+      seen[y * width + x] = 1;
+      for (let i = 0; i < cluster.length; i++) {
+        const [cx, cy] = cluster[i]!;
+        for (const [nx, ny] of [
+          [cx + 1, cy],
+          [cx - 1, cy],
+          [cx, cy + 1],
+          [cx, cy - 1],
+        ] as const)
+          if (black(nx, ny) && !seen[ny * width + nx]) {
+            seen[ny * width + nx] = 1;
+            cluster.push([nx, ny]);
+          }
+      }
+      if (cluster.length > SHADOW_CLUSTER) continue;
+      for (const [cx, cy] of cluster) {
+        const sum = [0, 0, 0];
+        let n = 0;
+        for (let dy = -1; dy <= 1; dy++)
+          for (let dx = -1; dx <= 1; dx++) {
+            if ((!dx && !dy) || !inside(cx + dx, cy + dy) || black(cx + dx, cy + dy)) continue;
+            const j = at(cx + dx, cy + dy);
+            if (!src[j + 3]) continue;
+            for (let k = 0; k < 3; k++) sum[k]! += src[j + k]!;
+            n++;
+          }
+        const i = at(cx, cy);
+        if (n >= 4) {
+          for (let k = 0; k < 3; k++) data[i + k] = Math.floor((sum[k]! / n) * 0.78);
+          data[i + 3] = 255;
+        } else data.fill(0, i, i + 4);
+      }
+    }
   return { ...img, data };
 }
