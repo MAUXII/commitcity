@@ -701,7 +701,7 @@ function frontSteps(variant: number): Canvas {
     return hbox(Math.min(u0, u1), Math.min(v0, v1), z0, Math.max(u0, u1), Math.max(v0, v1), z1);
   };
   const tread: Rgb = brick ? [196, 190, 178] : [170, 166, 158];
-  const riser: Rgb = scale(tread, 0.86);
+  const riser: Rgb = scale(tread, 0.74);
   const parts: HdPart[] = [];
   const RISE = 8;
   const W = 2.6;
@@ -709,7 +709,13 @@ function frontSteps(variant: number): Canvas {
     const a0 = -7.5 + k;
     parts.push({
       solid: slab(0, W, a0, 3.5, k, k + 1),
-      paint: ({ n }) => (n[2] > 0.9 ? tread : riser),
+      paint: ({ p, n }) => {
+        if (n[2] <= 0.9) return riser;
+        // A pale nosing along the front edge of each tread.
+        const along =
+          (side === 0 ? p[1] - 8 : side === 1 ? 8 - p[0] : side === 2 ? 8 - p[1] : p[0] - 8) * dir;
+        return along - a0 < 0.45 && k < RISE - 1 ? scale(tread, 1.14) : tread;
+      },
     });
   }
   // The cheek wall along the open side of the flight, stepped with it.
@@ -730,7 +736,7 @@ function frontSteps(variant: number): Canvas {
 }
 
 /** Concrete of the industrial yards (04.5), for shadows cast on it. */
-const YARD_SHADOW: Rgb = scale(LAND.yard, 0.62);
+const YARD_SHADOW: Rgb = scale(LAND.yard, 0.56);
 
 /**
  * Something stored in an industrial yard (04.5), in variant 2k + axis (axis 0:
@@ -819,8 +825,32 @@ function stock(variant: number): Canvas {
     shadow(1, 4.6, 15, 11.4, 8);
     parts.push({ solid: box(1, 4.6, 0, 15, 11.4, 5.6), paint: ribbed(low) });
     parts.push({ solid: box(1.6, 4.6, 5.6, 14.4, 11.4, 11.2), paint: ribbed(high) });
-    // Doors at the near end: darker frame.
-    parts.push({ solid: box(14.9, 4.8, 0.2, 15.05, 11.2, 5.4), paint: flat(scale(low, 0.7)) });
+    // Doors at both ends: two leaves with locking bars, on each container.
+    for (const [z0, z1, c, a0, a1] of [
+      [0.2, 5.4, low, 14.9, 15.05],
+      [5.8, 11, high, 14.3, 14.45],
+    ] as const) {
+      parts.push({
+        solid: box(a0, 4.8, z0, a1, 11.2, z1),
+        paint: ({ p }) => {
+          const b = axis === 0 ? p[1] : p[0];
+          const bar = [5.9, 7.4, 8.6, 10.1].some((k) => Math.abs(b - k) < 0.3);
+          return scale(c, bar ? 0.55 : Math.abs(b - 8) < 0.25 ? 0.5 : 0.82);
+        },
+      });
+    }
+    // Corner castings: small dark blocks at every corner of both boxes.
+    for (const [a0, a1, z0, z1] of [
+      [1, 15, 0, 5.6],
+      [1.6, 14.4, 5.6, 11.2],
+    ] as const)
+      for (const a of [a0, a1 - 0.6])
+        for (const b of [4.6, 10.8])
+          for (const z of [z0, z1 - 0.5])
+            parts.push({
+              solid: box(a - 0.1, b - 0.1, z, a + 0.7, b + 0.7, z + 0.6),
+              paint: flat([58, 54, 52]),
+            });
   } else if (look === 2) {
     // Steel drums, blue and grey, on two pallets.
     shadow(2, 2.5, 14, 13.5, 3);
@@ -838,8 +868,15 @@ function stock(variant: number): Canvas {
     for (const [a, b, c] of drums) {
       parts.push({
         solid: cyl(a, b, 1.55, 0.8, 4.4),
-        paint: ({ p }) =>
-          scale(c, Math.abs(p[2] - 2) < 0.2 || Math.abs(p[2] - 3.4) < 0.2 ? 0.78 : 1),
+        paint: ({ p, n }) => {
+          // A pale lid with a darker rim, rolling hoops, a dark foot.
+          if (n[2] > 0.9)
+            return Math.hypot(p[0] - (axis === 0 ? a : b), p[1] - (axis === 0 ? b : a)) > 1.15
+              ? scale(c, 0.75)
+              : scale(c, 1.12);
+          if (p[2] < 1.2) return scale(c, 0.6);
+          return scale(c, Math.abs(p[2] - 2) < 0.2 || Math.abs(p[2] - 3.4) < 0.2 ? 0.72 : 1);
+        },
       });
     }
   } else if (look === 3) {
@@ -895,56 +932,146 @@ function stock(variant: number): Canvas {
         0.8 + noise("rubble-skip", Math.floor(p[0] * 1.5), Math.floor(p[1] * 1.5)) * 0.3,
       );
     parts.push({ solid: box(4.3, 4.8, 4.4, 11.7, 11.2, 4.9), paint: rubble });
+    // A reinforced rim and lifting lugs on both sides.
+    parts.push({ solid: box(3, 4.2, 4.4, 13, 4.6, 4.9), paint: flat(scale(yellow, 0.7)) });
+    parts.push({ solid: box(3, 11.4, 4.4, 13, 11.8, 4.9), paint: flat(scale(yellow, 0.7)) });
+    for (const b of [4, 11.6])
+      parts.push({ solid: box(7.4, b, 3.2, 8.6, b + 0.4, 4.2), paint: flat([70, 66, 60]) });
   }
   return trimmed(renderHd(parts, { tiles: 1, density: D, samples: 2, height: 16 }));
 }
 
 /**
- * A lorry at a loading bay (04.5), in variant 2k + axis like a driveway: its
- * cab toward the street (+a), backed up to the works. k: 0 a box van, 1 a
- * curtain-sider; each over painted bay lines.
+ * A lorry at a loading bay (04.5), in variant 4k + side: its cab toward that
+ * side of the tile (as a facing: 0 +x, 1 +y, 2 −x, 3 −y), where the street is,
+ * backed up to the works, so it keeps its place in every view. k: 0 a box van
+ * in weathered white, 1 a curtain-sider. Over painted bay lines, on its own
+ * shadow cast to the lower right.
  */
 const LORRY_LOOKS = 2;
 function lorry(variant: number): Canvas {
-  const axis = variant % 2;
-  const look = Math.floor(variant / 2);
-  const box = (a0: number, b0: number, z0: number, a1: number, b1: number, z1: number) =>
-    axis === 0 ? hbox(a0, b0, z0, a1, b1, z1) : hbox(b0, a0, z0, b1, a1, z1);
+  const side = variant % 4;
+  const look = Math.floor(variant / 4);
+  // a: from the rear (0) to the cab (16); b: across, 0 to 16.
+  const uv = (a: number, b: number): [number, number] =>
+    side === 0 ? [a, b] : side === 1 ? [16 - b, a] : side === 2 ? [16 - a, 16 - b] : [b, 16 - a];
+  const box = (a0: number, b0: number, z0: number, a1: number, b1: number, z1: number) => {
+    const [u0, v0] = uv(a0, b0);
+    const [u1, v1] = uv(a1, b1);
+    return hbox(Math.min(u0, u1), Math.min(v0, v1), z0, Math.max(u0, u1), Math.max(v0, v1), z1);
+  };
   const flat = (c: Rgb) => () => c;
-  const dark: Rgb = [34, 34, 38];
-  const line: Rgb = [214, 190, 70];
+  const along = (p: readonly [number, number, number]) =>
+    side === 0 ? p[0] : side === 1 ? p[1] : side === 2 ? 16 - p[0] : 16 - p[1];
+  const dark: Rgb = [30, 30, 34];
+  const line: Rgb = [206, 182, 74];
   const parts: HdPart[] = [
-    // Bay lines either side of the lorry.
-    { solid: box(0, 3.4, 0, 16, 3.9, 0.08), paint: flat(line), noShadow: true },
-    { solid: box(0, 12.1, 0, 16, 12.6, 0.08), paint: flat(line), noShadow: true },
-    // Shadow on the concrete toward the lower right.
-    {
-      solid: axis === 0 ? hbox(1.6, 3.6, 0, 15.4, 11, 0.06) : hbox(5.4, 1, 0, 12.6, 14.6, 0.06),
+    // Bay lines either side and across the back.
+    { solid: box(0.2, 3.2, 0, 15.8, 3.7, 0.08), paint: flat(line), noShadow: true },
+    { solid: box(0.2, 12.3, 0, 15.8, 12.8, 0.08), paint: flat(line), noShadow: true },
+    { solid: box(0.2, 3.2, 0, 0.7, 12.8, 0.08), paint: flat(line), noShadow: true },
+  ];
+  // The shadow on the concrete, toward the lower right of the sprite.
+  {
+    const [u0, v0] = uv(1, 4.6);
+    const [u1, v1] = uv(15.2, 11.4);
+    const lo = [Math.min(u0, u1), Math.min(v0, v1)];
+    const hi = [Math.max(u0, u1), Math.max(v0, v1)];
+    parts.push({
+      solid: hbox(
+        lo[0]! + 1.5,
+        Math.max(0.1, lo[1]! - 3),
+        0,
+        Math.min(15.9, hi[0]! + 3),
+        hi[1]!,
+        0.1,
+      ),
       paint: flat(YARD_SHADOW),
       noShadow: true,
-    },
-  ];
-  const cab: Rgb = look === 0 ? [228, 226, 220] : [52, 84, 140];
-  const body: Rgb = look === 0 ? [236, 236, 232] : [92, 104, 116];
-  // Wheels.
-  for (const a0 of [1.6, 4.2, 11.6])
-    for (const b0 of [4.4, 11.2])
-      parts.push({ solid: box(a0, b0, 0, a0 + 1.8, b0 + 0.4, 1.8), paint: flat(dark) });
-  // Chassis, cargo body behind, cab in front.
-  parts.push({ solid: box(1, 4.8, 1, 15, 11.2, 1.8), paint: flat([60, 60, 64]) });
-  parts.push({
-    solid: box(1, 4.6, 1.8, 10.6, 11.4, 9),
-    paint: ({ p }) => {
-      const s = axis === 0 ? p[0] : p[1];
-      if (look === 1) return scale(body, s % 1.6 < 0.35 ? 0.86 : 1);
-      return scale(body, p[2] > 8.6 ? 0.9 : 1);
-    },
-  });
-  parts.push({ solid: box(11.2, 5, 1.8, 15, 11, 6.6), paint: flat(cab) });
-  // Windscreen and side windows.
-  parts.push({ solid: box(14.4, 5.4, 4.4, 15.05, 10.6, 6.2), paint: flat([90, 118, 140]) });
-  parts.push({ solid: box(12, 4.95, 4.4, 14, 11.05, 6), paint: flat([90, 118, 140]) });
-  parts.push({ solid: box(11.2, 5, 6.6, 14.6, 11, 7), paint: flat(scale(cab, 0.9)) });
+    });
+  }
+  // Wheels: tyres with a pale hub on the outer face.
+  for (const a0 of [1.8, 4.1, 12])
+    for (const [b0, b1] of [
+      [4.3, 5],
+      [11, 11.7],
+    ] as const)
+      parts.push({
+        solid: box(a0, b0, 0, a0 + 1.9, b1, 1.9),
+        paint: ({ p }) => {
+          const c = Math.hypot(along(p) - (a0 + 0.95), p[2] - 0.95);
+          return c < 0.45 ? [150, 150, 146] : dark;
+        },
+      });
+  // Chassis and bumper.
+  parts.push({ solid: box(1, 5, 1, 15.2, 11, 1.9), paint: flat([52, 52, 56]) });
+  parts.push({ solid: box(15, 4.8, 0.9, 15.6, 11.2, 1.7), paint: flat([40, 40, 44]) });
+  // The cargo body.
+  if (look === 0) {
+    const body: Rgb = [206, 204, 196];
+    parts.push({
+      solid: box(1, 4.6, 1.9, 11, 11.4, 9.2),
+      paint: ({ p, n }) => {
+        if (n[2] > 0.9) return scale(body, 0.93);
+        const a = along(p);
+        // Panel seams along the side, a darker rail at the top, grime low down.
+        const seam = (a - 1) % 2.4 < 0.22 ? 0.86 : 1;
+        const rail = p[2] > 8.6 ? 0.88 : 1;
+        const grime = p[2] < 3 ? 0.9 : 1;
+        // The rear doors, a shade darker.
+        if (a < 1.08) return scale(body, 0.92 * grime);
+        return scale(
+          body,
+          seam * rail * grime * (0.96 + noise("van", Math.floor(a), Math.floor(p[2])) * 0.05),
+        );
+      },
+    });
+    // Rear door seam and lights.
+    parts.push({ solid: box(0.9, 7.9, 2, 1.0, 8.1, 9.1), paint: flat([120, 118, 112]) });
+    for (const [b0, b1] of [
+      [4.7, 5.6],
+      [10.4, 11.3],
+    ] as const)
+      parts.push({ solid: box(0.85, b0, 2.2, 1.0, b1, 2.9), paint: flat([186, 46, 40]) });
+  } else {
+    const curtain: Rgb = [70, 96, 128];
+    parts.push({
+      solid: box(1, 4.6, 1.9, 11, 11.4, 9.2),
+      paint: ({ p, n }) => {
+        if (n[2] > 0.9) return [150, 154, 158];
+        const a = along(p);
+        if (p[2] > 8.6) return [150, 154, 158];
+        if (p[2] < 2.6) return [60, 62, 66];
+        // Folds of the curtain and the straps that hold it down.
+        const fold = 0.9 + Math.sin(a * 3.1) * 0.07;
+        const strap = (a - 1) % 1.6 < 0.2 ? 0.75 : 1;
+        return scale(curtain, fold * strap);
+      },
+    });
+    for (const [b0, b1] of [
+      [4.7, 5.6],
+      [10.4, 11.3],
+    ] as const)
+      parts.push({ solid: box(0.85, b0, 2.2, 1.0, b1, 2.9), paint: flat([186, 46, 40]) });
+  }
+  // The cab: body colour, grille, lamps, windscreen and side windows.
+  const cab: Rgb = look === 0 ? [176, 54, 46] : [58, 88, 140];
+  parts.push({ solid: box(11.3, 5, 1.9, 15.2, 11, 7), paint: flat(cab) });
+  parts.push({ solid: box(11.4, 5.1, 7, 14.8, 10.9, 7.5), paint: flat(scale(cab, 0.85)) });
+  parts.push({ solid: box(15.15, 6.2, 2.1, 15.3, 9.8, 3.8), paint: flat([44, 44, 48]) });
+  for (const [b0, b1] of [
+    [5.3, 6],
+    [10, 10.7],
+  ] as const)
+    parts.push({ solid: box(15.15, b0, 2.4, 15.3, b1, 3.1), paint: flat([236, 226, 168]) });
+  const glass = ({ p }: { p: readonly [number, number, number] }): Rgb =>
+    p[2] > 6 ? [128, 158, 180] : [70, 92, 112];
+  parts.push({ solid: box(15.15, 5.4, 4.3, 15.3, 10.6, 6.6), paint: glass });
+  for (const [b0, b1] of [
+    [4.9, 5.05],
+    [10.95, 11.1],
+  ] as const)
+    parts.push({ solid: box(12.2, b0, 4.3, 14.4, b1, 6.4), paint: glass });
   return trimmed(renderHd(parts, { tiles: 1, density: D, samples: 2, height: 16 }));
 }
 
@@ -1136,7 +1263,7 @@ for (const kind of [
 }
 for (const [kind, count, draw] of [
   ["yard-stock", 2 * STOCK_LOOKS, stock],
-  ["lorry", 2 * LORRY_LOOKS, lorry],
+  ["lorry", 4 * LORRY_LOOKS, lorry],
   ["yard-fence", 4, meshFence],
   ["front-steps", 16, frontSteps],
 ] as const) {

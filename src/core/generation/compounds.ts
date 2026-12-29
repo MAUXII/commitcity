@@ -17,12 +17,23 @@ export interface Works {
 export interface Compound {
   /** Tiles paved as yard, in row order. */
   yard: { x: number; y: number }[];
-  /** A lorry backed up to a works, its long side along `axis` (0: x, 1: y). */
-  lorries: { x: number; y: number; axis: 0 | 1; look: number }[];
+  /**
+   * Loading bays, one per works that has any: the places a lorry may stand,
+   * best first, each with the side of its tile the street is on (the cab faces
+   * it), and the lorry's look.
+   */
+  bays: { candidates: Bay[]; look: number }[];
   /** Goods stored on the yard. */
   stock: { x: number; y: number; axis: 0 | 1; look: number }[];
   /** Fence pieces: along the tile's +x edge (0) or +y edge (1). */
   fences: { x: number; y: number; edge: 0 | 1; look: number }[];
+}
+
+/** A yard tile at the street where a lorry can load, cab toward `side`. */
+export interface Bay {
+  x: number;
+  y: number;
+  side: 0 | 1 | 2 | 3;
 }
 
 export interface CompoundArea {
@@ -39,9 +50,8 @@ export const STOCK_LOOKS = 7;
 export const LORRY_LOOKS = 2;
 /** Fence finishes. */
 export const FENCE_LOOKS = 2;
-/** Twentieths of the inner yard tiles with goods stored on them, and of those at the street. */
-const STOCK_SHARE = 9;
-const STREET_STOCK_SHARE = 2;
+/** Twentieths of the yard tiles against a wall or fence with goods stored on them. */
+const STOCK_SHARE = 11;
 
 const STEPS = [
   [1, 0],
@@ -49,6 +59,8 @@ const STEPS = [
   [0, 1],
   [0, -1],
 ] as const;
+/** The side (as a building's facing) each step goes toward. */
+const FACING_OF_STEP = [0, 2, 1, 3] as const;
 
 /**
  * The compound of the works in one block. `open` says whether a tile of the
@@ -64,7 +76,7 @@ export function compoundOf(
   road: (x: number, y: number) => boolean,
   fenceable: (x: number, y: number) => boolean,
 ): Compound {
-  const out: Compound = { yard: [], lorries: [], stock: [], fences: [] };
+  const out: Compound = { yard: [], bays: [], stock: [], fences: [] };
   if (!works.length) return out;
   const yard = new Set<string>();
   const id = (x: number, y: number) => `${x},${y}`;
@@ -84,17 +96,15 @@ export function compoundOf(
       }
   if (!out.yard.length) return out;
   const isYard = (x: number, y: number) => yard.has(id(x, y));
-  const blockRoll = hash53(`${owner}:compound:${block.x},${block.y}`);
-  const fenceLook = blockRoll % FENCE_LOOKS;
+  const fenceLook = hash53(`${owner}:compound:${block.x},${block.y}`) % FENCE_LOOKS;
 
-  // A loading bay for each works: a yard tile beside it with the street just
-  // past, the lorry's long side across the street.
-  const taken = new Set<string>();
+  // Loading bays: for each works, the yard tiles beside it with the street just
+  // past, best first: backed up to the works with the street straight ahead,
+  // then beside it with the street to one side. The city keeps the first one a
+  // lorry can drive onto (the street level with it) once heights are known.
   for (const w of works) {
-    // Backed up to the works with the street straight ahead, or failing that
-    // beside it with the street to one side.
-    const bays: { x: number; y: number; axis: 0 | 1 }[] = [];
-    const side: { x: number; y: number; axis: 0 | 1 }[] = [];
+    const ahead: Bay[] = [];
+    const beside: Bay[] = [];
     for (let i = 0; i < w.size; i++)
       for (const [x, y, dx, dy] of [
         [w.x + w.size, w.y + i, 1, 0],
@@ -102,36 +112,36 @@ export function compoundOf(
         [w.x + i, w.y + w.size, 0, 1],
         [w.x + i, w.y - 1, 0, -1],
       ] as const) {
-        if (!isYard(x, y) || taken.has(id(x, y))) continue;
-        for (const [sx, sy] of STEPS) {
-          if (sx === -dx && sy === -dy) continue;
-          if (!road(x + sx, y + sy)) continue;
-          (sx === dx && sy === dy ? bays : side).push({ x, y, axis: sx !== 0 ? 0 : 1 });
-        }
+        if (!isYard(x, y)) continue;
+        STEPS.forEach(([sx, sy], k) => {
+          if (sx === -dx && sy === -dy) return;
+          if (!road(x + sx, y + sy)) return;
+          (sx === dx && sy === dy ? ahead : beside).push({ x, y, side: FACING_OF_STEP[k]! });
+        });
       }
-    const pick = bays.length ? bays : side;
-    if (!pick.length) continue;
     const roll = hash53(`${owner}:lorry:${w.x},${w.y}`);
-    const bay = pick[roll % pick.length]!;
-    taken.add(id(bay.x, bay.y));
-    out.lorries.push({ ...bay, look: Math.floor(roll / 8) % LORRY_LOOKS });
+    // A different start in each list, so works of a row do not all pick alike.
+    const turn = <T>(list: T[]) => list.map((_, i) => list[(i + roll) % list.length]!);
+    const candidates = [...turn(ahead), ...turn(beside)];
+    if (candidates.length) out.bays.push({ candidates, look: Math.floor(roll / 8) % LORRY_LOOKS });
   }
 
+  // Stored goods stand in small groups against walls and fences, never on a
+  // tile at the street (the way in and out, and where the lorries stand), so the
+  // middle of the yard and its frontage stay open for vehicles. Neighbouring
+  // tiles of a group share the same kind of load.
   for (const { x, y } of out.yard) {
-    if (taken.has(id(x, y))) continue;
-    const street = STEPS.some(([dx, dy]) => road(x + dx, y + dy));
+    if (STEPS.some(([dx, dy]) => road(x + dx, y + dy))) continue;
+    const against = STEPS.some(([dx, dy]) => !isYard(x + dx, y + dy));
+    if (!against) continue;
     const roll = hash53(`${owner}:stock:${x},${y}`);
-    if (roll % 20 >= (street ? STREET_STOCK_SHARE : STOCK_SHARE)) continue;
-    // Long loads lie along the yard's longer run through the tile.
-    let runX = 0;
-    let runY = 0;
-    for (const s of [1, -1]) {
-      if (isYard(x + s, y)) runX++;
-      if (isYard(x, y + s)) runY++;
-    }
-    const axis: 0 | 1 =
-      runX === runY ? ((Math.floor(roll / 20) % 2) as 0 | 1) : runX > runY ? 0 : 1;
-    out.stock.push({ x, y, axis, look: Math.floor(roll / 40) % STOCK_LOOKS });
+    if (roll % 20 >= STOCK_SHARE) continue;
+    const group = hash53(`${owner}:stock-group:${Math.floor(x / 2)},${Math.floor(y / 2)}`);
+    // Long loads lie along the wall or fence they stand against.
+    const wallX = !isYard(x + 1, y) || !isYard(x - 1, y);
+    const wallY = !isYard(x, y + 1) || !isYard(x, y - 1);
+    const axis: 0 | 1 = wallX === wallY ? ((group % 2) as 0 | 1) : wallX ? 1 : 0;
+    out.stock.push({ x, y, axis, look: Math.floor(group / 2) % STOCK_LOOKS });
   }
 
   // The fence: every edge between the yard and other land.

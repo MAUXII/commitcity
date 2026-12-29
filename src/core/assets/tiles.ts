@@ -44,10 +44,10 @@ export const DECORATION_VARIANTS: Readonly<Record<string, number>> = {
   fence: 6,
   "garden-hedge": 6,
   "garden-wall": 6,
-  // Industrial yards (04.5): seven loads and two lorries along either axis, and
-  // a mesh fence in two finishes along either edge.
+  // Industrial yards (04.5): seven loads along either axis, two lorries toward
+  // each side, and a mesh fence in two finishes along either edge.
   "yard-stock": 14,
-  lorry: 4,
+  lorry: 8,
   "yard-fence": 4,
   // Front steps up a terrace wall: four looks against each side (04.5).
   "front-steps": 16,

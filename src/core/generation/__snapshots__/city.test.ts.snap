@@ -475,12 +475,12 @@ exports[`generateCity > is deterministic and matches its snapshot (large) 1`] = 
   "catalogVersion": "053cbeee7dbc51",
   "counts": {
     "buildings": 423,
-    "decorations": 7707,
+    "decorations": 7708,
     "dirt": 283,
     "ground": 17856,
     "roads": 1013,
   },
-  "digest": "17db948e7a35f0",
+  "digest": "16b0111b36a849",
   "generatorVersion": 25,
 }
 `;

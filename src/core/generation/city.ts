@@ -63,7 +63,7 @@ import { divideAvenues, medianPlanting } from "./avenues";
 import { farmApron, farmLane, farmsteads, laneCost, terrainLane, tilesUnder } from "./farms";
 import { growthFor } from "./growth";
 import { type DividerKind, type YardHouse, yardsOf } from "./yards";
-import { type Works, compoundOf } from "./compounds";
+import { type Compound, type Works, compoundOf } from "./compounds";
 import {
   GROUND_MARGIN,
   connectRoads,
@@ -1135,6 +1135,7 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
   // each works' loading bay, instead of a lawn.
   const compoundTiles = new TileSet(bounds);
   const compoundDecorations: Decoration[] = [];
+  const compoundBays: Compound["bays"] = [];
   {
     const roadKeys = new TileSet(
       bounds,
@@ -1177,15 +1178,7 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
         blocked.add(k);
         compoundTiles.add(k);
       }
-      for (const l of c.lorries)
-        compoundDecorations.push({
-          x: l.x,
-          y: l.y,
-          kind: "lorry",
-          variant: l.look,
-          axis: l.axis,
-          repoId: "yard",
-        });
+      compoundBays.push(...c.bays);
       for (const t of c.stock)
         compoundDecorations.push({
           x: t.x,
@@ -1570,6 +1563,43 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
       drivewayDecorations.splice(i, 1);
     }
   }
+  // A lorry stands at the first loading bay it can drive onto (04.5 review): the
+  // street beside the bay is level with the yard, and level along that stretch,
+  // so no retaining wall or ramp stands between the asphalt and the bay.
+  const lorryDecorations: Decoration[] = [];
+  {
+    const roadHeight = new Map(roads.map((r) => [key(r.x, r.y), r.h ?? 0]));
+    const usedBays = new Set<number>();
+    const STEP_OF: readonly (readonly [number, number])[] = [
+      [1, 0],
+      [0, 1],
+      [-1, 0],
+      [0, -1],
+    ];
+    for (const { candidates, look } of compoundBays) {
+      const bay = candidates.find((c) => {
+        if (usedBays.has(key(c.x, c.y))) return false;
+        const [dx, dy] = STEP_OF[c.side]!;
+        const at = roadHeight.get(key(c.x + dx, c.y + dy));
+        const h = heightAt(c.x, c.y);
+        if (at !== h) return false;
+        return [
+          roadHeight.get(key(c.x + dx + dy, c.y + dy + dx)),
+          roadHeight.get(key(c.x + dx - dy, c.y + dy - dx)),
+        ].every((a) => a === undefined || a === h);
+      });
+      if (!bay) continue;
+      usedBays.add(key(bay.x, bay.y));
+      lorryDecorations.push({
+        x: bay.x,
+        y: bay.y,
+        kind: "lorry",
+        variant: look,
+        side: bay.side,
+        repoId: "yard",
+      });
+    }
+  }
   // Front steps (04.5): a house whose terrace stands a level above the street in
   // front of it gets a flight up the retaining wall from the pavement, so its
   // front door is reached from the street. Only on a level stretch of a street
@@ -1616,6 +1646,7 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
     ...bufferDecorations,
     ...compoundDecorations,
     ...stepDecorations,
+    ...lorryDecorations,
     ...farms.filter((f) => inMap(f.x, f.y)),
     ...decorateFree(
       owner,

@@ -23,12 +23,14 @@ describe("compoundOf", () => {
     expect(yard.has(`${2 + 2 + YARD_REACH},3`)).toBe(false);
   });
 
-  it("backs a lorry up to the works with the street straight ahead", () => {
-    expect(c.lorries).toHaveLength(1);
-    const l = c.lorries[0]!;
-    expect(l.y).toBe(4);
-    expect(l.x === 2 || l.x === 3).toBe(true);
-    expect(l.axis).toBe(1);
+  it("offers a loading bay backed up to the works with the street straight ahead first", () => {
+    expect(c.bays).toHaveLength(1);
+    const first = c.bays[0]!.candidates[0]!;
+    expect(first.y).toBe(4);
+    expect(first.x === 2 || first.x === 3).toBe(true);
+    // The street is on the bay's +y side.
+    expect(first.side).toBe(1);
+    for (const b of c.bays[0]!.candidates) expect(yard.has(`${b.x},${b.y}`)).toBe(true);
   });
 
   it("fences the yard from other land, never from the street", () => {
@@ -44,9 +46,18 @@ describe("compoundOf", () => {
     }
   });
 
-  it("stores goods off the loading bay, and is deterministic", () => {
-    const bay = `${c.lorries[0]!.x},${c.lorries[0]!.y}`;
-    for (const s of c.stock) expect(`${s.x},${s.y}`).not.toBe(bay);
+  it("stores goods against walls and fences, never at the street, and is deterministic", () => {
+    expect(c.stock.length).toBeGreaterThan(0);
+    for (const t of c.stock) {
+      expect(road(t.x, t.y + 1)).toBe(false);
+      const against = [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ].some(([dx, dy]) => !yard.has(`${t.x + dx!},${t.y + dy!}`));
+      expect(against).toBe(true);
+    }
     expect(compoundOf("octocat", block, works, open, road, fenceable)).toEqual(c);
   });
 
