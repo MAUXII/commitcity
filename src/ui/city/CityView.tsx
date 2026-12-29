@@ -49,6 +49,8 @@ export function CityView({ initial }: { initial: CityParams }) {
     selectedMonth,
     hoveredMonth,
     stats,
+    dayMode,
+    nextDayMode,
   } = useCity(input, initial);
 
   useEffect(() => {
@@ -100,6 +102,15 @@ export function CityView({ initial }: { initial: CityParams }) {
           zoom <button onClick={() => setZoom(zoom - 1)}>-</button> {zoom}{" "}
           <button onClick={() => setZoom(zoom + 1)}>+</button>
         </span>
+        <button onClick={nextDayMode} title="time of day (t)">
+          {dayMode === "cycle"
+            ? "day running"
+            : dayMode === 12
+              ? "noon"
+              : dayMode < 21
+                ? "evening"
+                : "night"}
+        </button>
         <span data-testid="city-stats">
           {buildingCount} buildings · {stats.fps} fps · {stats.sprites} sprites
         </span>
@@ -108,7 +119,7 @@ export function CityView({ initial }: { initial: CityParams }) {
             ? hovered.name
             : hoveredMonth
               ? monthSummary(hoveredMonth)
-              : "arrows pan · +/- zoom · q/e rotate · n/p next"}
+              : "arrows pan · +/- zoom · q/e rotate · n/p next · t time"}
         </span>
       </div>
       {selected && <InfoPanel owner={input.owner} repo={selected} onClose={() => select(null)} />}

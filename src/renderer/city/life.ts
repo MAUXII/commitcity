@@ -1,5 +1,5 @@
-import { Container, Sprite } from "pixi.js";
-import type { CityModel } from "@/core/model";
+import { Container, Graphics, GraphicsContext, Sprite } from "pixi.js";
+import type { CityModel, RoadTile } from "@/core/model";
 import { type LifePlan, type Route, planLife, poseAt } from "@/core/life";
 import {
   type Orientation,
@@ -30,6 +30,8 @@ const WALKER_FEET = 8;
 interface Agent {
   route: Route;
   sprite: Sprite;
+  /** A car's headlights on the road ahead, shown at night. */
+  beam: Graphics | null;
   kind: "car" | "walker";
   slot: Container | null;
 }
@@ -45,6 +47,7 @@ interface Agent {
 export class CityLife {
   private agents: Agent[] = [];
   private slots = new Map<number, Container>();
+  private slotSet = new Set<Container>();
   private slotOf: (x: number, y: number) => { index: number } = () => ({ index: 0 });
   /** Corner heights of each road tile in view space, for cars on hills and bridges. */
   private corners = new Map<string, [number, number, number, number] | null>();
@@ -52,6 +55,9 @@ export class CityLife {
   private tile: TileSize = { width: 32, height: 16 };
   private bounds = { minX: 0, minY: 0, maxX: 0, maxY: 0 };
   private plan: LifePlan | null = null;
+  /** Headlight pools toward each view side, shared by every car. */
+  private beams: GraphicsContext[] = [];
+  private night = 0;
   private planned: CityModel | null = null;
 
   get count(): number {
@@ -65,6 +71,8 @@ export class CityLife {
   build(
     layer: Container,
     model: CityModel,
+    /** The map's roads and those past its edge (Surroundings.roads). */
+    roads: readonly RoadTile[],
     list: RenderList,
     orientation: Orientation,
     tile: TileSize,
@@ -73,11 +81,12 @@ export class CityLife {
   ) {
     this.agents = [];
     this.slots.clear();
+    this.slotSet.clear();
     this.orientation = orientation;
     this.tile = tile;
     this.bounds = model.bounds;
     if (this.planned !== model) {
-      this.plan = planLife(model.roads, {
+      this.plan = planLife(roads, {
         seed,
         bounds: model.bounds,
         carLooks: CAR_LOOKS,
@@ -104,16 +113,59 @@ export class CityLife {
       slot.sortableChildren = true;
       layer.addChildAt(slot, Math.min(index, layer.children.length));
       this.slots.set(index, slot);
+      this.slotSet.add(slot);
     }
     const make = (route: Route, kind: Agent["kind"]) => {
       const key = kind === "car" ? `decoration/car/${route.look * 4}` : `decoration/walker/0`;
       const sprite = new Sprite(textures.texture(key));
       sprite.scale.set(1 / textures.density(key));
       sprite.cullable = true;
-      this.agents.push({ route, sprite, kind, slot: null });
+      const beam = kind === "car" ? new Graphics(this.beamContext(0)) : null;
+      if (beam) {
+        beam.blendMode = "add";
+        beam.visible = false;
+      }
+      this.agents.push({ route, sprite, beam, kind, slot: null });
     };
     for (const route of this.plan!.cars) make(route, "car");
     for (const route of this.plan!.walkers) make(route, "walker");
+  }
+
+  /** A soft pool of headlight on the road ahead of a car facing `side`, round (0, 0). */
+  private beamContext(side: number): GraphicsContext {
+    if (!this.beams.length) {
+      const { width, height } = this.tile;
+      for (let s = 0; s < 4; s++) {
+        const dx = s === 0 ? 1 : s === 2 ? -1 : 0;
+        const dy = s === 1 ? 1 : s === 3 ? -1 : 0;
+        const ax = ((dx - dy) * width) / 2;
+        const ay = ((dx + dy) * height) / 2;
+        const c = new GraphicsContext();
+        // Two overlapping pools, brighter near the car.
+        c.ellipse(ax * 0.45, ay * 0.45, width * 0.16, height * 0.16).fill({
+          color: 0xfff2c0,
+          alpha: 0.22,
+        });
+        c.ellipse(ax * 0.3, ay * 0.3, width * 0.09, height * 0.09).fill({
+          color: 0xfff2c0,
+          alpha: 0.25,
+        });
+        this.beams.push(c);
+      }
+    }
+    return this.beams[side]!;
+  }
+
+  /** Tints cars and people for the hour and turns headlights on (`lights` 0–1). */
+  setSky(tint: number, lights: number) {
+    this.night = lights;
+    for (const agent of this.agents) {
+      agent.sprite.tint = tint;
+      if (agent.beam) {
+        agent.beam.alpha = lights;
+        agent.beam.visible = lights > 0.05 && agent.sprite.visible;
+      }
+    }
   }
 
   /** Moves everyone to where they are `t` seconds into the day. */
@@ -135,6 +187,7 @@ export class CityLife {
         pose.tile.y > bounds.maxY;
       if (out) {
         sprite.visible = false;
+        if (agent.beam) agent.beam.visible = false;
         continue;
       }
       sprite.visible = true;
@@ -182,10 +235,26 @@ export class CityLife {
       if (slot !== agent.slot) {
         agent.slot?.removeChild(sprite);
         slot?.addChild(sprite);
+        if (agent.beam) {
+          agent.slot?.removeChild(agent.beam);
+          slot?.addChild(agent.beam);
+        }
         agent.slot = slot;
       }
       sprite.zIndex = view.x + view.y;
+      if (agent.beam) {
+        agent.beam.context = this.beamContext(heading);
+        agent.beam.position.set(Math.round(p.x), Math.round(p.y - h));
+        // Under the car when it drives away from the camera, over the road ahead otherwise.
+        agent.beam.zIndex = view.x + view.y + (heading < 2 ? 0.01 : -0.01);
+        agent.beam.visible = this.night > 0.05;
+      }
     }
+  }
+
+  /** Whether a child of the object layer is one of the slots holding cars and people. */
+  isSlot(child: Container): boolean {
+    return this.slotSet.has(child);
   }
 
   setVisible(visible: boolean) {
@@ -193,7 +262,10 @@ export class CityLife {
   }
 
   destroy() {
-    for (const agent of this.agents) agent.sprite.destroy();
+    for (const agent of this.agents) {
+      agent.sprite.destroy();
+      agent.beam?.destroy();
+    }
     this.agents = [];
     this.slots.clear();
   }

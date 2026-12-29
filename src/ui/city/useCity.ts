@@ -30,7 +30,13 @@ export interface CityStart {
   at?: { x: number; y: number } | null;
   /** Dev only: city life frozen at this many seconds, for screenshots alike. */
   lifeTime?: number | null;
+  /** The hour of the day to show at first ("cycle": the day runs by itself). Default noon. */
+  hour?: number | "cycle" | null;
 }
+
+/** What the time-of-day control steps through: noon, evening, night, then the day running by itself. */
+export const DAY_MODES = [12, 19.5, 23, "cycle"] as const;
+export type DayMode = number | "cycle";
 
 export interface City {
   hostRef: RefObject<HTMLDivElement | null>;
@@ -47,6 +53,9 @@ export interface City {
   selectedMonth: MonthInput | null;
   hoveredMonth: MonthInput | null;
   stats: { fps: number; sprites: number };
+  dayMode: DayMode;
+  /** Steps to the next of DAY_MODES. */
+  nextDayMode: () => void;
 }
 
 /**
@@ -63,6 +72,12 @@ export function useCity(input: CityInput, start: CityStart): City {
   const [zoom, setZoomState] = useState(0);
   const [stats, setStats] = useState({ fps: 0, sprites: 0 });
   const [hovered, setHovered] = useState<string | null>(null);
+  const [dayMode, setDayMode] = useState<DayMode>(start.hour ?? 12);
+  const nextDayMode = () =>
+    setDayMode((m) => {
+      const i = DAY_MODES.findIndex((d) => d === m);
+      return DAY_MODES[(i + 1) % DAY_MODES.length]!;
+    });
 
   // Undefined while loading; null when no artist assets have been packed.
   const [assets, setAssets] = useState<LoadedAssets | null | undefined>(undefined);
@@ -164,6 +179,10 @@ export function useCity(input: CityInput, start: CityStart): City {
   }, [ready, selected]);
 
   useEffect(() => {
+    if (ready) rendererRef.current?.setHour(dayMode === "cycle" ? null : dayMode);
+  }, [ready, dayMode, assets]);
+
+  useEffect(() => {
     if (passive) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -191,6 +210,7 @@ export function useCity(input: CityInput, start: CityStart): City {
         q: () => setOrientation((o) => ((o + 3) % 4) as Orientation),
         e: () => setOrientation((o) => ((o + 1) % 4) as Orientation),
         n: () => cycle(1),
+        t: () => nextDayMode(),
         p: () => cycle(-1),
         Escape: () => setSelected(null),
       };
@@ -244,5 +264,7 @@ export function useCity(input: CityInput, start: CityStart): City {
     selectedMonth: (selected && months.get(selected)) || null,
     hoveredMonth: (hovered && months.get(hovered)) || null,
     stats,
+    dayMode,
+    nextDayMode,
   };
 }

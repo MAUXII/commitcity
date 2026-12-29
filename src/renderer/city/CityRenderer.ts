@@ -29,6 +29,7 @@ import type { LoadedAssets } from "./loadAssets";
 import { buildBackdrop } from "./backdrop";
 import { shading } from "./shading";
 import { SHORE_DENSITY, shorePainter } from "./shores";
+import { SECONDS_PER_HOUR, skyAt } from "@/core/life";
 import { CityLife } from "./life";
 import { CityTextures } from "./textures";
 
@@ -70,6 +71,11 @@ export class CityRenderer {
   private lifeFrozen = false;
   private lifeEnabled = true;
   private sinceLife = 0;
+  /** The hour shown, or null when the day runs by itself with city life. */
+  private hour: number | null = 12;
+  /** Lit windows and lamp heads, drawn untinted among the objects. */
+  private lights = new Set<Container>();
+  private skyKey = "";
 
   /** The repository under the mouse changed (null when none). */
   onHoverChange: (repoId: string | null) => void = () => {};
@@ -113,6 +119,40 @@ export class CityRenderer {
     this.placeLife();
   }
 
+  /** Shows the city at an hour of the day (0–24), or lets the day run (null). */
+  setHour(hour: number | null) {
+    this.hour = hour;
+    this.applySky();
+  }
+
+  private currentHour() {
+    return this.hour ?? (8 + this.lifeTime / SECONDS_PER_HOUR) % 24;
+  }
+
+  /** Tints the city for the hour and turns its lights up or down. */
+  private applySky() {
+    const sky = skyAt(this.currentHour());
+    const q = (v: number) => Math.round(v * 255);
+    const key = `${sky.tint.map(q).join(",")}|${Math.round(sky.lights * 50)}`;
+    if (key === this.skyKey) return;
+    this.skyKey = key;
+    const hex = (c: readonly number[]) => (q(c[0]!) << 16) | (q(c[1]!) << 8) | q(c[2]!);
+    const tint = hex(sky.tint);
+    // Cars and people are lit by the street lamps, a little brighter than the rest.
+    const lifeTint = hex(sky.tint.map((c) => c + (1 - c) * 0.3 * sky.lights));
+    this.stage.groundLayer.tint = tint;
+    this.stage.roadLayer.visible = sky.lights > 0;
+    this.stage.roadLayer.alpha = sky.lights;
+    for (const child of this.stage.objectLayer.children) {
+      if (this.lights.has(child)) {
+        child.visible = sky.lights > 0;
+        child.alpha = Math.min(1, sky.lights * 1.2);
+      } else if (!this.life.isSlot(child)) child.tint = tint;
+    }
+    this.life.setSky(lifeTint, sky.lights);
+    this.stage.requestRender();
+  }
+
   private stepLife(deltaMS: number) {
     if (this.lifeFrozen || !this.lifeEnabled || this.life.count === 0) return;
     this.sinceLife += deltaMS;
@@ -125,6 +165,7 @@ export class CityRenderer {
 
   private placeLife() {
     if (!this.textures) return;
+    if (this.hour === null) this.applySky();
     this.life.setVisible(this.lifeEnabled);
     if (this.lifeEnabled) this.life.update(this.lifeTime, this.textures);
     this.stage.requestRender();
@@ -442,6 +483,7 @@ export class CityRenderer {
     for (const chunk of chunks.values()) this.stage.groundLayer.addChild(chunk);
     this.stage.groundLayer.addChild(trees);
     this.stage.tileCount = list.ground.length + list.roads.length;
+    const objectSprites: Container[] = [];
     for (const item of list.objects) {
       if (item.cap) {
         // Raised ground drawn again in front of a lower building (renderList.ts).
@@ -456,6 +498,7 @@ export class CityRenderer {
         if (item.cap.walls.length) cap.addChild(drawWalls(item.cap.walls));
         cap.cullable = true;
         this.stage.objectLayer.addChild(cap);
+        objectSprites.push(cap);
         continue;
       }
       const sprite = new Sprite(textures.texture(item.textureKey));
@@ -471,18 +514,23 @@ export class CityRenderer {
       sprite.position.set(origin.x, origin.y);
       sprite.cullable = true;
       this.stage.objectLayer.addChild(sprite);
+      objectSprites.push(sprite);
     }
     this.objects = list.objects;
     const { bounds } = scene.model;
     this.life.build(
       this.stage.objectLayer,
       scene.model,
+      [...scene.model.roads, ...(scene.surroundings?.roads ?? [])],
       list,
       scene.orientation,
       tile,
       textures,
       `${bounds.minX},${bounds.minY},${bounds.maxX},${bounds.maxY}:${scene.model.roads.length}`,
     );
+    this.addLights(list.objects, objectSprites, textures, tile);
+    this.skyKey = "";
+    this.applySky();
     this.placeLife();
     this.drawOverlay();
 
@@ -501,6 +549,77 @@ export class CityRenderer {
       this.drawOverlay();
       this.onHoverChange(null);
     }
+  }
+
+  /**
+   * Night lights: each building's lit windows right after it in the draw order
+   * (so what stands in front hides them too), a lamp's head after the lamp, and
+   * the pool of light each lamp throws on the ground, under all the objects.
+   */
+  private addLights(
+    items: readonly RenderItem[],
+    sprites: readonly Container[],
+    textures: CityTextures,
+    tile: TileSize,
+  ) {
+    this.lights.clear();
+    const after = new Map<Container, Container>();
+    const pools = new Graphics();
+    items.forEach((item, i) => {
+      const sprite = sprites[i]!;
+      if (item.pickId !== undefined) {
+        // Which windows are lit, by building, so neighbours of one design differ.
+        let h = 0;
+        for (const ch of item.pickId) h = (Math.imul(h, 31) + ch.charCodeAt(0)) | 0;
+        const texture = textures.lights(item.textureKey, (h >>> 0) % 4);
+        if (!texture) return;
+        const light = new Sprite(texture);
+        light.scale.copyFrom((sprite as Sprite).scale);
+        light.position.copyFrom(sprite.position);
+        light.cullable = true;
+        after.set(sprite, light);
+      } else if (item.textureKey.startsWith("decoration/lamp/")) {
+        const mask = textures.mask(item.textureKey);
+        const origin = spriteOrigin(item, mask.width, mask.height);
+        // The lamp's head: the middle of its topmost opaque row.
+        let top = 0;
+        let left = -1;
+        let right = -1;
+        for (; top < mask.height && left < 0; top++)
+          for (let x = 0; x < mask.width; x++)
+            if (mask.opaque[top * mask.width + x]) {
+              if (left < 0) left = x;
+              right = x;
+            }
+        if (left < 0) return;
+        const head = new Graphics()
+          .rect(origin.x + left, origin.y + top, right - left + 1, 2)
+          .fill(0xfff0b0);
+        after.set(sprite, head);
+        pools
+          .ellipse(
+            item.screenX,
+            item.screenY - tile.height / 2,
+            tile.width * 0.45,
+            tile.height * 0.45,
+          )
+          .fill({ color: 0xffd890, alpha: 0.28 });
+      }
+    });
+    const layer = this.stage.objectLayer;
+    const order: Container[] = [];
+    for (const child of layer.children) {
+      order.push(child);
+      const light = after.get(child);
+      if (light) {
+        order.push(light);
+        this.lights.add(light);
+      }
+    }
+    layer.removeChildren();
+    for (const child of order) layer.addChild(child);
+    pools.blendMode = "add";
+    this.stage.roadLayer.addChild(pools);
   }
 
   /** Redraws the hover and selection outlines; the selection wins when both apply. */

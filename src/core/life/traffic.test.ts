@@ -83,3 +83,41 @@ describe("depthSlots", () => {
     }
   });
 });
+
+describe("skyAt", () => {
+  it("is plain daylight at noon and dark with lights at midnight", async () => {
+    const { skyAt } = await import("./sky");
+    expect(skyAt(12)).toEqual({ tint: [1, 1, 1], lights: 0 });
+    expect(skyAt(0).lights).toBe(1);
+    expect(skyAt(24)).toEqual(skyAt(0));
+    expect(skyAt(-1)).toEqual(skyAt(23));
+    const dusk = skyAt(19);
+    expect(dusk.lights).toBeGreaterThan(0);
+    expect(dusk.lights).toBeLessThan(1);
+  });
+});
+
+describe("planLife on a divided avenue", () => {
+  it("keeps cars off the verges of a fork and drives over the bridge", async () => {
+    const large = (await import("../../../fixtures/large.json")).default;
+    const { generateOutskirts } = await import("@/core/generation");
+    const { forkPiece } = await import("@/core/view");
+    const input = { ...parseCityInput(large), owner: "demo7" };
+    const m = generateCity(input, PLACEHOLDER_CATALOG);
+    const roads = [...m.roads, ...generateOutskirts("demo7", m).roads];
+    const p = planLife(roads, { ...options, bounds: m.bounds });
+    const paved = new Set(
+      roads.filter((r) => CAR_ROADS.has(r.kind ?? "street")).map((r) => `${r.x},${r.y}`),
+    );
+    const kinds = new Map(roads.map((r) => [`${r.x},${r.y}`, r.kind]));
+    let forks = 0;
+    for (const r of p.cars)
+      for (const t of r.tiles) {
+        const f = forkPiece(t, paved, kinds);
+        if (!f) continue;
+        forks++;
+        expect(f.lane === 1 || f.row === 2).toBe(true);
+      }
+    expect(forks).toBeGreaterThan(0);
+  });
+});

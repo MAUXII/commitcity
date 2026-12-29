@@ -1,6 +1,7 @@
 import type { RoadKind, RoadTile } from "@/core/model";
 import { createRandom, hash53 } from "@/core/random";
-import type { Side, TilePoint } from "@/core/view";
+import { FORK_ROWS } from "@/core/assets";
+import { type Side, type TilePoint, forkPiece } from "@/core/view";
 
 // City life without a backend (richness plan, phase B): cars on the paved roads
 // and people on the pavements. Everything here is a pure function of the city
@@ -55,63 +56,189 @@ const TILES_PER_CAR = 9;
 const TILES_PER_WALKER = 7;
 const MAX_CARS = 220;
 const MAX_WALKERS = 260;
-/** Longest route walked before it closes, in tiles. */
-const MAX_ROUTE = 160;
+/** Tiles driven at random before heading back to the start, at most. */
+const WANDER = 80;
+/** How far past the map's edge cars drive before turning round, in tiles. */
+const OUT_OF_TOWN = 4;
+/** Longest way back searched, in tiles. */
+const MAX_RETURN = 400;
 
 const key = (x: number, y: number) => `${x},${y}`;
+const DIRT: ReadonlySet<RoadKind> = new Set(["track", "lane"]);
+
+/**
+ * Which ways one may leave a tile. A divided road (avenues.ts) is one-way on
+ * each carriageway, keeping to the right; where it splits round its median
+ * (a fork, three rows of three tiles), cars keep to the road's line and move
+ * over to their carriageway on the last row, never onto the corners of the
+ * widening, which are mostly verge.
+ */
+interface Network {
+  has(k: string): boolean;
+  /** Sides one may leave `t` toward, having come in heading `heading` (undefined at a start). */
+  exits(t: TilePoint, heading: Side | undefined): Side[];
+}
+
+/** The first tile on the road's line of the fork a piece belongs to. */
+function forkId(k: string, f: { side: Side; row: number; lane: number }): string {
+  const [x, y] = k.split(",").map(Number) as [number, number];
+  const d = STEP[f.side]!;
+  const q = STEP[(f.side + 1) % 4]!;
+  return key(x - f.row * d.x - (f.lane - 1) * q.x, y - f.row * d.y - (f.lane - 1) * q.y);
+}
+
+function roadNetwork(
+  roads: readonly RoadTile[],
+  usable: (r: RoadTile) => boolean,
+  rules: boolean,
+): Network {
+  const tiles = new Set<string>();
+  for (const r of roads) if (usable(r)) tiles.add(key(r.x, r.y));
+  /** One-way tiles: the only side along their road one may drive toward. */
+  const oneWay = new Map<string, Side>();
+  const forks = new Map<string, { side: Side; row: number; lane: number }>();
+  /** Forks whose carriageways stay two-way: only their corners are closed. */
+  const plain = new Set<string>();
+  if (rules) {
+    const kindAt = new Map<string, RoadKind | undefined>(roads.map((r) => [key(r.x, r.y), r.kind]));
+    const paved = new Set(
+      roads.filter((r) => !DIRT.has(r.kind ?? "street")).map((r) => key(r.x, r.y)),
+    );
+    for (const k of tiles) {
+      const [x, y] = k.split(",").map(Number) as [number, number];
+      const piece = forkPiece({ x, y }, paved, kindAt);
+      if (piece) forks.set(k, { ...piece, side: piece.side as Side });
+    }
+    // Each carriageway past a fork, one-way: the right one away from the fork,
+    // the left one toward it. A divided road that ends with nowhere to go (no
+    // fork to join, no side road) stays two-way, and so does its fork, or the
+    // cars on it could never turn round.
+    const twoWay = new Set<string>();
+    const chains: { id: string; chain: string[]; dir: Side }[] = [];
+    for (const [k, f] of forks) {
+      if (f.row !== FORK_ROWS - 1 || f.lane === 1) continue;
+      const d = STEP[f.side]!;
+      const dir = (f.lane === 2 ? f.side : (f.side + 2) % 4) as Side;
+      let [x, y] = k.split(",").map(Number) as [number, number];
+      const chain: string[] = [];
+      let open = true;
+      for (let n = 0; n < 4096; n++) {
+        const nx = x + d.x;
+        const ny = y + d.y;
+        const kk = key(nx, ny);
+        if (forks.has(kk)) break;
+        if (!tiles.has(kk)) {
+          // The end of the carriageway: a dead end unless a side road leaves it.
+          const sides = STEP.filter(
+            (o) => !(o.x === -d.x && o.y === -d.y) && tiles.has(key(x + o.x, y + o.y)),
+          );
+          open = chain.length > 0 && sides.length > 0;
+          break;
+        }
+        chain.push(kk);
+        x = nx;
+        y = ny;
+      }
+      if (!open) twoWay.add(forkId(k, f));
+      chains.push({ id: forkId(k, f), chain, dir });
+    }
+    for (const { id, chain, dir } of chains)
+      if (!twoWay.has(id)) for (const kk of chain) oneWay.set(kk, dir);
+    for (const id of twoWay) plain.add(id);
+  }
+  const at = (t: TilePoint, s: Side) => key(t.x + STEP[s]!.x, t.y + STEP[s]!.y);
+  /** A tile one may not drive on at all: the corners of a fork. */
+  const closed = (k: string) => {
+    const f = forks.get(k);
+    return f !== undefined && f.lane !== 1 && f.row < FORK_ROWS - 1;
+  };
+  const canMove = (t: TilePoint, s: Side) => {
+    const from = key(t.x, t.y);
+    const to = at(t, s);
+    if (!tiles.has(to) || closed(to)) return false;
+    const back = ((s + 2) % 4) as Side;
+    return oneWay.get(from) !== back && oneWay.get(to) !== back;
+  };
+  return {
+    has: (k) => tiles.has(k) && !closed(k),
+    exits(t, heading) {
+      const k = key(t.x, t.y);
+      const f = forks.get(k);
+      let sides = ([0, 1, 2, 3] as Side[]).filter((s) => canMove(t, s));
+      if (f && !plain.has(forkId(k, f))) {
+        const d = f.side;
+        const q = ((f.side + 1) % 4) as Side;
+        const minusD = ((d + 2) % 4) as Side;
+        const minusQ = ((d + 3) % 4) as Side;
+        const last = f.row === FORK_ROWS - 1;
+        if (f.lane === 1 && !last) sides = sides.filter((s) => s === d || s === minusD);
+        else if (f.lane === 1 && last)
+          // Out to the right-hand carriageway, or in from the left-hand one and back down the road.
+          sides = sides.filter((s) => (heading === q ? s === minusD : s === q || s === minusD));
+        else if (f.lane === 2) sides = sides.filter((s) => s === d);
+        else if (f.lane === 0) sides = sides.filter((s) => s === q && heading !== minusQ);
+      }
+      if (heading === undefined) return sides;
+      const back = ((heading + 2) % 4) as Side;
+      const ahead = sides.filter((s) => s !== back);
+      // Turning round only where the road ends.
+      return ahead.length ? ahead : sides.filter((s) => s === back);
+    },
+  };
+}
 
 /**
  * Plans every car's and walker's loop. A route is a random drive that prefers
- * going straight on, never turns back except at a dead end, and closes when it
- * comes back to its start going the same way; if it does not, the agent drives
- * back along it (on the other side of the road). Roads past the map's edge are
- * part of the network, so cars leave town and come back.
+ * going straight on and never turns back except at a dead end; after a while
+ * it takes the shortest way back to where it started, so the loop closes
+ * without breaking any rule of the road. Roads past the map's edge are part of
+ * the network, so cars leave town and come back.
  */
 export function planLife(roads: readonly RoadTile[], options: PlanOptions): LifePlan {
   const { bounds } = options;
   const inside = (t: TilePoint) =>
     t.x >= bounds.minX && t.x <= bounds.maxX && t.y >= bounds.minY && t.y <= bounds.maxY;
-  const network = (kinds: ReadonlySet<RoadKind>) => {
-    const set = new Set<string>();
-    const tiles: TilePoint[] = [];
-    for (const r of roads) {
-      if (!kinds.has(r.kind ?? "street")) continue;
-      const k = key(r.x, r.y);
-      if (set.has(k)) continue;
-      set.add(k);
-      tiles.push({ x: r.x, y: r.y });
-    }
-    // Stable order whatever order the roads came in.
-    tiles.sort((a, b) => a.y - b.y || a.x - b.x);
-    return { set, tiles };
-  };
+  // Cars drive a little way out of town, out of sight, and turn round there.
+  const near = (t: TilePoint) =>
+    t.x >= bounds.minX - OUT_OF_TOWN &&
+    t.x <= bounds.maxX + OUT_OF_TOWN &&
+    t.y >= bounds.minY - OUT_OF_TOWN &&
+    t.y <= bounds.maxY + OUT_OF_TOWN;
+  // Stable order whatever order the roads came in.
+  const sorted = [...roads].sort((a, b) => a.y - b.y || a.x - b.x);
   const plan = (
     kinds: ReadonlySet<RoadKind>,
     perAgent: number,
     max: number,
     looks: number,
     salt: string,
-    /** Walkers stay in town: they keep off roads past the map's edge. */
-    townOnly: boolean,
+    /** Walkers stay in town, off roads past the map's edge, and ignore one-way rules. */
+    walkers: boolean,
   ): Route[] => {
-    const { set, tiles: all } = network(kinds);
-    const tiles = townOnly ? all.filter(inside) : all;
-    const usable = new Set(tiles.map((t) => key(t.x, t.y)));
-    const starts = all.filter(inside).filter((t) => usable.has(key(t.x, t.y)));
-    // Only tiles with a neighbour can carry anyone.
-    const linked = starts.filter((t) =>
-      STEP.some((d) => usable.has(key(t.x + d.x, t.y + d.y)) && set.has(key(t.x + d.x, t.y + d.y))),
+    const net = roadNetwork(
+      sorted,
+      (r) => kinds.has(r.kind ?? "street") && (walkers ? inside(r) : near(r)),
+      !walkers,
     );
-    const count = Math.min(max, Math.floor(linked.length / perAgent));
+    const seen = new Set<string>();
+    const starts: TilePoint[] = [];
+    for (const r of sorted) {
+      const k = key(r.x, r.y);
+      if (seen.has(k) || !inside(r) || !net.has(k)) continue;
+      seen.add(k);
+      if (net.exits(r, undefined).length) starts.push({ x: r.x, y: r.y });
+    }
+    // A village gets a car or a walker or two as well.
+    const count = Math.min(max, starts.length < 3 ? 0 : Math.ceil(starts.length / perAgent));
     const routes: Route[] = [];
     for (let i = 0; i < count; i++) {
       const random = createRandom(`${options.seed}:life:${salt}:${i}`);
-      const start = linked[Math.floor(random.next() * linked.length)]!;
-      const tilesOfRoute = walk(start, usable, random);
-      if (tilesOfRoute.length < 2) continue;
+      const start = starts[Math.floor(random.next() * starts.length)]!;
+      const tiles = loop(start, net, random);
+      if (tiles.length < 2) continue;
       routes.push({
-        tiles: tilesOfRoute,
-        phase: random.next() * tilesOfRoute.length,
+        tiles,
+        phase: random.next() * tiles.length,
         look: hash53(`${options.seed}:${salt}-look:${i}`) % looks,
       });
     }
@@ -123,35 +250,20 @@ export function planLife(roads: readonly RoadTile[], options: PlanOptions): Life
   };
 }
 
-/** A random drive from `start`; returns a closed loop of tiles. */
-function walk(
-  start: TilePoint,
-  roads: ReadonlySet<string>,
-  random: ReturnType<typeof createRandom>,
-) {
-  const exits = (t: TilePoint) =>
-    ([0, 1, 2, 3] as Side[]).filter((s) => roads.has(key(t.x + STEP[s]!.x, t.y + STEP[s]!.y)));
-  const first = exits(start);
+/** A closed loop from `start`: a random drive, then the shortest way back. */
+function loop(start: TilePoint, net: Network, random: ReturnType<typeof createRandom>) {
+  const first = net.exits(start, undefined);
   if (first.length === 0) return [start];
   const heading0 = first[Math.floor(random.next() * first.length)]!;
   const path: TilePoint[] = [start];
   let at = start;
   let heading = heading0;
-  for (let n = 0; n < MAX_ROUTE; n++) {
+  const wander = WANDER / 2 + Math.floor(random.next() * (WANDER / 2));
+  for (let n = 0; n < wander; n++) {
     at = { x: at.x + STEP[heading]!.x, y: at.y + STEP[heading]!.y };
-    const options = exits(at);
-    const back = ((heading + 2) % 4) as Side;
-    const ahead = options.filter((s) => s !== back);
-    // Back where it started, heading the way it set off: a closed loop.
-    if (at.x === start.x && at.y === start.y && n >= 4) {
-      if (ahead.includes(heading0) || options.includes(heading0)) return path;
-    }
     path.push(at);
-    if (ahead.length === 0) {
-      // A dead end: turn round here.
-      heading = back;
-      continue;
-    }
+    const ahead = net.exits(at, heading);
+    if (ahead.length === 0) return [start];
     // Straight on twice as often as any turn.
     const weights = ahead.map((s) => (s === heading ? 2 : 1));
     let roll = random.next() * weights.reduce((a, b) => a + b, 0);
@@ -165,10 +277,52 @@ function walk(
     }
     heading = next;
   }
-  // Not closed: drive back the way it came (the reverse runs on the other side
-  // of the road), turning at both ends.
-  const back = path.slice(1, -1).reverse();
+  // Back to the start, arriving so that it may set off the way it first did.
+  const back = wayBack(at, heading, start, heading0, net);
+  if (!back) return [start];
   return [...path, ...back];
+}
+
+/**
+ * The tiles after `from` (left toward `heading`) up to, not including,
+ * `goal`, entered so that `leave` is a way out of it. Breadth first over
+ * (tile, heading), so the way is the shortest; null if there is none.
+ */
+function wayBack(
+  from: TilePoint,
+  heading: Side,
+  goal: TilePoint,
+  leave: Side,
+  net: Network,
+): TilePoint[] | null {
+  const state = (t: TilePoint, h: Side) => `${t.x},${t.y},${h}`;
+  const prev = new Map<string, string | null>();
+  const queue: { t: TilePoint; h: Side; d: number }[] = [];
+  const first = { x: from.x + STEP[heading]!.x, y: from.y + STEP[heading]!.y };
+  prev.set(state(first, heading), null);
+  queue.push({ t: first, h: heading, d: 0 });
+  for (let q = 0; q < queue.length; q++) {
+    const { t, h, d } = queue[q]!;
+    if (t.x === goal.x && t.y === goal.y && net.exits(t, h).includes(leave)) {
+      const out: TilePoint[] = [];
+      for (let k: string | null = state(t, h); k; k = prev.get(k) ?? null) {
+        const [x, y] = k.split(",").map(Number) as [number, number];
+        out.push({ x, y });
+      }
+      out.reverse();
+      // The goal itself is the route's first tile.
+      return out.slice(0, -1);
+    }
+    if (d >= MAX_RETURN) continue;
+    for (const s of net.exits(t, h)) {
+      const n = { x: t.x + STEP[s]!.x, y: t.y + STEP[s]!.y };
+      const k = state(n, s);
+      if (prev.has(k)) continue;
+      prev.set(k, state(t, h));
+      queue.push({ t: n, h: s, d: d + 1 });
+    }
+  }
+  return null;
 }
 
 /** Where an agent is: a world point (fractional tiles) and which way it faces. */
