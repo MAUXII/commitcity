@@ -88,7 +88,12 @@ describe("generateCity", () => {
     for (const input of Object.values(FIXTURES)) {
       const model = generateCity(input, PLACEHOLDER_CATALOG);
       const roads = new Map(model.roads.map((r) => [`${r.x},${r.y}`, r.kind ?? "street"]));
-      const decorated = new Set(model.decorations.map((d) => `${d.x},${d.y}`));
+      // Plants only: garden boundaries and driveways belong to the lots beside.
+      const decorated = new Set(
+        model.decorations
+          .filter((d) => d.edge === undefined && d.axis === undefined && d.kind !== "patio")
+          .map((d) => `${d.x},${d.y}`),
+      );
       for (const r of model.roads) {
         const kind = r.kind ?? "street";
         if (kind !== "street" && kind !== "residential") continue;

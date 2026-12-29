@@ -1051,7 +1051,8 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
         const x = r.x - dx * back + dy * side;
         const y = r.y - dy * back + dx * side;
         const k = key(x, y);
-        if (roadKind.has(k) || blocked.has(k) || inPark.has(k) || kinds.has(k)) continue;
+        if (roadKind.has(k) || blocked.has(k) || inPark.has(k) || kinds.get(k) === "water")
+          continue;
         if (terrain.water(x, y)) continue;
         blocked.add(k);
       }
