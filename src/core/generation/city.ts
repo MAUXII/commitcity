@@ -1026,11 +1026,16 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
   // side of the street, so a yard of tanks never stands bare against a garden.
   const bufferDecorations: Decoration[] = [];
   {
-    const near = (set: Set<number>, x: number, y: number) => {
-      for (let dx = -BUFFER_REACH; dx <= BUFFER_REACH; dx++)
-        for (let dy = -BUFFER_REACH; dy <= BUFFER_REACH; dy++)
-          if (set.has(key(x + dx, y + dy))) return true;
-      return false;
+    // Every tile within BUFFER_REACH of a tile of the set.
+    const around = (set: Set<number>) => {
+      const out = new Set<number>();
+      for (const k of set) {
+        const x = tileX(k);
+        const y = tileY(k);
+        for (let dx = -BUFFER_REACH; dx <= BUFFER_REACH; dx++)
+          for (let dy = -BUFFER_REACH; dy <= BUFFER_REACH; dy++) out.add(key(x + dx, y + dy));
+      }
+      return out;
     };
     const works = new Set<number>();
     const homes = new Set<number>();
@@ -1047,13 +1052,15 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
       for (let dx = 0; dx < b.footprint; dx++)
         for (let dy = 0; dy < b.footprint; dy++) set.add(key(b.origin.x + dx, b.origin.y + dy));
     });
-    if (works.size && homes.size)
+    const nearWorks = works.size && homes.size ? around(works) : new Set<number>();
+    const nearHomes = nearWorks.size ? around(homes) : new Set<number>();
+    if (nearWorks.size)
       for (const [k, index] of blockOf) {
+        if (!nearWorks.has(k) || !nearHomes.has(k)) continue;
         if (blocked.has(k) || inPark.has(k) || downtown.has(k) || patios.has(k)) continue;
         if (kinds.has(k) && kinds.get(k) !== "lawn") continue;
         const x = tileX(k);
         const y = tileY(k);
-        if (!near(works, x, y) || !near(homes, x, y)) continue;
         const character = districts.get(index)?.character;
         if (!character) continue;
         const roll = hash53(`${owner}:buffer:${x},${y}`);
