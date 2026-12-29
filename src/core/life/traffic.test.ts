@@ -1,0 +1,85 @@
+import { describe, expect, it } from "vitest";
+import medium from "../../../fixtures/medium.json";
+import { PLACEHOLDER_CATALOG } from "@/core/assets";
+import { generateCity } from "@/core/generation/city";
+import { parseCityInput } from "@/core/model";
+import { buildRenderList, depthSlots, TILE_32 } from "@/core/view";
+import { CAR_ROADS, WALK_ROADS, planLife, poseAt } from "./traffic";
+
+const model = generateCity(parseCityInput(medium), PLACEHOLDER_CATALOG);
+const options = { seed: "medium", bounds: model.bounds, carLooks: 8, walkerLooks: 6 };
+const plan = planLife(model.roads, options);
+const roadAt = new Map(model.roads.map((r) => [`${r.x},${r.y}`, r.kind ?? "street"]));
+
+describe("planLife", () => {
+  it("is deterministic", () => {
+    expect(planLife(model.roads, options)).toEqual(plan);
+  });
+
+  it("puts cars on paved roads and walkers on streets with pavements", () => {
+    expect(plan.cars.length).toBeGreaterThan(5);
+    expect(plan.walkers.length).toBeGreaterThan(5);
+    for (const r of plan.cars)
+      for (const t of r.tiles) expect(CAR_ROADS.has(roadAt.get(`${t.x},${t.y}`)!)).toBe(true);
+    for (const r of plan.walkers)
+      for (const t of r.tiles) expect(WALK_ROADS.has(roadAt.get(`${t.x},${t.y}`)!)).toBe(true);
+  });
+
+  it("makes loops of neighbouring tiles", () => {
+    for (const r of [...plan.cars, ...plan.walkers]) {
+      const n = r.tiles.length;
+      for (let i = 0; i < n; i++) {
+        const a = r.tiles[i]!;
+        const b = r.tiles[(i + 1) % n]!;
+        expect(Math.abs(a.x - b.x) + Math.abs(a.y - b.y)).toBe(1);
+      }
+    }
+  });
+
+  it("does not depend on the order of the roads", () => {
+    expect(planLife([...model.roads].reverse(), options)).toEqual(plan);
+  });
+});
+
+describe("poseAt", () => {
+  it("moves continuously and stays on its route's tiles", () => {
+    for (const route of plan.cars.slice(0, 20)) {
+      let last = poseAt(route, 0, 1, 0.16);
+      for (let t = 0.05; t < 30; t += 0.05) {
+        const p = poseAt(route, t, 1, 0.16);
+        expect(Math.hypot(p.x - last.x, p.y - last.y)).toBeLessThan(0.2);
+        expect(Math.floor(p.x)).toBe(p.tile.x);
+        expect(Math.floor(p.y)).toBe(p.tile.y);
+        last = p;
+      }
+    }
+  });
+
+  it("keeps to the right of the road", () => {
+    // Straight along +x through tile (0, 0): the right is +y.
+    const route = { tiles: [-1, 0, 1, 2].map((x) => ({ x, y: 0 })), phase: 0, look: 0 };
+    const p = poseAt(route, 1.5, 1, 0.16);
+    expect(p.heading).toBe(0);
+    expect(p.x).toBeCloseTo(0.5);
+    expect(p.y).toBeCloseTo(0.66);
+  });
+});
+
+describe("depthSlots", () => {
+  it("puts road tiles after what stands behind them, with few conflicts", () => {
+    for (const orientation of [0, 1, 2, 3] as const) {
+      const list = buildRenderList(model, orientation, TILE_32);
+      const slots = depthSlots(list.objects.map((o) => o.footprint));
+      let conflicts = 0;
+      for (const r of list.roads) {
+        const x = (r.screenX / 16 + r.screenY / 8) / 2;
+        const y = (r.screenY / 8 - r.screenX / 16) / 2;
+        const slot = slots(Math.round(x), Math.round(y));
+        expect(slot.index).toBeGreaterThanOrEqual(0);
+        expect(slot.index).toBeLessThanOrEqual(list.objects.length);
+        conflicts += slot.conflicts;
+      }
+      expect(conflicts).toBeLessThan(list.roads.length * 0.02);
+    }
+  });
+});

@@ -22,6 +22,8 @@ export class PixelStage {
   /** Hover and selection outlines, above everything else (ARCHITECTURE.md §7.1). */
   readonly overlayLayer = new Container();
   onZoomChange: (zoom: number) => void = () => {};
+  /** Called on every display frame, before drawing; may call `requestRender`. */
+  onFrame: ((deltaMS: number) => void) | null = null;
   /** A tap or click, in 1× world pixels. */
   onTap: (x: number, y: number) => void = () => {};
   /** The mouse moved over the canvas (1× world pixels), or left it (null). Not for touch. */
@@ -226,6 +228,7 @@ export class PixelStage {
 
   private readonly onTick = () => {
     this.panStep();
+    this.onFrame?.(this.app.ticker.deltaMS);
     if (!this.dirty) return;
     this.dirty = false;
     // Skips what is outside the canvas (objects and ground chunks set `cullable`).

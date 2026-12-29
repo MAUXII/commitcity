@@ -29,6 +29,7 @@ import type { LoadedAssets } from "./loadAssets";
 import { buildBackdrop } from "./backdrop";
 import { shading } from "./shading";
 import { SHORE_DENSITY, shorePainter } from "./shores";
+import { CityLife } from "./life";
 import { CityTextures } from "./textures";
 
 export interface CityScene {
@@ -47,6 +48,8 @@ const HOVER_COLOR: Rgb = [255, 255, 255];
 const CHUNK_WIDTH = 512;
 const CHUNK_HEIGHT = 256;
 const SELECTED_COLOR: Rgb = [255, 214, 64];
+/** Moving cars and people are placed again at most this often (ms): about 30 fps. */
+const LIFE_FRAME_MS = 33;
 
 /**
  * Draws a generated city from its render list (ARCHITECTURE.md §7.1) and reports
@@ -61,6 +64,12 @@ export class CityRenderer {
   private shoreTextures: Texture[] = [];
   private hovered: string | null = null;
   private selected: string | null = null;
+  private readonly life = new CityLife();
+  /** Seconds of city life shown; it runs on unless frozen. */
+  private lifeTime = 0;
+  private lifeFrozen = false;
+  private lifeEnabled = true;
+  private sinceLife = 0;
 
   /** The repository under the mouse changed (null when none). */
   onHoverChange: (repoId: string | null) => void = () => {};
@@ -84,7 +93,41 @@ export class CityRenderer {
       this.drawOverlay();
       this.onHoverChange(repoId);
     };
+    this.stage.onFrame = (deltaMS) => this.stepLife(deltaMS);
     return this.stage.init(parent);
+  }
+
+  /**
+   * Freezes city life at `seconds` (the same street scene every time, for
+   * screenshots), or lets it run on from where it is (null).
+   */
+  setLifeTime(seconds: number | null) {
+    this.lifeFrozen = seconds !== null;
+    if (seconds !== null) this.lifeTime = seconds;
+    this.placeLife();
+  }
+
+  /** Shows or hides the cars and people. */
+  setLifeEnabled(enabled: boolean) {
+    this.lifeEnabled = enabled;
+    this.placeLife();
+  }
+
+  private stepLife(deltaMS: number) {
+    if (this.lifeFrozen || !this.lifeEnabled || this.life.count === 0) return;
+    this.sinceLife += deltaMS;
+    if (this.sinceLife < LIFE_FRAME_MS) return;
+    // A long pause (a hidden tab) does not make everyone jump far ahead.
+    this.lifeTime += Math.min(this.sinceLife, 250) / 1000;
+    this.sinceLife = 0;
+    this.placeLife();
+  }
+
+  private placeLife() {
+    if (!this.textures) return;
+    this.life.setVisible(this.lifeEnabled);
+    if (this.lifeEnabled) this.life.update(this.lifeTime, this.textures);
+    this.stage.requestRender();
   }
 
   get fps(): number {
@@ -156,6 +199,7 @@ export class CityRenderer {
     const previous = this.scene;
     this.scene = scene;
     // Sprites go first: they reference the textures that may be replaced below.
+    this.life.destroy();
     this.stage.clear();
     for (const texture of this.shoreTextures) texture.destroy(true);
     this.shoreTextures = [];
@@ -429,6 +473,17 @@ export class CityRenderer {
       this.stage.objectLayer.addChild(sprite);
     }
     this.objects = list.objects;
+    const { bounds } = scene.model;
+    this.life.build(
+      this.stage.objectLayer,
+      scene.model,
+      list,
+      scene.orientation,
+      tile,
+      textures,
+      `${bounds.minX},${bounds.minY},${bounds.maxX},${bounds.maxY}:${scene.model.roads.length}`,
+    );
+    this.placeLife();
     this.drawOverlay();
 
     const { minX, minY, maxX, maxY } = scene.model.bounds;
@@ -474,6 +529,7 @@ export class CityRenderer {
   }
 
   destroy() {
+    this.life.destroy();
     this.stage.destroy();
     for (const texture of this.shoreTextures) texture.destroy(true);
     this.textures?.destroy();

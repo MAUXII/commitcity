@@ -28,6 +28,8 @@ export interface CityStart {
   passive?: boolean;
   /** Dev only: a tile to center the camera on, for screenshots framed alike. */
   at?: { x: number; y: number } | null;
+  /** Dev only: city life frozen at this many seconds, for screenshots alike. */
+  lifeTime?: number | null;
 }
 
 export interface City {
@@ -120,6 +122,11 @@ export function useCity(input: CityInput, start: CityStart): City {
       await renderer.init(hostRef.current);
       if (cancelled) return;
       if (initialZoom) renderer.setZoom(initialZoom);
+      // Cars and people stand still for screenshots, and for viewers who
+      // prefer less motion.
+      if (start.lifeTime != null) renderer.setLifeTime(start.lifeTime);
+      else if (window.matchMedia("(prefers-reduced-motion: reduce)").matches)
+        renderer.setLifeTime(20);
       setZoomState(renderer.getZoom());
       rendererRef.current = renderer;
       setReady(true);

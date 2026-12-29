@@ -51,6 +51,10 @@ export const DECORATION_VARIANTS: Readonly<Record<string, number>> = {
   "yard-fence": 4,
   // Front steps up a terrace wall: four looks against each side (04.5).
   "front-steps": 16,
+  // City life (not placed by the generator): a car toward each side in eight
+  // looks, a walker toward each side in six looks and two frames of a step.
+  car: 32,
+  walker: 48,
 };
 export const ROAD_SHAPE_COUNT = 16;
 /**
@@ -100,6 +104,9 @@ const TILE_IDS: Record<TileKind, readonly string[] | null> = {
     "yard-fence",
     // Steps from the pavement up to a house a level above its street (04.5).
     "front-steps",
+    // Cars and people moving through the streets, drawn by the renderer.
+    "car",
+    "walker",
     "reeds",
     "flowers",
     "weeds",

@@ -31,6 +31,8 @@ export interface RenderItem {
    * a building standing lower behind it.
    */
   cap?: { walls: Wall[] };
+  /** Objects on the map only: the footprint in view space, for placing moving things among them. */
+  footprint?: Footprint;
 }
 
 /**
@@ -515,6 +517,7 @@ export function buildRenderList(
         depth,
         corners: cornersOf(f.x, f.y)!,
         cap: { walls: wallsOf(f.x, f.y) },
+        footprint: f,
       };
     }
     const anchor = footprintAnchor(f, tile);
@@ -524,6 +527,7 @@ export function buildRenderList(
       screenX: anchor.x,
       screenY: anchor.y - baseOf(entry),
       depth,
+      footprint: f,
     };
     if (entry.pickId !== undefined) item.pickId = entry.pickId;
     return item;
