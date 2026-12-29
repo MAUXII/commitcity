@@ -25,7 +25,17 @@ export interface Divider {
   /** 0: along the tile's +x edge, 1: along its +y edge. */
   edge: 0 | 1;
   kind: DividerKind;
+  /**
+   * Which of the material's three looks (04.4): each house keeps one all round
+   * its garden. Along open land a hedge is always the informal, untrimmed one.
+   */
+  look: number;
 }
+
+/** Looks each boundary material is drawn in (scripts/art/terrain.ts). */
+export const DIVIDER_LOOKS = 3;
+/** The untrimmed hedge look, used where a garden meets open land. */
+export const WILD_HEDGE = 1;
 
 export type DividerKind = "fence" | "garden-hedge" | "garden-wall";
 
@@ -135,7 +145,13 @@ export function yardsOf(
   const material = houses.map(
     (h) => kinds[hash53(`${owner}:divider:${h.x},${h.y}`) % kinds.length]!,
   );
-  const kindOf = (a: number, b: number) => material[a < 0 ? b : b < 0 ? a : Math.min(a, b)]!;
+  const looks = houses.map(
+    (h) => Math.floor(hash53(`${owner}:divider:${h.x},${h.y}`) / kinds.length) % DIVIDER_LOOKS,
+  );
+  const ownerOf = (a: number, b: number) => (a < 0 ? b : b < 0 ? a : Math.min(a, b));
+  const kindOf = (a: number, b: number) => material[ownerOf(a, b)]!;
+  const lookOf = (a: number, b: number, kind: DividerKind) =>
+    kind === "garden-hedge" && (a < 0 || b < 0) ? WILD_HEDGE : looks[ownerOf(a, b)]!;
   for (let y = block.y; y < block.y + block.h; y++)
     for (let x = block.x; x < block.x + block.w; x++) {
       if (!inside(x, y) || !open(x, y)) continue;
@@ -146,7 +162,8 @@ export function yardsOf(
         if (!inside(nx, ny) || !open(nx, ny)) continue;
         const b = yards.get(tileKey(nx, ny)) ?? -1;
         if (a === b) continue;
-        dividers.push({ x, y, edge, kind: kindOf(a, b) });
+        const kind = kindOf(a, b);
+        dividers.push({ x, y, edge, kind, look: lookOf(a, b, kind) });
       }
     }
   // A paved patio behind the middle of each house's back wall, where its garden

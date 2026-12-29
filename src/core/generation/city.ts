@@ -93,6 +93,20 @@ const DIVIDERS: Partial<Record<Character, readonly DividerKind[]>> = {
 /** About one building in eight keeps a one-tile garden beside it. */
 const GAP_CHANCE = 8;
 /**
+ * About one house in two keeps a tile beside it (04.4): where it is a
+ * suburban house, that tile is its driveway.
+ */
+const HOUSE_GAP_CHANCE = 2;
+/** Neighbourhoods whose houses have driveways beside them (04.4). */
+const DRIVEWAY_CHARACTERS: ReadonlySet<Character> = new Set([
+  "garden",
+  "estate",
+  "hamlet",
+  "terraces",
+]);
+/** Fifths of the driveways with a car parked on them. */
+const CAR_SHARE = 3;
+/**
  * Drawings are not repeated within this many tiles, nor models (the same
  * building in other colours) within a street's view (04.2.1).
  */
@@ -174,7 +188,14 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
     ...repos.map((repo) => {
       const main = buildingTraits(repo, repoStream(owner, repo.id, "building"), village);
       const wings = wingsFromCommits(repo.commitCount, repo.isFork);
-      const gap = hash53(`${owner}:gap:${repo.id}`) % GAP_CHANCE === 0;
+      // Houses keep a tile beside them more often: their driveway (04.4).
+      // By the repository's own family, the same in a village and a city, so
+      // the town keeps its layout as it grows.
+      const house =
+        main.family === "residential" ||
+        (village &&
+          buildingTraits(repo, repoStream(owner, repo.id, "building")).family === "residential");
+      const gap = hash53(`${owner}:gap:${repo.id}`) % (house ? HOUSE_GAP_CHANCE : GAP_CHANCE) === 0;
       return {
         at: Date.parse(repo.createdAt),
         id: repo.id,
@@ -195,7 +216,12 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
         at: Date.parse(`${m.month}-01T00:00:00Z`),
         id: `${MONTH_PREFIX}${m.month}`,
         parts: [
-          { id: `${MONTH_PREFIX}${m.month}`, traits: houseTraits(m, village), wing: 0, gap: false },
+          {
+            id: `${MONTH_PREFIX}${m.month}`,
+            traits: houseTraits(m, village),
+            wing: 0,
+            gap: hash53(`${owner}:gap:${m.month}`) % HOUSE_GAP_CHANCE === 0,
+          },
         ],
       })),
   ].sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
@@ -847,6 +873,64 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
       }
   });
 
+  // Driveways (04.4): a suburban house that kept the tile beside it along its
+  // street parks there. The tile at the street is paved from the kerb toward the
+  // garden, drawn as one piece that turns with the camera; the garden fences
+  // stop at it.
+  const driveways = new Set<number>();
+  const drivewayDecorations: Decoration[] = [];
+  {
+    const roadSet = new Set(roads.map((r) => key(r.x, r.y)));
+    buildings.forEach((b, i) => {
+      const m = manifestById.get(b.manifestId);
+      if (!m || !hasGarden(m)) return;
+      const p = placements[i]!;
+      const character = districts.get(p.blockIndex)?.character ?? (village ? "hamlet" : "garden");
+      if (!DRIVEWAY_CHARACTERS.has(character)) return;
+      const f = b.footprint;
+      const { x, y } = b.origin;
+      // The house's row along its street, and the tiles just past each end of it:
+      // the one packing.ts kept after the house first, then the one before it.
+      const [sx, sy] = [
+        [1, 0],
+        [0, 1],
+        [-1, 0],
+        [0, -1],
+      ][b.facing]!;
+      const rowX = sx! > 0 ? x + f - 1 : x;
+      const rowY = sy! > 0 ? y + f - 1 : y;
+      const [ax, ay] = sx === 0 ? [1, 0] : [0, 1];
+      const ends: [number, number][] =
+        b.facing === 0
+          ? [
+              [rowX, rowY - 1],
+              [rowX, rowY + f],
+            ]
+          : [
+              [rowX + ax * f, rowY + ay * f],
+              [rowX - ax, rowY - ay],
+            ];
+      for (const [tx, ty] of ends) {
+        const k = key(tx, ty);
+        if (!inBlock.has(k) || blocked.has(k) || downtown.has(k) || kinds.has(k)) continue;
+        if (!roadSet.has(key(tx + sx!, ty + sy!))) continue;
+        driveways.add(k);
+        blocked.add(k);
+        kinds.set(k, "lawn");
+        const roll = hash53(`${owner}:driveway:${tx},${ty}`);
+        drivewayDecorations.push({
+          x: tx,
+          y: ty,
+          kind: "driveway",
+          variant: roll % 5 < CAR_SHARE ? 1 + (Math.floor(roll / 5) % 2) : 0,
+          axis: b.facing % 2 === 0 ? 0 : 1,
+          repoId: "yard",
+        });
+        return;
+      }
+    });
+  }
+
   // Back gardens (04.2.1): each house owns the land behind it toward the middle
   // of its block, divided from its neighbours by fences, hedges and low walls.
   const yards = new Set<number>();
@@ -896,7 +980,7 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
         x: d.x,
         y: d.y,
         kind: d.kind,
-        variant: d.edge,
+        variant: d.look,
         edge: d.edge,
         repoId: "yard",
       });
@@ -1209,6 +1293,7 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
   const decorations = [
     ...parkDecorations,
     ...medianDecorations,
+    ...drivewayDecorations,
     ...farms.filter((f) => inMap(f.x, f.y)),
     ...decorateFree(
       owner,
@@ -1232,7 +1317,8 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
     const h = heightAt(g.x, g.y);
     if (h) g.h = h;
     const k = key(g.x, g.y);
-    if (lots.has(k) && (footprints.has(k) || g.kind === "pavement")) g.level = true;
+    if (lots.has(k) && (footprints.has(k) || g.kind === "pavement" || driveways.has(k)))
+      g.level = true;
   }
 
   return {

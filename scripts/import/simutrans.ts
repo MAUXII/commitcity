@@ -89,5 +89,33 @@ export function clearSimutransKey(img: Img): Img {
     const rule = i < img.width * 4 && data[i] === 255 && data[i + 1] === 255 && data[i + 2] === 255;
     if (key || rule) data.fill(0, i, i + 4);
   }
+  return clearDitherShadow({ ...img, data });
+}
+
+/**
+ * Clears pak128's drop shadows (04.4): a checkerboard of pure black pixels on
+ * the ground beside a building, which over CommitCity's ground reads as a black
+ * grid. A pure black pixel with no pure black pixel beside it is shadow; black
+ * drawn as part of a building comes in runs.
+ */
+export function clearDitherShadow(img: Img): Img {
+  const { width, height } = img;
+  const src = img.data;
+  const data = src.slice();
+  const black = (x: number, y: number) => {
+    if (x < 0 || y < 0 || x >= width || y >= height) return false;
+    const i = (y * width + x) * 4;
+    return src[i + 3]! > 0 && src[i] === 0 && src[i + 1] === 0 && src[i + 2] === 0;
+  };
+  for (let y = 0; y < height; y++)
+    for (let x = 0; x < width; x++)
+      if (
+        black(x, y) &&
+        !black(x - 1, y) &&
+        !black(x + 1, y) &&
+        !black(x, y - 1) &&
+        !black(x, y + 1)
+      )
+        data.fill(0, (y * width + x) * 4, (y * width + x) * 4 + 4);
   return { ...img, data };
 }
