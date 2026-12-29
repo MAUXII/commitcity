@@ -26,14 +26,26 @@ describe("findPanes", () => {
         "wggwwwggww",
         "wggwwwggww",
         "wwwwwwwwww",
+        "wwwwwwwwww",
+        "wggwwwggww",
+        "wggwwwggww",
+        "wggwwwggww",
+        "wwwwwwwwww",
         "wgwwwwwwww",
       ]),
     );
-    // Two 2×3 windows; the roof is too big and the single pixel too small.
+    // Four 2×3 windows on two floors; the roof is too big and the single
+    // pixel too small.
     expect(panes).toEqual([
       [31, 32, 41, 42, 51, 52],
       [36, 37, 46, 47, 56, 57],
+      [81, 82, 91, 92, 101, 102],
+      [86, 87, 96, 97, 106, 107],
     ]);
+  });
+
+  it("ignores a lone dark patch that nothing repeats", () => {
+    expect(findPanes(image(["wwwww", "wggww", "wggww", "wggww", "wwwww"]))).toEqual([]);
   });
 });
 

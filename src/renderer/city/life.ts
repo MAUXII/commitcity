@@ -26,14 +26,30 @@ const WALKER_LANE = 0.41;
 const STEP_RATE = 4;
 /** World pixels from the top of a walker's sprite to the ground under its feet. */
 const WALKER_FEET = 8;
+/** Tiles from a car's centre to its nose (and tail), and from its middle to each lamp. */
+const CAR_NOSE = 0.22;
+const LAMP_SPREAD = 0.08;
+/** World pixels from the road up to a car's lamps. */
+const LAMP_RISE = 3;
+/** Headlight wedges: how far past the nose each reaches and how wide it ends, in tiles. */
+const BEAM_BANDS: readonly (readonly [number, number])[] = [
+  [0.3, 0.14],
+  [0.55, 0.2],
+  [0.8, 0.26],
+];
+const BEAM_ALPHA = 0.09;
 
 interface Agent {
   route: Route;
   sprite: Sprite;
   /** A car's headlights on the road ahead, shown at night. */
   beam: Graphics | null;
+  /** A car's head or tail lamps, shown at night. */
+  lamps: Graphics | null;
   kind: "car" | "walker";
   slot: Container | null;
+  /** 0–1, spread evenly: the agent is out while the hour's share of its kind is above it. */
+  rank: number;
 }
 
 /**
@@ -57,7 +73,10 @@ export class CityLife {
   private plan: LifePlan | null = null;
   /** Headlight pools toward each view side, shared by every car. */
   private beams: GraphicsContext[] = [];
+  private lampShapes: GraphicsContext[] = [];
   private night = 0;
+  /** The shares of cars and of people out at this hour (`activityAt`). */
+  private share = { cars: 1, people: 1 };
   private planned: CityModel | null = null;
 
   get count(): number {
@@ -121,49 +140,97 @@ export class CityLife {
       sprite.scale.set(1 / textures.density(key));
       sprite.cullable = true;
       const beam = kind === "car" ? new Graphics(this.beamContext(0)) : null;
-      if (beam) {
+      const lamps = kind === "car" ? new Graphics(this.lampContext(0)) : null;
+      if (beam && lamps) {
         beam.blendMode = "add";
         beam.visible = false;
+        lamps.visible = false;
       }
-      this.agents.push({ route, sprite, beam, kind, slot: null });
+      const rank = (this.agents.length * 0.6180339887) % 1;
+      this.agents.push({ route, sprite, beam, lamps, kind, slot: null, rank });
     };
     for (const route of this.plan!.cars) make(route, "car");
     for (const route of this.plan!.walkers) make(route, "walker");
   }
 
-  /** A soft pool of headlight on the road ahead of a car facing `side`, round (0, 0). */
+  /**
+   * Headlight beams on the road ahead of a car facing view `side`, round the
+   * car's centre (0, 0): three nested wedges from the nose, each a little wider
+   * and fainter, so the light falls off in steps and the asphalt still shows.
+   */
   private beamContext(side: number): GraphicsContext {
     if (!this.beams.length) {
-      const { width, height } = this.tile;
       for (let s = 0; s < 4; s++) {
-        const dx = s === 0 ? 1 : s === 2 ? -1 : 0;
-        const dy = s === 1 ? 1 : s === 3 ? -1 : 0;
-        const ax = ((dx - dy) * width) / 2;
-        const ay = ((dx + dy) * height) / 2;
         const c = new GraphicsContext();
-        // Two overlapping pools, brighter near the car.
-        c.ellipse(ax * 0.45, ay * 0.45, width * 0.16, height * 0.16).fill({
-          color: 0xfff2c0,
-          alpha: 0.22,
-        });
-        c.ellipse(ax * 0.3, ay * 0.3, width * 0.09, height * 0.09).fill({
-          color: 0xfff2c0,
-          alpha: 0.25,
-        });
+        for (const [reach, spread] of BEAM_BANDS) {
+          c.poly(
+            [
+              this.offset(s, CAR_NOSE, -LAMP_SPREAD),
+              this.offset(s, CAR_NOSE, LAMP_SPREAD),
+              this.offset(s, CAR_NOSE + reach, spread),
+              this.offset(s, CAR_NOSE + reach, -spread),
+            ].flat(),
+          ).fill({ color: 0xffe9b8, alpha: BEAM_ALPHA });
+        }
         this.beams.push(c);
       }
     }
     return this.beams[side]!;
   }
 
-  /** Tints cars and people for the hour and turns headlights on (`lights` 0–1). */
-  setSky(tint: number, lights: number) {
+  /**
+   * The lamps a camera sees on a car facing view `side`: two warm headlamps on
+   * the nose of a car coming toward the viewer, two red tail lamps on one
+   * driving away.
+   */
+  private lampContext(side: number): GraphicsContext {
+    if (!this.lampShapes.length) {
+      for (let s = 0; s < 4; s++) {
+        const c = new GraphicsContext();
+        const front = s < 2;
+        const along = front ? CAR_NOSE : -CAR_NOSE;
+        for (const across of [-LAMP_SPREAD, LAMP_SPREAD]) {
+          const [x, y] = this.offset(s, along, across);
+          c.rect(
+            Math.round(x) - (front ? 1 : 0.5),
+            Math.round(y) - LAMP_RISE,
+            front ? 2 : 1,
+            1,
+          ).fill(front ? 0xfff6d8 : 0xe0302a);
+        }
+        this.lampShapes.push(c);
+      }
+    }
+    return this.lampShapes[side]!;
+  }
+
+  /** Screen offset of a point `along` tiles ahead of a car facing view `side` and `across` to its right. */
+  private offset(side: number, along: number, across: number): [number, number] {
+    const fx = side === 0 ? 1 : side === 2 ? -1 : 0;
+    const fy = side === 1 ? 1 : side === 3 ? -1 : 0;
+    // Right of a heading is the next side round: (fx, fy) → (−fy, fx).
+    const dx = fx * along - fy * across;
+    const dy = fy * along + fx * across;
+    const { width, height } = this.tile;
+    return [((dx - dy) * width) / 2, ((dx + dy) * height) / 2];
+  }
+
+  /**
+   * Tints cars and people for the hour, turns headlights on (`lights` 0–1) and
+   * keeps only the hour's share of each kind on the streets. Call `update` after.
+   */
+  setSky(tint: number, lights: number, share: { cars: number; people: number }) {
     this.night = lights;
+    this.share = share;
     for (const agent of this.agents) {
       agent.sprite.tint = tint;
       if (agent.beam) {
         agent.beam.alpha = lights;
         agent.beam.visible = lights > 0.05 && agent.sprite.visible;
+      }
+      if (agent.lamps) {
+        agent.lamps.alpha = Math.min(1, lights * 1.5);
+        agent.lamps.visible = lights > 0.05 && agent.sprite.visible;
       }
     }
   }
@@ -181,6 +248,7 @@ export class CityLife {
       );
       const { sprite } = agent;
       const out =
+        agent.rank >= (car ? this.share.cars : this.share.people) ||
         pose.tile.x < bounds.minX ||
         pose.tile.x > bounds.maxX ||
         pose.tile.y < bounds.minY ||
@@ -188,6 +256,7 @@ export class CityLife {
       if (out) {
         sprite.visible = false;
         if (agent.beam) agent.beam.visible = false;
+        if (agent.lamps) agent.lamps.visible = false;
         continue;
       }
       sprite.visible = true;
@@ -235,9 +304,10 @@ export class CityLife {
       if (slot !== agent.slot) {
         agent.slot?.removeChild(sprite);
         slot?.addChild(sprite);
-        if (agent.beam) {
-          agent.slot?.removeChild(agent.beam);
-          slot?.addChild(agent.beam);
+        for (const extra of [agent.beam, agent.lamps]) {
+          if (!extra) continue;
+          agent.slot?.removeChild(extra);
+          slot?.addChild(extra);
         }
         agent.slot = slot;
       }
@@ -248,6 +318,12 @@ export class CityLife {
         // Under the car when it drives away from the camera, over the road ahead otherwise.
         agent.beam.zIndex = view.x + view.y + (heading < 2 ? 0.01 : -0.01);
         agent.beam.visible = this.night > 0.05;
+      }
+      if (agent.lamps) {
+        agent.lamps.context = this.lampContext(heading);
+        agent.lamps.position.set(Math.round(p.x), Math.round(p.y - h));
+        agent.lamps.zIndex = view.x + view.y + 0.02;
+        agent.lamps.visible = this.night > 0.05;
       }
     }
   }
@@ -265,6 +341,7 @@ export class CityLife {
     for (const agent of this.agents) {
       agent.sprite.destroy();
       agent.beam?.destroy();
+      agent.lamps?.destroy();
     }
     this.agents = [];
     this.slots.clear();

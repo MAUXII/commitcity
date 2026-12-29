@@ -17,8 +17,10 @@ const KEYS: readonly [number, [number, number, number], number][] = [
   [7, [0.95, 0.8, 0.74], 0.2],
   [8.5, [1, 1, 1], 0],
   [17, [1, 1, 1], 0],
-  [18.5, [1, 0.82, 0.64], 0.15],
-  [19.5, [0.66, 0.56, 0.7], 0.6],
+  // Golden hour, then a clear dusk: rose and lilac, not brown, before the blue night.
+  [18.5, [1, 0.88, 0.72], 0.1],
+  [19.5, [0.8, 0.68, 0.78], 0.45],
+  [20.25, [0.5, 0.5, 0.72], 0.8],
   [21, [0.26, 0.31, 0.52], 1],
   [24, [0.26, 0.31, 0.52], 1],
 ];
@@ -37,6 +39,31 @@ export function skyAt(hours: number): Sky {
     };
   }
   return { tint: [1, 1, 1], lights: 0 };
+}
+
+/** Hours and how busy the streets are at each, 0–1: [hour, cars, people]. */
+const BUSY: readonly [number, number, number][] = [
+  [0, 0.25, 0.1],
+  [5, 0.2, 0.08],
+  [7.5, 1, 0.8],
+  [9, 0.85, 1],
+  [17, 0.9, 1],
+  [18.5, 1, 0.9],
+  [21, 0.6, 0.45],
+  [24, 0.25, 0.1],
+];
+
+/** The share of cars and of people out at `hours`: quiet at night, busy by day. */
+export function activityAt(hours: number): { cars: number; people: number } {
+  const h = ((hours % 24) + 24) % 24;
+  for (let i = 1; i < BUSY.length; i++) {
+    const [h1, c1, p1] = BUSY[i]!;
+    if (h > h1) continue;
+    const [h0, c0, p0] = BUSY[i - 1]!;
+    const f = (h - h0) / (h1 - h0);
+    return { cars: c0 + (c1 - c0) * f, people: p0 + (p1 - p0) * f };
+  }
+  return { cars: 1, people: 1 };
 }
 
 /** Seconds of city life per hour of the day when the day runs by itself: a day in eight minutes. */

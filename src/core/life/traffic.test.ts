@@ -95,6 +95,15 @@ describe("skyAt", () => {
     expect(dusk.lights).toBeGreaterThan(0);
     expect(dusk.lights).toBeLessThan(1);
   });
+
+  it("keeps the streets quiet at night and busy by day", async () => {
+    const { activityAt } = await import("./sky");
+    expect(activityAt(3).cars).toBeLessThan(0.3);
+    expect(activityAt(3).people).toBeLessThan(0.15);
+    expect(activityAt(12).cars).toBeGreaterThan(0.8);
+    expect(activityAt(12).people).toBe(1);
+    expect(activityAt(27)).toEqual(activityAt(3));
+  });
 });
 
 describe("planLife on a divided avenue", () => {

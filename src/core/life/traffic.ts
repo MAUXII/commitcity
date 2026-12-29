@@ -52,8 +52,8 @@ export interface PlanOptions {
 }
 
 /** Paved road tiles per car, and pavement tiles per walker (TheoTown-like, never a jam). */
-const TILES_PER_CAR = 9;
-const TILES_PER_WALKER = 7;
+const TILES_PER_CAR = 6;
+const TILES_PER_WALKER = 4;
 const MAX_CARS = 220;
 const MAX_WALKERS = 260;
 /** Tiles driven at random before heading back to the start, at most. */
@@ -62,6 +62,14 @@ const WANDER = 80;
 const OUT_OF_TOWN = 4;
 /** Longest way back searched, in tiles. */
 const MAX_RETURN = 400;
+/**
+ * Cars all drive at one speed, so where they meet depends only on their
+ * phases. Each car's phase is picked among this many, spread round its loop,
+ * as the one that shares the fewest tiles with the cars before it over the
+ * first HORIZON tiles of driving (checked every half tile).
+ */
+const PHASE_TRIES = 8;
+const HORIZON = 432;
 
 const key = (x: number, y: number) => `${x},${y}`;
 const DIRT: ReadonlySet<RoadKind> = new Set(["track", "lane"]);
@@ -231,16 +239,45 @@ export function planLife(roads: readonly RoadTile[], options: PlanOptions): Life
     // A village gets a car or a walker or two as well.
     const count = Math.min(max, starts.length < 3 ? 0 : Math.ceil(starts.length / perAgent));
     const routes: Route[] = [];
+    // Who is on which tile, half a tile of driving at a time: the bitmask of
+    // the headings there. Cars meeting head-on keep to their own lanes; any
+    // other pair on one tile at once would overlap.
+    const taken = new Map<number, number>();
+    const slot = (k: number, t: TilePoint) => (k * 2048 + (t.x + 1024)) * 2048 + (t.y + 1024);
+    const visit = (tiles: TilePoint[], phase: number, each: (k: number, h: number) => void) => {
+      const n = tiles.length;
+      for (let k = 0; k < HORIZON * 2; k++) {
+        const i = Math.floor(phase + k / 2) % n;
+        each(slot(k, tiles[i]!), 1 << sideOf(tiles[i]!, tiles[(i + 1) % n]!));
+      }
+    };
     for (let i = 0; i < count; i++) {
       const random = createRandom(`${options.seed}:life:${salt}:${i}`);
       const start = starts[Math.floor(random.next() * starts.length)]!;
       const tiles = loop(start, net, random);
       if (tiles.length < 2) continue;
-      routes.push({
-        tiles,
-        phase: random.next() * tiles.length,
-        look: hash53(`${options.seed}:${salt}-look:${i}`) % looks,
-      });
+      let phase = random.next() * tiles.length;
+      if (!walkers) {
+        let best = phase;
+        let fewest = Infinity;
+        for (let j = 0; j < PHASE_TRIES && fewest > 0; j++) {
+          const p = (phase + (j * tiles.length) / PHASE_TRIES) % tiles.length;
+          let meets = 0;
+          visit(tiles, p, (k, h) => {
+            const there = taken.get(k) ?? 0;
+            // Opposite headings are bits h and h rotated by two.
+            const opposite = ((h << 2) | (h >> 2)) & 15;
+            if (there & ~opposite) meets++;
+          });
+          if (meets < fewest) {
+            fewest = meets;
+            best = p;
+          }
+        }
+        phase = best;
+        visit(tiles, phase, (k, h) => taken.set(k, (taken.get(k) ?? 0) | h));
+      }
+      routes.push({ tiles, phase, look: hash53(`${options.seed}:${salt}-look:${i}`) % looks });
     }
     return routes;
   };
