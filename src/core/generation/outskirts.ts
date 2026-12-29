@@ -31,11 +31,16 @@ export const OUTSKIRTS = 26;
  * (renderer backdrop) stays out of view.
  */
 const LAND_SPAN = 150;
+/** How far the roads run on past the land drawn, in tiles: past any view. */
+const BEYOND = 160;
 
 export interface Outskirts {
   /** Ground of the ring around the map (never inside the model's bounds). */
   ground: GroundTile[];
-  /** Roads out of town past the map's edge (routes.ts). */
+  /**
+   * Roads out of town past the map's edge (routes.ts), running on past these
+   * tiles over the backdrop.
+   */
   roads: RoadTile[];
   decorations: Decoration[];
   bounds: { minX: number; minY: number; maxX: number; maxY: number };
@@ -253,6 +258,29 @@ export function generateOutskirts(owner: string, model: CityModel, ring?: number
       lanes.add(k);
       taken.add(k);
       roads.push(g.h ? { x: t.x, y: t.y, h: g.h, kind: "lane" } : { x: t.x, y: t.y, kind: "lane" });
+    }
+  }
+  // Past the land drawn the roads go on, over the plain land of the backdrop,
+  // so none ends at the edge of the world (04.3 review, P1-03): every road at
+  // the edge runs straight on, away from the road behind it, until water.
+  const edgeRoads = roads.filter(
+    (r) => r.kind !== "lane" && r.h === undefined && rimOf(r.x, r.y) === 0,
+  );
+  const atEdge = new Set(roads.map((r) => tileKey(r.x, r.y)));
+  for (const r of edgeRoads) {
+    const back = [
+      [1, 0],
+      [0, 1],
+      [-1, 0],
+      [0, -1],
+    ].filter(
+      ([dx, dy]) => atEdge.has(tileKey(r.x + dx!, r.y + dy!)) && rimOf(r.x + dx!, r.y + dy!) === 1,
+    );
+    if (back.length !== 1) continue;
+    const [dx, dy] = [-back[0]![0]!, -back[0]![1]!];
+    for (let k = 1, x = r.x + dx, y = r.y + dy; k <= BEYOND; k++, x += dx, y += dy) {
+      if (terrain.water(x, y)) break;
+      roads.push(r.kind ? { x, y, kind: r.kind } : { x, y });
     }
   }
   return {
