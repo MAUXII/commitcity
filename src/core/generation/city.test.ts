@@ -102,8 +102,14 @@ describe("generateCity", () => {
         ).filter(([dx, dy]) => roads.has(`${r.x + dx},${r.y + dy}`));
         if (links.length !== 1) continue;
         const [dx, dy] = links[0]!;
-        for (const side of [0, 1, -1]) {
-          const t = `${r.x - dx + dy * side},${r.y - dy + dx * side}`;
+        for (const [back, side] of [
+          [1, 0],
+          [1, 1],
+          [1, -1],
+          [0, 1],
+          [0, -1],
+        ] as const) {
+          const t = `${r.x - dx * back + dy * side},${r.y - dy * back + dx * side}`;
           if (!roads.has(t)) expect(decorated.has(t), t).toBe(false);
         }
       }
