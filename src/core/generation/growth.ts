@@ -48,6 +48,8 @@ export interface GrowthBlock {
 export interface Growth {
   /** The k-th block the town takes up (k = 0 is the centre block, 1 the block across the main street). */
   at(k: number): GrowthBlock;
+  /** Where each satellite village is founded, whether or not the town has grown that far. */
+  readonly satellites: readonly BlockPosition[];
 }
 
 /** How far the flood reaches, in blocks from the centre: past the largest city. */
@@ -350,12 +352,12 @@ function makeGrowth(terrain: Terrain, grid: StreetGrid, levels: Levels, roads: R
       }
     }
   }
-  for (const [i, s] of satellites(terrain, grid, roads, info, bias, (b) =>
-    town.has(blockKey(b)),
-  ).entries())
+  const seeds = satellites(terrain, grid, roads, info, bias, (b) => town.has(blockKey(b)));
+  for (const [i, s] of seeds.entries())
     push({ cost: SATELLITE_COST[i]!, block: s, nucleus: i + 1, ring: 1 });
 
   return {
+    satellites: seeds,
     at(k) {
       while (order.length <= k) {
         const e = pop();

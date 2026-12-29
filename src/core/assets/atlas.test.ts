@@ -6,12 +6,18 @@ describe("resolveView", () => {
     expect(resolveView({ views: [0, 1], symmetric: true }, 1)).toBe(0);
   });
 
-  it("picks the wanted view, else the nearest, clockwise first", () => {
+  it("picks the wanted view, else the opposite, else the nearest, clockwise first", () => {
     const m = { views: [0, 2] as (0 | 1 | 2 | 3)[], symmetric: false };
     expect(resolveView(m, 2)).toBe(2);
     expect(resolveView(m, 1)).toBe(2);
     expect(resolveView(m, 3)).toBe(0);
     expect(resolveView({ views: [0], symmetric: false }, 2)).toBe(0);
+  });
+
+  it("shows the opposite view of a building drawn in two views", () => {
+    const m = { views: [0, 1] as (0 | 1 | 2 | 3)[], symmetric: false };
+    expect(resolveView(m, 2)).toBe(0);
+    expect(resolveView(m, 3)).toBe(1);
   });
 });
 

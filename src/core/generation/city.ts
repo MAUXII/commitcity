@@ -1,4 +1,4 @@
-import { type AssetCatalog, GROUND_VARIANT_COUNT } from "@/core/assets";
+import { type AssetCatalog, type BuildingManifest, GROUND_VARIANT_COUNT } from "@/core/assets";
 import {
   type Building,
   type CityInput,
@@ -22,10 +22,23 @@ import {
   modelOf,
   wingTraits,
   wingsFromCommits,
-  zonedLook,
 } from "./buildings";
 import { StreetGrid } from "./grid";
 import { sortRepos } from "./order";
+import {
+  type Character,
+  characterOf,
+  facingMisfit,
+  hasGarden,
+  styleOf,
+  industryAxis,
+  landUseOf,
+  districtLook,
+  levelCap,
+  lookalikeOf,
+  modelName,
+  styleMisfit,
+} from "./districts";
 import { MAIN_STREET_BLOCK, packBuildings } from "./packing";
 import { isParkBlock, parkBlock } from "./parks";
 import { LAND_GROUND, type Land, fieldsOf, landscapeMargin } from "./landscape";
@@ -34,6 +47,7 @@ import { DECK, LEVEL, STREET_GRADE, envelope, levelsFor } from "./levels";
 import { roadsFor } from "./routes";
 import { farmsteads, tilesUnder } from "./farms";
 import { growthFor } from "./growth";
+import { type DividerKind, type YardHouse, yardsOf } from "./yards";
 import {
   GROUND_MARGIN,
   connectRoads,
@@ -43,6 +57,8 @@ import {
   downtownRadius,
   fillGround,
   tileKey,
+  TileMap,
+  TileSet,
   tileX,
   tileY,
   inGrove,
@@ -62,11 +78,44 @@ const ROAD_RANK: Record<RoadKind, number> = {
   street: 3,
   avenue: 4,
 };
+/**
+ * What divides back gardens in each kind of neighbourhood (04.2.1): hedges and
+ * fences round houses, brick walls in the older, denser streets.
+ */
+const DIVIDERS: Partial<Record<Character, readonly DividerKind[]>> = {
+  garden: ["garden-hedge", "fence", "garden-hedge"],
+  estate: ["fence", "garden-hedge"],
+  hamlet: ["fence", "garden-hedge"],
+  terraces: ["garden-wall", "garden-hedge"],
+  oldtown: ["garden-wall", "garden-hedge"],
+  market: ["garden-wall", "fence"],
+};
 /** About one building in eight keeps a one-tile garden beside it. */
 const GAP_CHANCE = 8;
-/** Drawings are not repeated within this many tiles, models not right next door. */
-const DESIGN_RADIUS = 8;
-const MODEL_RADIUS = 3;
+/**
+ * Drawings are not repeated within this many tiles, nor models (the same
+ * building in other colours) within a street's view (04.2.1).
+ */
+const DESIGN_RADIUS = 10;
+const MODEL_RADIUS = 8;
+/**
+ * Along one street front (same side of the street, facing the same way) a
+ * model repeated within this many tiles costs this much more: the eye reads a
+ * row of houses as a set. Terraces are exempt, since a run of the same terrace
+ * is how a terraced street looks.
+ */
+const ROW_RADIUS = 12;
+const ROW_REPEAT = 12;
+/** Twentieths of the houses with room for one that get a patio set. */
+const PATIO_SHARE = 7;
+/** Look-alike drawings (districts.ts) are not repeated within this many tiles. */
+const LOOKALIKE_RADIUS = 6;
+/**
+ * The first this many buildings (a small town, or the oldest part of a city) repeat
+ * no model while another fits. Counted in placement order, not by city size, so a
+ * town that grows past it keeps its buildings.
+ */
+const SMALL_TOWN = 40;
 /**
  * A big building (3 × 3 or 4 × 4) is a landmark of the skyline: its model is not
  * repeated within this many tiles while any other model fits.
@@ -88,6 +137,11 @@ const MIDTOWN_SHARE = 0.33;
 const SATELLITE_DISTRICT = 6;
 /** Blocks at the heart of a satellite district that are midtown. */
 const SATELLITE_HEART = 3;
+/**
+ * One public building (a church, a school, a town hall) for the town, and one
+ * more for every this many buildings placed so far.
+ */
+const CIVIC_EVERY = 30;
 /** Downtown pavement reaches this many tiles from a building, within its block. */
 const PAVED_REACH = 2;
 /** Longest stretch of water a street bridges, in tiles. */
@@ -212,11 +266,65 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
   }
   const zoneAt = (blockIndex: number) => zones.get(blockIndex) ?? "suburb";
 
+  // Neighbourhoods (districts.ts): each block takes the character of its
+  // neighbourhood, and a block beside a lower zone steps its buildings down. A
+  // village, a small satellite and a town of a couple of blocks are hamlets.
+  const districts = new Map<number, { character: Character; cap: number; heavy: boolean }>();
+  const axis = village
+    ? undefined
+    : industryAxis(owner, terrain.centre, growth.satellites, highways);
+  {
+    const built = [...zones.keys()];
+    const at = new Map<string, Zone>();
+    const sizes = new Map<number, number>();
+    for (const k of built) {
+      const g = growth.at(k);
+      at.set(`${g.block.x},${g.block.y}`, zoneAt(k));
+      sizes.set(g.nucleus, (sizes.get(g.nucleus) ?? 0) + 1);
+    }
+    const rank: Record<Zone, number> = { core: 0, midtown: 1, suburb: 2 };
+    const industrial = new Map<string, boolean>();
+    for (const k of built) {
+      const g = growth.at(k);
+      const use = landUseOf(axis, g.block, g.nucleus, growth.satellites);
+      industrial.set(`${g.block.x},${g.block.y}`, use === "industry" || use === "heavy");
+    }
+    const besideOtherUse = (b: { x: number; y: number }) => {
+      for (let dy = -1; dy <= 1; dy++)
+        for (let dx = -1; dx <= 1; dx++)
+          if (industrial.get(`${b.x + dx},${b.y + dy}`) === false) return true;
+      return false;
+    };
+    for (const k of built) {
+      const g = growth.at(k);
+      const zone = zoneAt(k);
+      let lowest = zone;
+      for (let dy = -1; dy <= 1; dy++)
+        for (let dx = -1; dx <= 1; dx++) {
+          const z = at.get(`${g.block.x + dx},${g.block.y + dy}`);
+          if (z && rank[z] > rank[lowest]) lowest = z;
+        }
+      const size = sizes.get(g.nucleus)!;
+      const hamlet = village || (g.nucleus === 0 ? size < TOWN_BLOCKS : size < SATELLITE_DISTRICT);
+      const use = landUseOf(axis, g.block, g.nucleus, growth.satellites);
+      districts.set(k, {
+        character: characterOf(owner, g.nucleus, g.block, zone, hamlet, use),
+        cap: levelCap(zone, lowest),
+        // Heavy plant only where every built block round it is industry too.
+        heavy: use === "heavy" && !besideOtherUse(g.block),
+      });
+    }
+  }
+  /** Public buildings already in the city, by model: each stands once while another fits. */
+  const civicModels = new Set<string>();
+  let civicCount = 0;
+
   // Buildings in placement order, each steering away from its neighbours' drawings.
   const buildings: Building[] = [];
-  const looks: { design: string; model: string }[] = [];
+  const looks: { design: string; model: string; family: string }[] = [];
   // Buildings by the NEAR × NEAR cell their origin is in, so each one looks
-  // only at the buildings around it.
+  // only at the buildings around it. The nearest repeat counts, so the order
+  // of the comparisons does not matter.
   const NEAR = 16;
   const nearby = new Map<number, number[]>();
   let widest = 1;
@@ -232,50 +340,101 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
         b.origin.y - (p.origin.y + f),
         p.origin.y - (b.origin.y + b.footprint),
       );
-    const modelRadius = f >= 3 ? LANDMARK_RADIUS : MODEL_RADIUS;
-    const reach = Math.max(DESIGN_RADIUS, modelRadius);
+    const modelRadius = f >= 3 || i < SMALL_TOWN ? LANDMARK_RADIUS : MODEL_RADIUS;
+    const reach = Math.max(DESIGN_RADIUS, modelRadius, LOOKALIKE_RADIUS);
     const designs = new Map<string, number>();
     const models = new Map<string, number>();
-    const x0 = Math.floor((p.origin.x - reach - widest) / NEAR);
-    const x1 = Math.floor((p.origin.x + f + reach) / NEAR);
-    const y0 = Math.floor((p.origin.y - reach - widest) / NEAR);
-    const y1 = Math.floor((p.origin.y + f + reach) / NEAR);
+    const families = new Map<string, number>();
+    // Models already on this street front.
+    const row = new Set<string>();
+    // How far along the street a building is from this one, if it is on the
+    // same front: same facing, same line of frontage.
+    const along = (b: Building) =>
+      b.facing !== p.facing
+        ? Infinity
+        : p.facing % 2 === 0
+          ? b.origin.x + (p.facing === 0 ? b.footprint : 0) !==
+            p.origin.x + (p.facing === 0 ? f : 0)
+            ? Infinity
+            : gap(b)
+          : b.origin.y + (p.facing === 1 ? b.footprint : 0) !==
+              p.origin.y + (p.facing === 1 ? f : 0)
+            ? Infinity
+            : gap(b);
+    // A building can only be within `far` tiles if its origin lies in these cells.
+    const far = Math.max(reach, ROW_RADIUS);
+    const x0 = Math.floor((p.origin.x - far - widest) / NEAR);
+    const x1 = Math.floor((p.origin.x + f + far) / NEAR);
+    const y0 = Math.floor((p.origin.y - far - widest) / NEAR);
+    const y1 = Math.floor((p.origin.y + f + far) / NEAR);
     for (let cy = y0; cy <= y1; cy++)
       for (let cx = x0; cx <= x1; cx++)
         for (const j of nearby.get(key(cx, cy)) ?? []) {
-          const g = gap(buildings[j]!);
+          const b = buildings[j]!;
+          const g = gap(b);
+          if (g >= far) continue;
+          const { design, model, family } = looks[j]!;
+          if (along(b) < ROW_RADIUS) row.add(model);
           if (g >= reach) continue;
-          const { design, model } = looks[j]!;
           if (g < DESIGN_RADIUS) designs.set(design, Math.min(g, designs.get(design) ?? g));
           if (g < modelRadius) models.set(model, Math.min(g, models.get(model) ?? g));
+          if (g < LOOKALIKE_RADIUS) families.set(family, Math.min(g, families.get(family) ?? g));
         }
-    // The closer a repeat, the worse: the same drawing counts double the same model.
-    const penalty = (id: string) => {
+    // The closer a repeat, the worse: the same drawing counts double the same
+    // model, and a look-alike of a neighbour counts like a model.
+    const penalty = (manifest: BuildingManifest) => {
+      const id = manifest.id;
       const d = designs.get(designOf(id));
       const m = models.get(modelOf(id));
+      const l = families.get(lookalikeOf(id));
       return (
-        (d === undefined ? 0 : 2 * (DESIGN_RADIUS - d)) + (m === undefined ? 0 : modelRadius - m)
+        (d === undefined ? 0 : 2 * (DESIGN_RADIUS - d)) +
+        (m === undefined ? 0 : modelRadius - m) +
+        (l === undefined ? 0 : LOOKALIKE_RADIUS - l) +
+        (row.has(modelOf(id)) && styleOf(manifest) !== "terrace" ? ROW_REPEAT : 0)
       );
     };
-    const zone = zoneAt(p.blockIndex);
-    const look = village ? traits : zonedLook(traits, zone, hash53(`${owner}:look:${id}:${wing}`));
+    const district = districts.get(p.blockIndex) ?? {
+      character: village ? "hamlet" : "garden",
+      cap: 2,
+      heavy: false,
+    };
+    const look = districtLook(
+      traits,
+      district.character,
+      district.cap,
+      hash53(`${owner}:look:${id}:${wing}`),
+      civicCount < 1 + Math.floor(i / CIVIC_EVERY),
+    );
     const building = createBuilding(
       owner,
       { id },
       traits,
       p,
       catalog,
-      (m) => penalty(m.id),
+      (m) =>
+        styleMisfit(district.character, m, district.heavy) +
+        facingMisfit(m, p.facing) +
+        (civicModels.has(modelName(m.id)) ? 500 : 0) +
+        penalty(m),
       wing,
       look,
     );
+    if (building.manifestId.startsWith("civic-")) {
+      civicModels.add(modelName(building.manifestId));
+      civicCount++;
+    }
     const cell = key(Math.floor(building.origin.x / NEAR), Math.floor(building.origin.y / NEAR));
-    const bucket = nearby.get(cell);
-    if (bucket) bucket.push(buildings.length);
+    const list = nearby.get(cell);
+    if (list) list.push(buildings.length);
     else nearby.set(cell, [buildings.length]);
     widest = Math.max(widest, building.footprint);
     buildings.push(building);
-    looks.push({ design: designOf(building.manifestId), model: modelOf(building.manifestId) });
+    looks.push({
+      design: designOf(building.manifestId),
+      model: modelOf(building.manifestId),
+      family: lookalikeOf(building.manifestId),
+    });
   });
 
   // A full block is closed by roads all round. A block still filling up only has
@@ -393,10 +552,9 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
   pieces.push(...within);
   edges.push(...within);
   // Streets climb as little as they can and bridge water only where they must.
-  const climb = (t: { x: number; y: number }) =>
-    levels.street(t.x, t.y) ?? terrain.height(t.x, t.y);
-  const stepCost = (a: { x: number; y: number }, b: { x: number; y: number }) =>
-    1 + Math.abs(climb(b) - climb(a)) / LEVEL + (terrain.water(b.x, b.y) ? 6 : 0);
+  const climb = (x: number, y: number) => levels.street(x, y) ?? terrain.height(x, y);
+  const stepCost = (ax: number, ay: number, bx: number, by: number) =>
+    1 + Math.abs(climb(bx, by) - climb(ax, ay)) / LEVEL + (terrain.water(bx, by) ? 6 : 0);
   const streets = connectRoads(pieces, edges, stepCost);
   {
     const ends = new Set(streets.map((t) => key(t.x, t.y)));
@@ -568,13 +726,13 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
   }
 
   // Ground kinds and the tiles nothing stands on.
-  const kinds = new Map<number, GroundKind>();
-  const blocked = new Set<number>();
+  const kinds = new TileMap<GroundKind>(bounds);
+  const blocked = new TileSet(bounds);
   for (const r of roads) blocked.add(key(r.x, r.y));
   for (const b of buildings)
     for (let dx = 0; dx < b.footprint; dx++)
       for (let dy = 0; dy < b.footprint; dy++) blocked.add(key(b.origin.x + dx, b.origin.y + dy));
-  const variants = new Map<number, number>();
+  const variants = new TileMap<number>(bounds);
   for (const p of parks) {
     for (const t of p.layout.water) {
       kinds.set(key(t.x, t.y), "water");
@@ -587,32 +745,100 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
 
   const parkDecorations: Decoration[] = parks.flatMap((p) => p.layout.decorations);
   for (const d of parkDecorations) blocked.add(key(d.x, d.y));
-  const inPark = new Set<number>();
+  const inPark = new TileSet(bounds);
   for (const p of parks)
     for (let dx = 0; dx < p.rect.w; dx++)
       for (let dy = 0; dy < p.rect.h; dy++) inPark.add(key(p.rect.x + dx, p.rect.y + dy));
-  const gardens = new Set(used.flatMap((b) => b.gardens.map((t) => key(t.x, t.y))));
-  const inBlock = new Set<number>();
+  const gardens = new TileSet(
+    bounds,
+    used.flatMap((b) => b.gardens.map((t) => key(t.x, t.y))),
+  );
+  const inBlock = new TileSet(bounds);
   for (const b of used)
     for (let dx = 0; dx < b.rect.w; dx++)
       for (let dy = 0; dy < b.rect.h; dy++) inBlock.add(key(b.rect.x + dx, b.rect.y + dy));
   // Downtown: around the buildings of the blocks nearest the center the ground is
   // paved, like the dense core of a city builder, while the suburbs keep their
   // gardens and groves. A block still filling up keeps its empty part green.
-  const downtown = new Set<number>();
+  const downtown = new TileSet(bounds);
+  const manifestById = new Map(catalog.buildings.map((m) => [m.id, m]));
   buildings.forEach((b, i) => {
     const space = byIndex.get(placements[i]!.blockIndex)!;
     // Both sides of the main street belong to downtown; satellites have none.
     const g = growth.at(space.index);
     if (radius < 0 || g.nucleus !== 0) return;
     if (radius === 0 ? space.index > MAIN_STREET_BLOCK : zoneAt(space.index) !== "core") return;
-    for (let dx = -PAVED_REACH; dx < b.footprint + PAVED_REACH; dx++)
-      for (let dy = -PAVED_REACH; dy < b.footprint + PAVED_REACH; dy++) {
+    // A small town's main street paves only round its shops and public
+    // buildings, a step out; its houses keep their gardens (04.2.1).
+    const reach = radius === 0 ? 1 : PAVED_REACH;
+    if (radius === 0) {
+      const m = manifestById.get(b.manifestId);
+      if (m && hasGarden(m)) return;
+    }
+    for (let dx = -reach; dx < b.footprint + reach; dx++)
+      for (let dy = -reach; dy < b.footprint + reach; dy++) {
         const x = b.origin.x + dx;
         const y = b.origin.y + dy;
         if (space.inside(x, y)) downtown.add(key(x, y));
       }
   });
+
+  // Back gardens (04.2.1): each house owns the land behind it toward the middle
+  // of its block, divided from its neighbours by fences, hedges and low walls.
+  const yards = new TileSet(bounds);
+  const dividers: Decoration[] = [];
+  const lawns = new TileSet(bounds);
+  const patios = new TileSet(bounds);
+  const housesIn = new Map<number, YardHouse[]>();
+  buildings.forEach((b, i) => {
+    const m = manifestById.get(b.manifestId);
+    if (!m || !hasGarden(m)) return;
+    const at = placements[i]!.blockIndex;
+    const list = housesIn.get(at) ?? [];
+    list.push({ x: b.origin.x, y: b.origin.y, size: b.footprint, facing: b.facing });
+    housesIn.set(at, list);
+  });
+  for (const space of used) {
+    const houses = housesIn.get(space.index) ?? [];
+    if (!houses.length) continue;
+    const open = (x: number, y: number) => {
+      const k = key(x, y);
+      return !blocked.has(k) && !inPark.has(k) && !downtown.has(k) && !kinds.has(k);
+    };
+    const character = districts.get(space.index)?.character ?? (village ? "hamlet" : "garden");
+    const plot = yardsOf(owner, space.rect, houses, open, DIVIDERS[character]);
+    for (const k of plot.yards.keys()) lawns.add(k);
+    // About one house in three has a patio set: a parasol behind every house
+    // reads as a rule, not as households (04.2.1 review round 2).
+    for (const t of plot.patios) {
+      const roll = hash53(`${owner}:patio:${t.x},${t.y}`);
+      if (roll % 20 >= PATIO_SHARE) continue;
+      patios.add(key(t.x, t.y));
+      dividers.push({
+        x: t.x,
+        y: t.y,
+        kind: "patio",
+        variant: Math.floor(roll / 20) % 3,
+        repoId: "yard",
+      });
+    }
+    // Every open tile of a block with houses is garden land, whoever owns it, so
+    // its plants stay put when a new house redraws the boundaries.
+    for (let x = space.rect.x; x < space.rect.x + space.rect.w; x++)
+      for (let y = space.rect.y; y < space.rect.y + space.rect.h; y++)
+        if (open(x, y)) yards.add(key(x, y));
+    for (const d of plot.dividers)
+      dividers.push({
+        x: d.x,
+        y: d.y,
+        kind: d.kind,
+        variant: d.edge,
+        edge: d.edge,
+        repoId: "yard",
+      });
+  }
+
+  for (const k of lawns) kinds.set(k, "lawn");
 
   // The countryside grows wilder away from anything built: woods close in at the
   // edge, with a shaded floor under them, and lighter meadows in the open grass.
@@ -656,7 +882,7 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
   // a city grows past stays as it was; lots set below take precedence.
   for (const t of highways.tiles)
     if (inBox(t.x, t.y) && Number.isNaN(hard[cell(t.x, t.y)]!)) hard[cell(t.x, t.y)] = t.h;
-  const lots = new Set<number>();
+  const lots = new TileSet(bounds);
   // A road out of town through a block still filling up runs at the block's level.
   const roadTile = new Map(roads.map((r) => [key(r.x, r.y), r]));
   for (const rect of [...used.map((u) => u.rect), ...parks.map((p) => p.rect)]) {
@@ -774,8 +1000,9 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
   for (let y = bounds.minY; y <= bounds.maxY; y++) {
     for (let x = bounds.minX; x <= bounds.maxX; x++) {
       const k = key(x, y);
-      if (blocked.has(k) || inPark.has(k) || kinds.get(k) === "water") continue;
-      const garden = gardens.has(k);
+      if (blocked.has(k) || inPark.has(k) || patios.has(k) || kinds.get(k) === "water") continue;
+      const yard = yards.has(k) && !gardens.has(k);
+      const garden = gardens.has(k) || yard;
       if (downtown.has(k) && kinds.get(k) !== "dirt") {
         if (!kinds.has(k)) kinds.set(k, "pavement");
         free.push({ x, y, garden, dirt: false, density: 0, wild: 0, downtown: true });
@@ -821,7 +1048,7 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
           kinds.set(k, "forest");
         else if (!garden && inMeadow(owner, x, y, meadows)) kinds.set(k, "meadow");
       }
-      free.push({ x, y, garden, dirt: kinds.get(k) === "dirt", density, wild });
+      free.push({ x, y, garden, yard, dirt: kinds.get(k) === "dirt", density, wild });
     }
   }
   // Farms in the fields, on level ground; their yards are grass. Where a farm
@@ -849,12 +1076,13 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
     ...parkDecorations,
     ...farms.filter((f) => inMap(f.x, f.y)),
     ...decorateFree(owner, free),
+    ...dividers,
   ];
   const ground = fillGround(owner, bounds, kinds, variants);
   // A lot is level where something stands on it or it is paved; its lawns and
   // gardens may slope, so the terrace meets the street and its neighbours with
   // a grass bank rather than a wall.
-  const footprints = new Set<number>();
+  const footprints = new TileSet(bounds);
   for (const b of buildings)
     for (let dx = 0; dx < b.footprint; dx++)
       for (let dy = 0; dy < b.footprint; dy++)
@@ -880,6 +1108,21 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
 }
 
 /** The road tiles connected to the first one (the town's), in their order. */
+/** The four neighbours of a tile, in the order the searches visit them. */
+const NEIGHBOURS = [
+  [1, 0],
+  [-1, 0],
+  [0, 1],
+  [0, -1],
+] as const;
+/** The four diagonal neighbours of a tile. */
+const DIAGONALS = [
+  [1, 1],
+  [1, -1],
+  [-1, 1],
+  [-1, -1],
+] as const;
+
 function mainNetwork<T extends { x: number; y: number }>(tiles: readonly T[]): T[] {
   if (!tiles.length) return [];
   const keys = new Map(tiles.map((t) => [tileKey(t.x, t.y), t]));
@@ -888,12 +1131,7 @@ function mainNetwork<T extends { x: number; y: number }>(tiles: readonly T[]): T
   const queue = [tiles[0]!];
   for (let i = 0; i < queue.length; i++) {
     const { x, y } = queue[i]!;
-    for (const [dx, dy] of [
-      [1, 0],
-      [-1, 0],
-      [0, 1],
-      [0, -1],
-    ] as const) {
+    for (const [dx, dy] of NEIGHBOURS) {
       const k = tileKey(x + dx, y + dy);
       const n = keys.get(k);
       if (n && !seen.has(k)) {
@@ -957,12 +1195,7 @@ function thinParallels<T extends { x: number; y: number }>(
   const at = new Map(tiles.map((t) => [tileKey(t.x, t.y), t]));
   const has = (x: number, y: number) => at.has(tileKey(x, y));
   const inSquare = (x: number, y: number) =>
-    [
-      [1, 1],
-      [1, -1],
-      [-1, 1],
-      [-1, -1],
-    ].some(([dx, dy]) => has(x + dx!, y) && has(x, y + dy!) && has(x + dx!, y + dy!));
+    DIAGONALS.some(([dx, dy]) => has(x + dx, y) && has(x, y + dy) && has(x + dx, y + dy));
   // Whether the road tiles beside (x, y) still reach each other within `reach`
   // tiles of it once it is gone: then the network stays in one piece.
   const steps = [

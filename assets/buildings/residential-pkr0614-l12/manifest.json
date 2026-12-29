@@ -3,7 +3,7 @@
   "family": "residential",
   "footprint": 2,
   "levels": [1, 2],
-  "views": [0],
+  "views": [0, 1],
   "symmetric": false,
   "variants": ["default", "abandoned"],
   "authors": ["MHz", "Fabio Gonella"],

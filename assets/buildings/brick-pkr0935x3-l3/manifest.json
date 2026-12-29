@@ -3,7 +3,7 @@
   "family": "brick",
   "footprint": 3,
   "levels": [3],
-  "views": [0],
+  "views": [0, 1],
   "symmetric": false,
   "variants": ["default", "abandoned"],
   "authors": ["Rmax500", "Fabio Gonella"],

@@ -6,13 +6,14 @@ import {
   WATER_SHAPE_COUNT,
 } from "../../src/core/assets";
 import { COLORS, CREDITS, Canvas, type Hex, eachDiamondPixel, noise, writeFolder } from "./kit";
-import { type HdPart, hbox, hcyl, hsphere, renderHd } from "./hd";
+import { type HdPart, hbox, hcyl, hpyramid, hsphere, renderHd } from "./hd";
 import { type Material, box, cylinder, dome, render } from "./solids";
 
 const W = 32;
 const H = 16;
 
-type GroundArt = "grass" | "meadow" | "forest" | "dirt" | "sand" | "field" | "rocks" | "pavement";
+type GroundArt =
+  "grass" | "lawn" | "meadow" | "forest" | "dirt" | "sand" | "field" | "rocks" | "pavement";
 
 /** Paving slabs: joints on the 2:1 grid repeat every half tile, so they line up across tiles. */
 function pavement(variant: number): Canvas {
@@ -38,6 +39,8 @@ const W2 = W * D;
 const H2 = H * D;
 
 type Rgb = readonly [number, number, number];
+const unhex = (h: Hex): Rgb =>
+  [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16)) as unknown as Rgb;
 const hex = ([r, g, b]: Rgb): Hex =>
   [r, g, b]
     .map((v) =>
@@ -56,6 +59,7 @@ const scale = (a: Rgb, f: number): Rgb => [a[0] * f, a[1] * f, a[2] * f];
 /** Bright, clean land tones, matched to the pak128 buildings' grass. */
 const LAND = {
   grass: [104, 148, 50],
+  lawn: [112, 160, 54],
   meadow: [108, 150, 52],
   sand: [212, 196, 148],
   stone: [
@@ -127,7 +131,14 @@ function land(kind: GroundArt, variant: number): Canvas {
   const seed = `land:${kind}:${variant}`;
   const n = (...p: (string | number)[]) => noise(seed, ...p);
   if (kind === "grass") lawn(c, seed, LAND.grass, 14);
-  else if (kind === "meadow") {
+  else if (kind === "lawn") {
+    // A mown garden lawn: a shade brighter than grass, with faint mowing stripes
+    // along the tile's x axis that run on from tile to tile.
+    lawn(c, seed, LAND.lawn, 4);
+    eachDiamondPixel(W2, (x, y) => {
+      if (Math.floor((x + 2 * y) / 16) % 2) c.set(x, y, hex(scale(unhex(c.get(x, y)!), 0.95)));
+    });
+  } else if (kind === "meadow") {
     lawn(c, seed, LAND.meadow, 18);
     // Wild flowers: one bright petal over a dark stem.
     const petals: Rgb[] = [
@@ -379,10 +390,13 @@ function hedge(variant: number): Canvas {
             { solid: hbox(2, 2, 0, 14, 14, 3), paint: leafy(green) },
             { solid: hsphere(8, 8, 6.2, 3.4, 2.5), paint: leafy([86, 140, 50]) },
           ];
-  const img = renderHd(parts, { tiles: 1, density: D, samples: 2, height: 8 });
+  return trimmed(renderHd(parts, { tiles: 1, density: D, samples: 2, height: 8 }));
+}
+
+/** A rendered one-tile sprite with its empty rows dropped from the top in whole 8 px steps (§4.4). */
+function trimmed(img: ReturnType<typeof renderHd>): Canvas {
   const full = new Canvas(img.width, img.height);
   full.data.set(img.data);
-  // Drop empty rows from the top in whole 8 px steps (§4.4).
   let first = 0;
   while (first < full.height && ![...Array(full.width).keys()].some((x) => full.opaque(x, first)))
     first++;
@@ -390,6 +404,75 @@ function hedge(variant: number): Canvas {
   const c = new Canvas(full.width, full.height - drop);
   c.data.set(full.data.subarray(drop * full.width * 4));
   return c;
+}
+
+/**
+ * What divides two back gardens (04.2.1): a white picket fence, a low clipped
+ * hedge or a low brick wall. Variant 0 runs along the tile's +x edge, 1 along its
+ * +y edge and 2 along both; the generator places it on whichever of the two
+ * tiles it divides puts it on the + side in the current view.
+ */
+function boundary(kind: string, variant: number): Canvas {
+  // One run along the +x edge (u near 16) or the +y edge (v near 16).
+  const run = (along: 0 | 1, t0: number, t1: number, z0: number, z1: number, a = 0, b = 16) =>
+    along === 0 ? hbox(16 - t1, a, z0, 16 - t0, b, z1) : hbox(a, 16 - t1, z0, b, 16 - t0, z1);
+  const edges: (0 | 1)[] = variant === 2 ? [0, 1] : [variant as 0 | 1];
+  const parts: HdPart[] = [];
+  for (const e of edges) {
+    if (kind === "fence") {
+      const white = (): Rgb => [226, 220, 204];
+      for (let k = 0; k < 10; k++)
+        parts.push({ solid: run(e, 0.4, 0.8, 0, 3.4, k * 1.6 + 0.3, k * 1.6 + 1.3), paint: white });
+      parts.push({ solid: run(e, 0.2, 0.4, 2.2, 2.8), paint: white });
+    } else if (kind === "garden-wall") {
+      const brick = ({ p }: { p: readonly [number, number, number] }): Rgb => {
+        const row = Math.floor(p[2] / 1);
+        const s = e === 0 ? p[1] : p[0];
+        const n = noise("wall", row, Math.floor((s + (row % 2)) / 2));
+        return scale([150, 84, 62], 0.88 + n * 0.2);
+      };
+      parts.push({ solid: run(e, 0, 1.4, 0, 3.4), paint: brick });
+      parts.push({ solid: run(e, -0.2, 1.6, 3.4, 4), paint: () => [176, 168, 156] });
+    } else {
+      const leafy = ({ p }: { p: readonly [number, number, number] }) => {
+        const cell = (k: number) => Math.floor(k * 1.5);
+        return scale(
+          [78, 132, 46],
+          0.82 + noise("garden-hedge", cell(p[0]), cell(p[1]), cell(p[2])) * 0.3,
+        );
+      };
+      parts.push({ solid: run(e, 0, 2, 0, 4.5), paint: leafy });
+    }
+  }
+  return trimmed(renderHd(parts, { tiles: 1, density: D, samples: 2, height: 8 }));
+}
+
+/**
+ * A garden patio (04.2.1): a round of paving stones behind a house with a small
+ * table under a parasol, in one of three parasol colours. Round, so it reads
+ * the same in every view.
+ */
+function patio(variant: number): Canvas {
+  const stone = ({ p }: { p: readonly [number, number, number] }): Rgb => {
+    const n = noise("patio", Math.floor(p[0] / 2.2), Math.floor(p[1] / 2.2));
+    return scale([176, 168, 152], 0.9 + n * 0.16);
+  };
+  const cloth: Rgb = (
+    [
+      [226, 222, 210],
+      [196, 72, 60],
+      [70, 110, 160],
+    ] as const
+  )[variant % 3]!;
+  const parts: HdPart[] = [
+    { solid: hcyl(8, 8, 6.2, 0, 0.35), paint: stone, noShadow: true },
+    { solid: hcyl(8, 8, 1.8, 2.2, 2.6), paint: () => [236, 232, 224] },
+    { solid: hcyl(8, 8, 0.3, 0.35, 6.4), paint: () => [90, 80, 70] },
+    { solid: hpyramid(4.6, 4.6, 11.4, 11.4, 6.2, 1.6), paint: () => cloth },
+    { solid: hbox(10.4, 7.3, 0.35, 11.6, 8.7, 1.6), paint: () => [120, 84, 56] },
+    { solid: hbox(4.4, 7.3, 0.35, 5.6, 8.7, 1.6), paint: () => [120, 84, 56] },
+  ];
+  return trimmed(renderHd(parts, { tiles: 1, density: D, samples: 2, height: 8 }));
 }
 
 const STONE: Material = { ramp: ["625565", "7f708a", "9babb2", "c7dcd0"] };
@@ -478,6 +561,7 @@ const root = "assets";
 // they meet cleanly.
 for (const kind of [
   "grass",
+  "lawn",
   "meadow",
   "forest",
   "dirt",
@@ -507,16 +591,33 @@ for (const kind of [
   });
 }
 // Trees and bushes are imported at high detail (pnpm import-assets, nature.ts).
-for (const kind of ["flowers", "weeds", "reeds", "hedge", "fountain", "bench", "lamp"]) {
+for (const kind of [
+  "flowers",
+  "weeds",
+  "reeds",
+  "hedge",
+  "fence",
+  "garden-hedge",
+  "garden-wall",
+  "patio",
+  "fountain",
+  "bench",
+  "lamp",
+]) {
   const files: Record<string, Canvas> = {};
   const low = kind === "flowers" || kind === "weeds" || kind === "reeds";
-  const dense = low || kind === "hedge";
+  const divides = kind === "fence" || kind === "garden-hedge" || kind === "garden-wall";
+  const dense = low || kind === "hedge" || divides || kind === "patio";
   for (let v = 0; v < DECORATION_VARIANT_COUNT; v++)
     files[`variant-${v}.png`] = low
       ? lowPlants(kind, v)
       : kind === "hedge"
         ? hedge(v)
-        : prop(kind, v);
+        : divides
+          ? boundary(kind, v)
+          : kind === "patio"
+            ? patio(v)
+            : prop(kind, v);
   writeFolder({
     dir: join(root, "vegetation", kind),
     manifest: { id: kind, kind: "vegetation", ...CREDITS, ...(dense ? { density: D } : {}) },
