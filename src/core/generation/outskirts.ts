@@ -60,8 +60,30 @@ export function generateOutskirts(owner: string, model: CityModel, ring?: number
   // The road keeps the look it has on the map: a small town's road out is a
   // country road all the way, not an avenue past the map's edge (04.3).
   const avenue = model.roads.some((r) => r.kind === "avenue");
+  // A road out of town ends where its route does (routes.ts REACH), which can
+  // fall short of this land's edge: there it runs on straight to the edge, so
+  // no road stops in the open (04.3). It stops at water.
+  const runOn = new Map<number, RoadKind | undefined>();
+  for (const t of highways.tiles) {
+    if (inside(t.x, t.y)) continue;
+    const next = [
+      [1, 0],
+      [0, 1],
+      [-1, 0],
+      [0, -1],
+    ].filter(([dx, dy]) => highways.has(t.x + dx!, t.y + dy!));
+    if (next.length !== 1) continue;
+    const [dx, dy] = [-next[0]![0]!, -next[0]![1]!];
+    const kind = highways.kindAt(t.x, t.y);
+    for (let x = t.x + dx, y = t.y + dy; ; x += dx, y += dy) {
+      if (x < bounds.minX || x > bounds.maxX || y < bounds.minY || y > bounds.maxY) break;
+      if (inside(x, y) || terrain.water(x, y) || highways.has(x, y)) break;
+      runOn.set(tileKey(x, y), kind);
+    }
+  }
+  const isRoad = (x: number, y: number) => highways.has(x, y) || runOn.has(tileKey(x, y));
   const kindOf = (x: number, y: number): { kind?: RoadKind } => {
-    let kind = highways.kindAt(x, y);
+    let kind = runOn.has(tileKey(x, y)) ? runOn.get(tileKey(x, y)) : highways.kindAt(x, y);
     if (kind === "avenue" && !avenue) kind = "rural";
     return kind && kind !== "street" ? { kind } : {};
   };
@@ -94,7 +116,7 @@ export function generateOutskirts(owner: string, model: CityModel, ring?: number
           roads.push({ x, y, h: Math.max(height(x, y), DECK), ...kindOf(x, y) });
         continue;
       }
-      if (highways.has(x, y)) {
+      if (isRoad(x, y)) {
         const h = height(x, y);
         const tile: GroundTile = { x, y, kind: "grass", variant: groundVariant(groundSeed, x, y) };
         if (h) tile.h = h;
@@ -135,8 +157,8 @@ export function generateOutskirts(owner: string, model: CityModel, ring?: number
   // Farms, as on the map (farms.ts): a parcel the map's edge cuts keeps its own.
   const byTile = new Map<number, GroundTile>();
   for (const g of ground) byTile.set(tileKey(g.x, g.y), g);
-  // A divided avenue on the map runs on divided (avenues.ts): its second
-  // carriageway and planted median continue from the map's edge.
+  // A divided avenue on the map runs on divided (avenues.ts): its
+  // carriageways and planted median continue from the map's edge.
   const divided = new Set<number>();
   const medianDecorations: Decoration[] = [];
   if (model.roads.some((r) => r.kind === "avenue" && !highways.has(r.x, r.y))) {
@@ -145,12 +167,9 @@ export function generateOutskirts(owner: string, model: CityModel, ring?: number
     const levelOf = (t: { x: number; y: number }) => level.get(tileKey(t.x, t.y)) ?? 0;
     const split = divideAvenues([...model.roads, ...roads], {
       bounds,
-      dividable: (x, y) => !terrain.water(x, y) && highways.has(x, y),
+      dividable: (x, y) => !terrain.water(x, y) && isRoad(x, y),
       open: (x, y, main) =>
-        !inside(x, y) &&
-        !terrain.water(x, y) &&
-        rimOf(x, y) >= 10 &&
-        Math.abs(highways.ground(x, y) - levelOf(main)) <= 8,
+        !inside(x, y) && !terrain.water(x, y) && Math.abs(height(x, y) - levelOf(main)) <= 8,
     });
     for (const t of [...split.roads, ...split.medians]) {
       const g = byTile.get(tileKey(t.x, t.y));
@@ -167,6 +186,13 @@ export function generateOutskirts(owner: string, model: CityModel, ring?: number
       const h = levelOf(t.main);
       roads.push(h ? { x: t.x, y: t.y, h, kind: "avenue" } : { x: t.x, y: t.y, kind: "avenue" });
     }
+    // The avenue's own line becomes the median between its carriageways.
+    const strip = new Set(
+      split.medians.filter((t) => !inside(t.x, t.y)).map((t) => tileKey(t.x, t.y)),
+    );
+    const kept = roads.filter((r) => !strip.has(tileKey(r.x, r.y)));
+    roads.length = 0;
+    roads.push(...kept);
     for (const t of split.medians) {
       const g = byTile.get(tileKey(t.x, t.y));
       if (!g || inside(t.x, t.y)) continue;

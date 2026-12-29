@@ -10,17 +10,20 @@ const straight = (x0: number, x1: number): RoadTile[] =>
   Array.from({ length: x1 - x0 + 1 }, (_, i) => ({ x: x0 + i, y: 0, kind: "avenue" }));
 
 describe("divideAvenues", () => {
-  it("lays a second carriageway two tiles off a long straight avenue, linked at both ends", () => {
+  it("splits a long straight avenue round a median on its own line, forking evenly at both ends", () => {
     const { roads, medians } = divideAvenues(straight(-20, 20), everywhere);
-    const ys = new Set(roads.map((r) => r.y));
-    expect(roads.length).toBeGreaterThan(DIVIDED_RUN);
-    // The carriageway lies on one side, its two links in the median's row.
-    const side = [...ys].find((y) => Math.abs(y) === 2)!;
-    expect(ys).toEqual(new Set([side, side / 2]));
-    expect(roads.filter((r) => r.y === side / 2)).toHaveLength(2);
-    // The median fills the rest of the row between the carriageways.
-    expect(medians.every((m) => m.y === side / 2)).toBe(true);
-    expect(medians.length + 2).toBe(roads.filter((r) => r.y === side).length);
+    expect(roads.length).toBeGreaterThan(2 * DIVIDED_RUN);
+    // A carriageway on each side, the same length, mirror images.
+    const above = roads.filter((r) => r.y === -1).map((r) => r.x);
+    const below = roads.filter((r) => r.y === 1).map((r) => r.x);
+    expect(roads.every((r) => Math.abs(r.y) === 1)).toBe(true);
+    expect(above).toEqual(below);
+    // The median is the line between the forks: its two end tiles stay road.
+    expect(medians.every((m) => m.y === 0)).toBe(true);
+    const xs = medians.map((m) => m.x);
+    expect(Math.min(...xs)).toBe(Math.min(...above) + 1);
+    expect(Math.max(...xs)).toBe(Math.max(...above) - 1);
+    expect(medians).toHaveLength(above.length - 2);
   });
 
   it("leaves a short avenue single", () => {
@@ -28,40 +31,62 @@ describe("divideAvenues", () => {
   });
 
   it("keeps clear of other roads and of land that is not open", () => {
-    // A road parallel to the avenue three tiles away on one side, nothing open on the other.
-    const parallel = straight(-20, 20).map((r) => ({ x: r.x, y: 3 }));
-    const { roads } = divideAvenues([...straight(-20, 20), ...parallel], {
-      ...everywhere,
-      open: (_x, y) => y > 0,
-    });
-    expect(roads).toEqual([]);
+    // A road parallel to the avenue two tiles away on one side.
+    const parallel = straight(-20, 20).map((r) => ({ x: r.x, y: 2 }));
+    expect(divideAvenues([...straight(-20, 20), ...parallel], everywhere).roads).toEqual([]);
+    // Nothing open on one side.
+    expect(
+      divideAvenues(straight(-20, 20), { ...everywhere, open: (_x, y) => y > 0 }).roads,
+    ).toEqual([]);
   });
 
-  it("stops short of a bridge with a link, and runs on past the map's edge", () => {
+  it("forks short of a bridge, and runs on past the map's edge", () => {
     const { roads, medians } = divideAvenues(straight(-40, 40), {
       ...everywhere,
       dividable: (x) => x < 0,
     });
     expect(Math.max(...roads.map((r) => r.x))).toBe(-1);
-    // A link at the bridge end, none at the edge: the median reaches it.
-    const links = roads.filter((r) => Math.abs(r.y) === 1);
-    expect(links.map((r) => r.x)).toEqual([-1]);
+    // A fork at the bridge end: its tile stays road. None at the edge: the median reaches it.
+    expect(Math.max(...medians.map((m) => m.x))).toBe(-2);
     expect(Math.min(...medians.map((m) => m.x))).toBe(bounds.minX);
   });
 
-  it("continues a carriageway already laid, from where it ends", () => {
-    // The map's part (x <= 0) is divided at y = 2; the land beyond goes on.
-    const laid = Array.from({ length: 21 }, (_, i) => ({
-      x: -20 + i,
-      y: 2,
-      kind: "avenue" as const,
-    }));
-    const { roads, medians } = divideAvenues([...straight(-20, 30), ...laid], everywhere);
-    const twin = roads.filter((r) => r.y === 2).map((r) => r.x);
-    expect(Math.min(...twin)).toBe(1);
-    expect(Math.max(...twin)).toBe(30);
-    // No link where it joins the carriageway already there, one at the far end.
-    expect(roads.filter((r) => r.y === 1).map((r) => r.x)).toEqual([30]);
-    expect(medians.every((m) => m.y === 1 && m.x > 0)).toBe(true);
+  it("lets a side street cross the median", () => {
+    const street: RoadTile[] = [
+      { x: 0, y: 1 },
+      { x: 0, y: 2 },
+      { x: 0, y: 3 },
+    ];
+    const { roads, medians } = divideAvenues([...straight(-20, 20), ...street], everywhere);
+    expect(medians.some((m) => m.x === 0)).toBe(false);
+    expect(medians.some((m) => m.x === -1)).toBe(true);
+    expect(roads.some((r) => r.x === 0 && r.y === -1)).toBe(true);
+    expect(roads.some((r) => r.x === 0 && r.y === 1)).toBe(false);
+  });
+
+  it("continues carriageways that come in from beyond the map's edge", () => {
+    // The map's part (x <= 0) is divided round y = 0; the land beyond goes on.
+    const laid: RoadTile[] = [-1, 1].flatMap((y) =>
+      Array.from({ length: 21 }, (_, i) => ({ x: -20 + i, y, kind: "avenue" as const })),
+    );
+    const { roads, medians } = divideAvenues([...straight(1, 30), ...laid], everywhere);
+    const above = roads.filter((r) => r.y === -1).map((r) => r.x);
+    expect(Math.min(...above)).toBe(1);
+    expect(Math.max(...above)).toBe(30);
+    // No fork where it joins, one at the far end.
+    expect(Math.min(...medians.map((m) => m.x))).toBe(1);
+    expect(Math.max(...medians.map((m) => m.x))).toBe(29);
+  });
+
+  it("forks at once where carriageways come in but the land beyond cannot be divided", () => {
+    const laid: RoadTile[] = [-1, 1].flatMap((y) =>
+      Array.from({ length: 21 }, (_, i) => ({ x: -20 + i, y, kind: "avenue" as const })),
+    );
+    const { roads, medians } = divideAvenues([...straight(1, 30), ...laid], {
+      ...everywhere,
+      open: () => false,
+    });
+    expect(roads.map((r) => `${r.x},${r.y}`).sort()).toEqual(["1,-1", "1,1"]);
+    expect(medians).toEqual([]);
   });
 });

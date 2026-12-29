@@ -772,6 +772,13 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
         })
       : { roads: [], medians: [] };
   for (const t of divided.roads) roads.push({ x: t.x, y: t.y, kind: "avenue" });
+  if (divided.medians.length) {
+    // The avenue's own line becomes the median between its carriageways.
+    const strip = new Set(divided.medians.map((t) => key(t.x, t.y)));
+    const keep = roads.filter((r) => !strip.has(key(r.x, r.y)));
+    roads.length = 0;
+    roads.push(...keep);
+  }
 
   // Ground kinds and the tiles nothing stands on.
   const kinds = new Map<number, GroundKind>();
@@ -936,7 +943,8 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
   {
     const byKey = new Map(roads.map((r) => [key(r.x, r.y), r]));
     for (const t of [...divided.roads, ...divided.medians]) {
-      const h = hard[cell(t.main.x, t.main.y)]!;
+      // The line's level, as it would have been laid (the median is no road now).
+      const h = Math.max(0, Math.round(streetLevel[cell(t.main.x, t.main.y)]!));
       hard[cell(t.x, t.y)] = h;
       const r = byKey.get(key(t.x, t.y));
       if (!r) continue;
