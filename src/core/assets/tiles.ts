@@ -44,6 +44,11 @@ export const DECORATION_VARIANTS: Readonly<Record<string, number>> = {
   fence: 6,
   "garden-hedge": 6,
   "garden-wall": 6,
+  // Industrial yards (04.5): seven loads and two lorries along either axis, and
+  // a mesh fence in two finishes along either edge.
+  "yard-stock": 14,
+  lorry: 4,
+  "yard-fence": 4,
 };
 export const ROAD_SHAPE_COUNT = 16;
 /**
@@ -54,7 +59,19 @@ export const WATER_SHAPE_COUNT = 256;
 
 /** Folder ids each kind accepts: the names the generator uses. */
 const TILE_IDS: Record<TileKind, readonly string[] | null> = {
-  ground: ["grass", "lawn", "meadow", "forest", "dirt", "pavement", "field", "rocks", "sand"],
+  ground: [
+    "grass",
+    "lawn",
+    "meadow",
+    "forest",
+    "dirt",
+    "pavement",
+    "field",
+    "rocks",
+    "sand",
+    // Concrete hardstanding round works (04.5).
+    "yard",
+  ],
   road: null,
   water: ["water"],
   // Props live with the vegetation: they stand on one tile the same way.
@@ -74,6 +91,11 @@ const TILE_IDS: Record<TileKind, readonly string[] | null> = {
     "patio",
     // A paved strip beside a house, with or without a car (04.4).
     "driveway",
+    // An industrial yard's stored goods, a lorry at its loading bay and its
+    // security fence (04.5).
+    "yard-stock",
+    "lorry",
+    "yard-fence",
     "reeds",
     "flowers",
     "weeds",

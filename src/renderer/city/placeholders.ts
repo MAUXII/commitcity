@@ -63,6 +63,7 @@ const GROUND: Record<string, Rgb> = {
   forest: [62, 112, 60],
   dirt: [140, 110, 74],
   pavement: [150, 150, 146],
+  yard: [154, 152, 146],
   water: [70, 120, 190],
 };
 

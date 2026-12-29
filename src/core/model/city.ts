@@ -85,6 +85,8 @@ export type GroundKind =
   | "forest"
   | "dirt"
   | "pavement"
+  /** Concrete hardstanding of an industrial yard (04.5). */
+  | "yard"
   | "water"
   | "field"
   | "rocks"

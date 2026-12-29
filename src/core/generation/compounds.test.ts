@@ -1,0 +1,56 @@
+import { describe, expect, it } from "vitest";
+import { YARD_REACH, compoundOf } from "./compounds";
+
+// A 10 × 5 block with a street along its +y side (y = 5) and one 2 × 2 works at (2, 2).
+const block = { x: 0, y: 0, w: 10, h: 5 };
+const works = [{ x: 2, y: 2, size: 2 }];
+const inBlock = (x: number, y: number) => x >= 0 && x < 10 && y >= 0 && y < 5;
+const underWorks = (x: number, y: number) => x >= 2 && x < 4 && y >= 2 && y < 4;
+const open = (x: number, y: number) => inBlock(x, y) && !underWorks(x, y);
+const road = (_x: number, y: number) => y === 5;
+const fenceable = (x: number, y: number) => !underWorks(x, y) && !road(x, y);
+
+describe("compoundOf", () => {
+  const c = compoundOf("octocat", block, works, open, road, fenceable);
+  const yard = new Set(c.yard.map((t) => `${t.x},${t.y}`));
+
+  it("paves the open ground within reach of the works, and nothing further", () => {
+    for (const t of c.yard) {
+      expect(open(t.x, t.y)).toBe(true);
+      expect(t.x).toBeLessThan(2 + 2 + YARD_REACH);
+    }
+    expect(yard.has("0,0")).toBe(true);
+    expect(yard.has(`${2 + 2 + YARD_REACH},3`)).toBe(false);
+  });
+
+  it("backs a lorry up to the works with the street straight ahead", () => {
+    expect(c.lorries).toHaveLength(1);
+    const l = c.lorries[0]!;
+    expect(l.y).toBe(4);
+    expect(l.x === 2 || l.x === 3).toBe(true);
+    expect(l.axis).toBe(1);
+  });
+
+  it("fences the yard from other land, never from the street", () => {
+    expect(c.fences.length).toBeGreaterThan(0);
+    for (const f of c.fences) {
+      const [a, b] = [
+        { x: f.x, y: f.y },
+        f.edge === 0 ? { x: f.x + 1, y: f.y } : { x: f.x, y: f.y + 1 },
+      ];
+      const inYard = [a, b].filter((t) => yard.has(`${t.x},${t.y}`));
+      expect(inYard).toHaveLength(1);
+      expect(road(a.x, a.y) || road(b.x, b.y)).toBe(false);
+    }
+  });
+
+  it("stores goods off the loading bay, and is deterministic", () => {
+    const bay = `${c.lorries[0]!.x},${c.lorries[0]!.y}`;
+    for (const s of c.stock) expect(`${s.x},${s.y}`).not.toBe(bay);
+    expect(compoundOf("octocat", block, works, open, road, fenceable)).toEqual(c);
+  });
+
+  it("has nothing without works", () => {
+    expect(compoundOf("octocat", block, [], open, road, fenceable).yard).toHaveLength(0);
+  });
+});

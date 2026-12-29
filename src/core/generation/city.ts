@@ -54,6 +54,7 @@ import { divideAvenues, medianPlanting } from "./avenues";
 import { farmApron, farmLane, farmsteads, laneCost, terrainLane, tilesUnder } from "./farms";
 import { growthFor } from "./growth";
 import { type DividerKind, type YardHouse, yardsOf } from "./yards";
+import { type Works, compoundOf } from "./compounds";
 import {
   GROUND_MARGIN,
   connectRoads,
@@ -1118,6 +1119,83 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
       }
   }
 
+  // Industrial compounds (04.5): in the industrial estate the open land round
+  // the works is a fenced concrete yard with goods stored on it and a lorry at
+  // each works' loading bay, instead of a lawn.
+  const compoundTiles = new TileSet(bounds);
+  const compoundDecorations: Decoration[] = [];
+  {
+    const roadKeys = new TileSet(
+      bounds,
+      roads.map((r) => key(r.x, r.y)),
+    );
+    const built = new TileSet(bounds);
+    for (const b of buildings)
+      for (let dx = 0; dx < b.footprint; dx++)
+        for (let dy = 0; dy < b.footprint; dy++) built.add(key(b.origin.x + dx, b.origin.y + dy));
+    const worksIn = new Map<number, Works[]>();
+    buildings.forEach((b, i) => {
+      const m = manifestById.get(b.manifestId);
+      if (!m || hasGarden(m)) return;
+      const at = placements[i]!.blockIndex;
+      if (districts.get(at)?.character !== "works") return;
+      const list = worksIn.get(at) ?? [];
+      list.push({ x: b.origin.x, y: b.origin.y, size: b.footprint });
+      worksIn.set(at, list);
+    });
+    const road = (x: number, y: number) => roadKeys.has(key(x, y));
+    const fenceable = (x: number, y: number) =>
+      !built.has(key(x, y)) && !terrain.water(x, y) && kinds.get(key(x, y)) !== "water";
+    for (const space of used) {
+      const works = worksIn.get(space.index);
+      if (!works) continue;
+      const open = (x: number, y: number) => {
+        const k = key(x, y);
+        return (
+          !blocked.has(k) &&
+          !inPark.has(k) &&
+          !downtown.has(k) &&
+          !yards.has(k) &&
+          (!kinds.has(k) || kinds.get(k) === "lawn")
+        );
+      };
+      const c = compoundOf(owner, space.rect, works, open, road, fenceable);
+      for (const t of c.yard) {
+        const k = key(t.x, t.y);
+        kinds.set(k, "yard");
+        blocked.add(k);
+        compoundTiles.add(k);
+      }
+      for (const l of c.lorries)
+        compoundDecorations.push({
+          x: l.x,
+          y: l.y,
+          kind: "lorry",
+          variant: l.look,
+          axis: l.axis,
+          repoId: "yard",
+        });
+      for (const t of c.stock)
+        compoundDecorations.push({
+          x: t.x,
+          y: t.y,
+          kind: "yard-stock",
+          variant: t.look,
+          axis: t.axis,
+          repoId: "yard",
+        });
+      for (const f of c.fences)
+        compoundDecorations.push({
+          x: f.x,
+          y: f.y,
+          kind: "yard-fence",
+          variant: f.look,
+          edge: f.edge,
+          repoId: "yard",
+        });
+    }
+  }
+
   // The countryside grows wilder away from anything built: woods close in at the
   // edge, with a shaded floor under them, and lighter meadows in the open grass.
   const built = new Set([...blocked, ...inPark]);
@@ -1490,6 +1568,7 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
     ...medianDecorations,
     ...drivewayDecorations,
     ...bufferDecorations,
+    ...compoundDecorations,
     ...farms.filter((f) => inMap(f.x, f.y)),
     ...decorateFree(
       owner,
@@ -1513,7 +1592,10 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
     const h = heightAt(g.x, g.y);
     if (h) g.h = h;
     const k = key(g.x, g.y);
-    if (lots.has(k) && (footprints.has(k) || g.kind === "pavement" || driveways.has(k)))
+    if (
+      lots.has(k) &&
+      (footprints.has(k) || g.kind === "pavement" || g.kind === "yard" || driveways.has(k))
+    )
       g.level = true;
   }
 
