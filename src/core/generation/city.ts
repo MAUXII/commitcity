@@ -320,6 +320,12 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
   // Buildings in placement order, each steering away from its neighbours' drawings.
   const buildings: Building[] = [];
   const looks: { design: string; model: string; family: string }[] = [];
+  // Buildings by the NEAR × NEAR cell their origin is in, so each one looks
+  // only at the buildings around it. The nearest repeat counts, so the order
+  // of the comparisons does not matter.
+  const NEAR = 16;
+  const nearby = new Map<number, number[]>();
+  let widest = 1;
   parts.forEach(({ id, traits, wing }, i) => {
     const p = placements[i]!;
     const f = traits.footprint;
@@ -353,16 +359,25 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
               p.origin.y + (p.facing === 1 ? f : 0)
             ? Infinity
             : gap(b);
-    for (const [j, b] of buildings.entries()) {
-      const g = gap(b);
-      if (g >= Math.max(reach, ROW_RADIUS)) continue;
-      const { design, model, family } = looks[j]!;
-      if (along(b) < ROW_RADIUS) row.add(model);
-      if (g >= reach) continue;
-      if (g < DESIGN_RADIUS) designs.set(design, Math.min(g, designs.get(design) ?? g));
-      if (g < modelRadius) models.set(model, Math.min(g, models.get(model) ?? g));
-      if (g < LOOKALIKE_RADIUS) families.set(family, Math.min(g, families.get(family) ?? g));
-    }
+    // A building can only be within `far` tiles if its origin lies in these cells.
+    const far = Math.max(reach, ROW_RADIUS);
+    const x0 = Math.floor((p.origin.x - far - widest) / NEAR);
+    const x1 = Math.floor((p.origin.x + f + far) / NEAR);
+    const y0 = Math.floor((p.origin.y - far - widest) / NEAR);
+    const y1 = Math.floor((p.origin.y + f + far) / NEAR);
+    for (let cy = y0; cy <= y1; cy++)
+      for (let cx = x0; cx <= x1; cx++)
+        for (const j of nearby.get(key(cx, cy)) ?? []) {
+          const b = buildings[j]!;
+          const g = gap(b);
+          if (g >= far) continue;
+          const { design, model, family } = looks[j]!;
+          if (along(b) < ROW_RADIUS) row.add(model);
+          if (g >= reach) continue;
+          if (g < DESIGN_RADIUS) designs.set(design, Math.min(g, designs.get(design) ?? g));
+          if (g < modelRadius) models.set(model, Math.min(g, models.get(model) ?? g));
+          if (g < LOOKALIKE_RADIUS) families.set(family, Math.min(g, families.get(family) ?? g));
+        }
     // The closer a repeat, the worse: the same drawing counts double the same
     // model, and a look-alike of a neighbour counts like a model.
     const penalty = (manifest: BuildingManifest) => {
@@ -407,6 +422,11 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
       civicModels.add(modelName(building.manifestId));
       civicCount++;
     }
+    const cell = key(Math.floor(building.origin.x / NEAR), Math.floor(building.origin.y / NEAR));
+    const list = nearby.get(cell);
+    if (list) list.push(buildings.length);
+    else nearby.set(cell, [buildings.length]);
+    widest = Math.max(widest, building.footprint);
     buildings.push(building);
     looks.push({
       design: designOf(building.manifestId),

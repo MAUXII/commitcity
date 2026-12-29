@@ -12,5 +12,9 @@ export function compareRepos(a: RepoInput, b: RepoInput): number {
 }
 
 export function sortRepos(repos: readonly RepoInput[]): RepoInput[] {
-  return [...repos].sort(compareRepos);
+  // The same order as compareRepos, with each date parsed once.
+  return repos
+    .map((repo) => ({ repo, at: Date.parse(repo.createdAt) }))
+    .sort((a, b) => a.at - b.at || (a.repo.id < b.repo.id ? -1 : a.repo.id > b.repo.id ? 1 : 0))
+    .map(({ repo }) => repo);
 }
