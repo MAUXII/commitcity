@@ -79,6 +79,14 @@ describe("generateCity", () => {
         )!;
         const at = model.ground.find((g) => g.x === d.x && g.y === d.y)!;
         expect(front.h ?? 0).toBe(at.h ?? 0);
+        // The street is level on both sides of that tile too, so no wall face
+        // crosses the entrance.
+        for (const s of [-1, 1]) {
+          const side = model.roads.find(
+            (r) => r.x === front.x + s * ay && r.y === front.y + s * ax,
+          );
+          if (side) expect(side.h ?? 0).toBe(front.h ?? 0);
+        }
       }
     }
     expect(total).toBeGreaterThan(0);
