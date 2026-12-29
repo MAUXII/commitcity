@@ -1,4 +1,4 @@
-import { DECORATION_VARIANT_COUNT } from "@/core/assets";
+import { DECORATION_VARIANT_COUNT, FORK_ROWS } from "@/core/assets";
 import type { Decoration, RoadTile } from "@/core/model";
 import { hash53 } from "@/core/random";
 import { tileKey as key } from "./surroundings";
@@ -14,8 +14,8 @@ import { tileKey as key } from "./surroundings";
 // the carriageways run on: the land beyond the map (outskirts.ts) continues
 // them from the carriageways it finds there.
 
-/** Fewest tiles of a divided stretch, its ends included. */
-export const DIVIDED_RUN = 12;
+/** Fewest tiles of a divided stretch, its ends included: two forks and a median between. */
+export const DIVIDED_RUN = 2 * FORK_ROWS + 6;
 /** Tiles a divided stretch keeps clear of a bend in the avenue. */
 const BEND_CLEARANCE = 3;
 
@@ -26,7 +26,15 @@ export interface DividedAvenue {
    * The median strip: tiles of the avenue's own line, which stop being road.
    * `main` is the line's tile the strip lies on (the tile itself).
    */
-  medians: { x: number; y: number; main: { x: number; y: number } }[];
+  medians: {
+    x: number;
+    y: number;
+    main: { x: number; y: number };
+    /** Tiles from the nearest fork's nose (0 next to it); Infinity where the strip runs on past the map. */
+    nose: number;
+  }[];
+  /** Tiles of the line where a fork's median begins as a nose: road, on mown grass. */
+  noses: { x: number; y: number; main: { x: number; y: number } }[];
 }
 
 interface Options {
@@ -45,7 +53,7 @@ export function divideAvenues(roads: readonly RoadTile[], options: Options): Div
   const roadAt = new Map(roads.map((r) => [key(r.x, r.y), r]));
   const isRoad = (x: number, y: number) => roadAt.has(key(x, y));
   const isAvenue = (x: number, y: number) => roadAt.get(key(x, y))?.kind === "avenue";
-  const out: DividedAvenue = { roads: [], medians: [] };
+  const out: DividedAvenue = { roads: [], medians: [], noses: [] };
   const claimed = new Set<number>();
   const added = new Set<number>();
   const inside = (x: number, y: number) =>
@@ -90,6 +98,13 @@ export function divideAvenues(roads: readonly RoadTile[], options: Options): Div
       let to = run.length;
       if (!fromEdge && bends(first)) from += BEND_CLEARANCE;
       if (!toEdge && bends(last)) to -= BEND_CLEARANCE;
+      // A fork is approached along the avenue itself, not straight off another kind of road.
+      const before = along(first, -1);
+      const after = along(last, 1);
+      if (from === 0 && !fromEdge && isRoad(before.x, before.y) && !isAvenue(before.x, before.y))
+        from = 1;
+      if (to === run.length && !toEdge && isRoad(after.x, after.y) && !isAvenue(after.x, after.y))
+        to = run.length - 1;
       if (to <= from) continue;
       const tiles = run.slice(from, to);
       const state = tiles.map((t): State => {
@@ -138,12 +153,22 @@ export function divideAvenues(roads: readonly RoadTile[], options: Options): Div
         const openEnd = joinsEnd || !inside(after.x, after.y);
         if (length >= DIVIDED_RUN || joinsStart || joinsEnd) {
           tiles.slice(i, j + 1).forEach((t, k) => {
-            carriageway(side(t, 1), t);
-            carriageway(side(t, -1), t);
+            // A fork's rows stay road: the pavement widens over them and the
+            // median's nose begins on them (FORK_ROWS, the fork's own drawings).
+            // They lie level with the fork's first tile, so its drawings are flat.
+            const back = openStart ? Infinity : k;
+            const ahead = openEnd ? Infinity : length - 1 - k;
+            const fork = Math.min(back, ahead) < FORK_ROWS;
+            const main = !fork ? t : back <= ahead ? t0 : t1;
+            carriageway(side(t, 1), main);
+            carriageway(side(t, -1), main);
             claimed.add(key(t.x, t.y));
-            const fork = (k === 0 && !openStart) || (k === length - 1 && !openEnd);
-            if (state[i + k] === "cross" || fork) return;
-            out.medians.push({ x: t.x, y: t.y, main: t });
+            if (state[i + k] === "cross") return;
+            if (fork) {
+              if (Math.min(back, ahead) > 0) out.noses.push({ x: t.x, y: t.y, main });
+              return;
+            }
+            out.medians.push({ x: t.x, y: t.y, main: t, nose: Math.min(back, ahead) - FORK_ROWS });
           });
         }
         i = j + 1;
@@ -156,18 +181,24 @@ export function divideAvenues(roads: readonly RoadTile[], options: Options): Div
 type State = "free" | "cross" | null;
 
 /**
- * What grows on a tile of a median: a tree every other tile and shrubs between,
- * now and then a gap.
+ * What grows on a tile of a median: mown grass at the nose of a fork, then low
+ * shrubs, then a tree every fourth tile with shrubs here and there between and
+ * open grass elsewhere.
  */
-export function medianPlanting(owner: string, t: { x: number; y: number }): Decoration | null {
+export function medianPlanting(
+  owner: string,
+  t: { x: number; y: number; nose: number },
+): Decoration | null {
+  if (t.nose < 2) return null;
   const roll = hash53(`${owner}:median:${t.x},${t.y}`);
-  const tree = (t.x + t.y) % 2 === 0;
-  if (!tree && roll % 3 === 0) return null;
+  // Along the strip x + y counts tiles, whichever axis it runs on.
+  const tree = t.nose >= 4 && (t.x + t.y) % 4 === 0;
+  if (!tree && roll % 5 >= 2) return null;
   return {
     x: t.x,
     y: t.y,
     kind: tree ? "tree" : "bush",
-    variant: Math.floor(roll / 3) % DECORATION_VARIANT_COUNT,
+    variant: Math.floor(roll / 5) % DECORATION_VARIANT_COUNT,
     repoId: "nature",
   };
 }

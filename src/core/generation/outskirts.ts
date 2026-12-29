@@ -193,6 +193,20 @@ export function generateOutskirts(owner: string, model: CityModel, ring?: number
     const kept = roads.filter((r) => !strip.has(tileKey(r.x, r.y)));
     roads.length = 0;
     roads.push(...kept);
+    const roadAt = new Map(roads.map((r) => [tileKey(r.x, r.y), r]));
+    for (const t of split.noses) {
+      const g = byTile.get(tileKey(t.x, t.y));
+      if (!g || inside(t.x, t.y)) continue;
+      g.kind = "lawn";
+      // Level with the fork's first tile, as its carriageways.
+      const h = levelOf(t.main);
+      const r = roadAt.get(tileKey(t.x, t.y));
+      for (const o of [g, r]) {
+        if (!o) continue;
+        if (h) o.h = h;
+        else delete o.h;
+      }
+    }
     for (const t of split.medians) {
       const g = byTile.get(tileKey(t.x, t.y));
       if (!g || inside(t.x, t.y)) continue;
@@ -210,9 +224,12 @@ export function generateOutskirts(owner: string, model: CityModel, ring?: number
     fields,
     (x, y) => farmable(terrain, x, y) && !highways.near(x, y) && (inside(x, y) || rimOf(x, y) >= 3),
   ).filter((farm) => {
-    const lane = terrainLane(farm, terrain, highways);
-    if (lane) lanesOf.set(farm, lane);
-    return lane !== null;
+    // Built as on the map, from the terrain alone; the lane itself runs to
+    // the nearest road drawn here.
+    if (!terrainLane(farm, terrain, highways)) return false;
+    const lane = terrainLane(farm, terrain, highways, isRoad) ?? [];
+    lanesOf.set(farm, lane);
+    return true;
   });
   for (const farm of farms)
     for (const t of tilesUnder(farm)) {
@@ -221,16 +238,21 @@ export function generateOutskirts(owner: string, model: CityModel, ring?: number
       g.kind = "grass";
       g.variant = groundVariant(groundSeed, t.x, t.y);
     }
-  // Their lanes, as on the map: where the map draws the farm, it draws the lane.
+  // Their lanes, as on the map: where the map draws the farm, it
+  // draws the lane.
   const lanes = new Set<number>();
+  const taken = new Set(roads.map((r) => tileKey(r.x, r.y)));
   for (const farm of farms) {
     if (inside(farm.x, farm.y)) continue;
     for (const t of lanesOf.get(farm) ?? []) {
-      const g = byTile.get(tileKey(t.x, t.y));
-      if (!g || g.kind === "water") continue;
-      g.kind = "dirt";
+      const k = tileKey(t.x, t.y);
+      const g = byTile.get(k);
+      if (!g || g.kind === "water" || taken.has(k)) continue;
+      g.kind = "grass";
       g.variant = groundVariant(groundSeed, t.x, t.y);
-      lanes.add(tileKey(t.x, t.y));
+      lanes.add(k);
+      taken.add(k);
+      roads.push(g.h ? { x: t.x, y: t.y, h: g.h, kind: "lane" } : { x: t.x, y: t.y, kind: "lane" });
     }
   }
   return {

@@ -7,6 +7,7 @@ import { isBehind } from "./depth";
 import { rotateFootprint } from "./orientation";
 import { TILE_32, footprintAnchor, screenToWorld } from "./projection";
 import {
+  forkPiece,
   buildRenderList,
   buildingKey,
   parseBuildingKey,
@@ -244,5 +245,38 @@ describe("sidewalkEnd", () => {
     expect(sidewalkEnd({ x: 0, y: 0 }, 5, undefined, at)).toBeUndefined();
     expect(sidewalkEnd({ x: 0, y: 0 }, 7, undefined, at)).toBeUndefined();
     expect(sidewalkEnd({ x: 0, y: 0 }, 5, "rural", at)).toBeUndefined();
+  });
+});
+
+describe("forkPiece", () => {
+  // A divided avenue along +x: one carriageway from the edge, a fork block of
+  // three rows, then two carriageways at y = ±1 round a median on y = 0 (04.3).
+  const roads = new Set<string>();
+  const kinds = new Map<string, RoadKind>();
+  const add = (x: number, y: number) => {
+    roads.add(`${x},${y}`);
+    kinds.set(`${x},${y}`, "avenue");
+  };
+  for (let x = -3; x < 0; x++) add(x, 0);
+  for (let x = 0; x < 3; x++) for (let y = -1; y <= 1; y++) add(x, y);
+  for (let x = 3; x < 8; x++) {
+    add(x, -1);
+    add(x, 1);
+  }
+
+  it("names each tile of the fork block by its row and lane", () => {
+    for (let x = 0; x < 3; x++)
+      for (let y = -1; y <= 1; y++)
+        expect(forkPiece({ x, y }, roads, kinds)).toEqual({ side: 0, row: x, lane: y + 1 });
+  });
+
+  it("leaves the single road and the carriageways alone", () => {
+    expect(forkPiece({ x: -1, y: 0 }, roads, kinds)).toBeUndefined();
+    expect(forkPiece({ x: 4, y: 1 }, roads, kinds)).toBeUndefined();
+  });
+
+  it("needs an avenue", () => {
+    const streets = new Map([...kinds].map(([k]) => [k, "street" as RoadKind]));
+    expect(forkPiece({ x: 1, y: 0 }, roads, streets)).toBeUndefined();
   });
 });

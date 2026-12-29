@@ -135,6 +135,29 @@ export const SIDEWALK_ENDS: readonly { mask: 5 | 10; side: 0 | 1 | 2 | 3 }[] = [
   { mask: 10, side: 3 },
 ];
 
+/** Road kinds whose divided stretches fork gradually, with drawings of their own (04.3). */
+export const FORK_ROADS = ["avenue"] as const;
+/** Rows of tiles a fork takes to split: the pavement widens over all of them, the median's nose begins on the second. */
+export const FORK_ROWS = 3;
+/**
+ * The pieces of a fork where a single road splits round a median: for each view
+ * side the fork opens toward (`side`, as SIDE_OFFSETS), the row (0 where the
+ * road starts to widen, up to FORK_ROWS - 1) and the lane across it (0 on
+ * the side a quarter turn back from `side`, 1 on the road's line, 2 opposite).
+ */
+export const FORK_PIECES: readonly { side: number; row: number; lane: number }[] = [
+  0, 1, 2, 3,
+].flatMap((side) =>
+  Array.from({ length: FORK_ROWS }, (_, row) =>
+    [0, 1, 2].map((lane) => ({ side, row, lane })),
+  ).flat(),
+);
+
+/** The texture key of a fork piece. */
+export function forkKey(kind: string, side: number, row: number, lane: number): string {
+  return `road/${kind}/fork${side}-${row}${lane}`;
+}
+
 /** The PNGs a tile folder must contain, with the render-list texture key each one serves. */
 export function tileFiles(manifest: TileManifest): { file: string; textureKey: string }[] {
   const range = (n: number) => Array.from({ length: n }, (_, i) => i);
@@ -154,6 +177,12 @@ export function tileFiles(manifest: TileManifest): { file: string; textureKey: s
           ({ mask, side }) => ({
             file: `end-${mask}-${side}.png`,
             textureKey: `road/${manifest.id}/${mask}-end${side}`,
+          }),
+        ),
+        ...((FORK_ROADS as readonly string[]).includes(manifest.id) ? FORK_PIECES : []).map(
+          ({ side, row, lane }) => ({
+            file: `fork-${side}-${row}${lane}.png`,
+            textureKey: forkKey(manifest.id, side, row, lane),
           }),
         ),
       ];

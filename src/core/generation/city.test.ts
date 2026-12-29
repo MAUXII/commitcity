@@ -396,7 +396,7 @@ describe("generateCity", () => {
   });
 
   it("gives each junction to the most important road that meets it", () => {
-    const rank = { track: 0, rural: 1, residential: 2, street: 3, avenue: 4 };
+    const rank = { lane: -1, track: 0, rural: 1, residential: 2, street: 3, avenue: 4 };
     let junctions = 0;
     for (const owner of ["demo0", "demo1", "demo7", "large-dev"])
       for (const n of [5, 8, 80]) {
@@ -425,7 +425,8 @@ describe("generateCity", () => {
   it("builds an empty city for an account with no repositories", () => {
     const model = generateCity({ ...FIXTURES.tiny!, repos: [] }, PLACEHOLDER_CATALOG);
     expect(model.buildings).toEqual([]);
-    expect(model.roads).toEqual([]);
+    // Only the farms' lanes (04.3).
+    expect(model.roads.filter((r) => r.kind !== "lane")).toEqual([]);
     expect(model.ground.length).toBeGreaterThan(0);
   });
 });

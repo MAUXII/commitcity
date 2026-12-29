@@ -184,7 +184,8 @@ describe("a growing city", () => {
         // where the town has grown over them and its own streets take over.
         const roads = new Set(big.roads.map((r) => `${r.x},${r.y}`));
         const outward = roadsFor(terrainFor(owner));
-        const lost = small.roads.filter((r) => !roads.has(`${r.x},${r.y}`));
+        // Farm lanes go with their farm when the town reaches it (04.3).
+        const lost = small.roads.filter((r) => r.kind !== "lane" && !roads.has(`${r.x},${r.y}`));
         expect(lost.filter((r) => !outward.has(r.x, r.y))).toEqual([]);
         expect(lost.length / small.roads.length).toBeLessThan(0.2);
       }

@@ -67,7 +67,7 @@ export function* tilesUnder(d: Decoration): Generator<{ x: number; y: number }> 
 }
 
 /** Most a farm lane may cost (`farmLane`): about twenty steps over grass. */
-export const LANE_BUDGET = 40;
+export const LANE_BUDGET = 64;
 
 /** Price of a lane's step over each kind of land; fields are walked round, not crossed. */
 const LANE_COST: Partial<Record<Land, number>> = {
@@ -80,24 +80,28 @@ const LANE_COST: Partial<Record<Land, number>> = {
   forest: 5,
 };
 
+/** What a step of a farm lane costs on a tile, from the terrain alone (Infinity where it cannot go). */
+export function laneCost(terrain: Terrain): (x: number, y: number) => number {
+  return (x, y) => {
+    if (terrain.water(x, y) || terrain.slope(x, y) > ROAD_SLOPE) return Infinity;
+    return LANE_COST[terrain.land(x, y)] ?? Infinity;
+  };
+}
+
 /**
- * The lane from a farm to the nearest road out of town or field track (04.3),
- * from the terrain alone, so the map and the land around it draw the same lane
- * whatever the size of the city; null when none is within reach.
+ * The lane from a farm to the nearest road out of town (04.3), from the terrain
+ * alone, so the map and the land around it build the same farms whatever the
+ * size of the city; null when none is within reach. It follows the field
+ * tracks where it can, but always ends on a road, so it can be followed all
+ * the way.
  */
 export function terrainLane(
   farm: Decoration,
   terrain: Terrain,
   highways: Roads,
+  isRoad: (x: number, y: number) => boolean = (x, y) => highways.has(x, y),
 ): { x: number; y: number }[] | null {
-  return farmLane(
-    farm,
-    (x, y) => {
-      if (terrain.water(x, y) || terrain.slope(x, y) > ROAD_SLOPE) return Infinity;
-      return LANE_COST[terrain.land(x, y)] ?? Infinity;
-    },
-    (x, y) => highways.has(x, y) || terrain.land(x, y) === "track",
-  );
+  return farmLane(farm, laneCost(terrain), isRoad);
 }
 
 /**

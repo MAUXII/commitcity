@@ -45,7 +45,9 @@ import { lotCanvas, lotColour, lotGround, place } from "./lots";
 import { clearSimutransKey, composeObject, parseDat } from "./simutrans";
 import { hash53 } from "../../src/core/random";
 import { writeSidewalkEnds } from "./road-ends";
-import { SIDEWALK_ROADS } from "../../src/core/assets/tiles";
+import { writeForks } from "./road-forks";
+import { writeLanes } from "./road-lanes";
+import { FORK_ROADS, SIDEWALK_ROADS } from "../../src/core/assets/tiles";
 import { type BuildingSpec, SOURCES, type Source, TILE_SOURCES } from "./sources";
 import {
   type NatureSource,
@@ -554,6 +556,9 @@ for (const source of SOURCES) {
     // Streets with sidewalks get tapered sidewalk ends, which leave ground showing.
     const ends = (SIDEWALK_ROADS as readonly string[]).includes(id);
     if (ends) writeSidewalkEnds(out);
+    // Divided roads fork gradually round their median, on drawings of their own.
+    const forks = (FORK_ROADS as readonly string[]).includes(id);
+    if (forks) writeForks(out);
     const manifest = {
       id,
       kind: "road",
@@ -562,12 +567,16 @@ for (const source of SOURCES) {
       aiAssisted: false,
       source: PAK128_ROADS.page,
       density: 2,
-      ...(ends || isOverlay(images) ? { overlay: true } : {}),
+      ...(ends || forks || isOverlay(images) ? { overlay: true } : {}),
     };
     writeFileSync(join(out, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
     ids.push(`roads/${id}`);
     console.log(`  roads/${id}`);
   }
+  // Farm lanes: a narrow band of the dirt track.
+  writeLanes(join(ROOT, "roads", "track"), join(ROOT, "roads", "lane"));
+  ids.push("roads/lane");
+  console.log("  roads/lane");
   imported.push({
     source: PAK128_ROADS.title,
     page: PAK128_ROADS.page,

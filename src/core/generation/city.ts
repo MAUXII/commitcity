@@ -46,7 +46,7 @@ import { GRADE, HIGH, farmable, terrainFor } from "./terrain";
 import { DECK, LEVEL, STREET_GRADE, envelope, levelsFor } from "./levels";
 import { roadsFor } from "./routes";
 import { divideAvenues, medianPlanting } from "./avenues";
-import { farmsteads, terrainLane, tilesUnder } from "./farms";
+import { farmLane, farmsteads, laneCost, terrainLane, tilesUnder } from "./farms";
 import { growthFor } from "./growth";
 import { type DividerKind, type YardHouse, yardsOf } from "./yards";
 import {
@@ -71,6 +71,7 @@ import {
 const BUILT_REACH = 2;
 /** Which road a junction belongs to when roads of different kinds meet there. */
 const ROAD_RANK: Record<RoadKind, number> = {
+  lane: -1,
   track: 0,
   rural: 1,
   residential: 2,
@@ -770,7 +771,7 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
             !terrain.water(x, y) &&
             Math.abs(highways.ground(x, y) - mainHeight(main)) <= DIVIDED_STEP,
         })
-      : { roads: [], medians: [] };
+      : { roads: [], medians: [], noses: [] };
   for (const t of divided.roads) roads.push({ x: t.x, y: t.y, kind: "avenue" });
   if (divided.medians.length) {
     // The avenue's own line becomes the median between its carriageways.
@@ -803,6 +804,7 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
   // The median of a divided avenue: a mown strip planted with a tree every
   // other tile and shrubs between.
   const medianDecorations: Decoration[] = [];
+  for (const t of divided.noses) kinds.set(key(t.x, t.y), "lawn");
   for (const t of divided.medians) {
     const k = key(t.x, t.y);
     kinds.set(k, "lawn");
@@ -942,7 +944,7 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
   // Across a divided avenue, carriageways and median, the road is level.
   {
     const byKey = new Map(roads.map((r) => [key(r.x, r.y), r]));
-    for (const t of [...divided.roads, ...divided.medians]) {
+    for (const t of [...divided.roads, ...divided.medians, ...divided.noses]) {
       // The line's level, as it would have been laid (the median is no road now).
       const h = Math.max(0, Math.round(streetLevel[cell(t.main.x, t.main.y)]!));
       hard[cell(t.x, t.y)] = h;
@@ -1142,10 +1144,10 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
       (!inMap(x, y) || kinds.get(key(x, y)) === "field"),
   );
   // Every farm has a lane (04.3): a dirt track along the field tracks, parcel
-  // lines and open grass to the nearest road out of town or field track, from
-  // the terrain alone (farms.ts), so it is the same lane on the map and beyond
-  // it. A farm with a street at its gate needs none; where the town has taken
-  // the land, the town wins.
+  // lines and open grass to the nearest road (farms.ts). Whether a farm is
+  // built depends on the terrain alone, so the map and the land beyond it agree.
+  // A farm with a road at its gate needs none; where the town has taken the
+  // land, the town wins.
   const roadKeySet = new Set(roads.map((r) => key(r.x, r.y)));
   const atGate = (farm: Decoration) => {
     const size = farm.size ?? 1;
@@ -1154,18 +1156,38 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
     return false;
   };
   const laneKeys = new Set<number>();
+  const cost = laneCost(terrain);
+  const laneBlocked = (k: number) =>
+    blocked.has(k) ||
+    inBlock.has(k) ||
+    inPark.has(k) ||
+    gardens.has(k) ||
+    yards.has(k) ||
+    downtown.has(k) ||
+    kinds.get(k) === "water";
   const farms = sited.filter((farm) => {
     if (atGate(farm)) return true;
+    // A farm no lane reaches is not built: decided from the terrain alone.
     const lane = terrainLane(farm, terrain, highways);
-    // A farm no lane reaches is not built.
     if (!lane) return false;
-    for (const t of lane) {
+    // On the map the lane runs round the town's land to the roads as the town
+    // laid them out, or off the map to a road out there. Where the town leaves
+    // it no way through, the farm keeps its gate and goes without.
+    const laid =
+      farmLane(
+        farm,
+        (x, y) => (inMap(x, y) && laneBlocked(key(x, y)) ? Infinity : cost(x, y)),
+        (x, y) => (inMap(x, y) ? roadKeySet.has(key(x, y)) : highways.has(x, y)),
+      ) ?? [];
+    for (const t of laid) {
       const k = key(t.x, t.y);
-      if (!inMap(t.x, t.y) || blocked.has(k) || inBlock.has(k) || inPark.has(k)) continue;
-      if (gardens.has(k) || yards.has(k) || downtown.has(k) || kinds.get(k) === "water") continue;
+      if (!inMap(t.x, t.y) || laneKeys.has(k) || roadKeySet.has(k)) continue;
       laneKeys.add(k);
-      kinds.set(k, "dirt");
+      // A farm lane is a road of its own kind, so it reads all the way.
+      kinds.set(k, "grass");
       variants.delete(k);
+      const h = heightAt(t.x, t.y);
+      roads.push(h ? { x: t.x, y: t.y, h, kind: "lane" } : { x: t.x, y: t.y, kind: "lane" });
     }
     return true;
   });

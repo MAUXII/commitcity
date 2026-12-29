@@ -212,7 +212,8 @@ describe("a city growing from 5 to 400 repositories", () => {
     for (const owner of owners)
       for (const n of SIZES) {
         const c = city(owner, n);
-        const keys = new Set(c.roads.map((r) => `${r.x},${r.y}`));
+        // Farm lanes are private access (04.3): they end at the farm.
+        const keys = new Set(c.roads.filter((r) => r.kind !== "lane").map((r) => `${r.x},${r.y}`));
         const near = (x: number, y: number, reach: number) => {
           const seen = new Set([`${x},${y}`]);
           const queue: [number, number][] = [[x, y]];
@@ -234,6 +235,7 @@ describe("a city growing from 5 to 400 repositories", () => {
           return seen;
         };
         for (const r of c.roads) {
+          if (r.kind === "lane") continue;
           const ends = [
             `${r.x + 1},${r.y}`,
             `${r.x - 1},${r.y}`,
@@ -260,7 +262,16 @@ describe("a city growing from 5 to 400 repositories", () => {
         const c = city(owner, n);
         const keys = new Set(c.roads.map((r) => `${r.x},${r.y}`));
         const seen = new Set<string>();
-        const queue = c.roads.slice(0, 1).map((r) => `${r.x},${r.y}`);
+        // A farm lane may run off the map to a road out there (04.3).
+        const b = c.bounds;
+        const queue = c.roads
+          .filter(
+            (r, i) =>
+              i === 0 ||
+              (r.kind === "lane" &&
+                (r.x === b.minX || r.x === b.maxX || r.y === b.minY || r.y === b.maxY)),
+          )
+          .map((r) => `${r.x},${r.y}`);
         for (const k of queue) seen.add(k);
         for (let i = 0; i < queue.length; i++) {
           const [x, y] = queue[i]!.split(",").map(Number) as [number, number];
@@ -279,17 +290,28 @@ describe("a city growing from 5 to 400 repositories", () => {
           ]!;
           expect(keys.has(front), `${owner} ${n} ${b.repoId}`).toBe(true);
         }
+        // A farm lane meeting a road is a gate, not a junction (04.3).
+        const streets = new Set(
+          c.roads.filter((r) => r.kind !== "lane").map((r) => `${r.x},${r.y}`),
+        );
         const degree = (x: number, y: number) =>
           [`${x + 1},${y}`, `${x - 1},${y}`, `${x},${y + 1}`, `${x},${y - 1}`].filter((k) =>
-            keys.has(k),
+            streets.has(k),
           ).length;
+        // A divided avenue's fork is a solid block of avenue (04.3).
+        const avenue = new Set(
+          c.roads.filter((r) => r.kind === "avenue").map((r) => `${r.x},${r.y}`),
+        );
         for (const r of c.roads) {
-          if (degree(r.x, r.y) < 3) continue;
+          if (r.kind === "lane" || degree(r.x, r.y) < 3) continue;
           for (const [dx, dy] of [
             [1, 0],
             [0, 1],
           ] as const)
-            if (keys.has(`${r.x + dx},${r.y + dy}`))
+            if (
+              streets.has(`${r.x + dx},${r.y + dy}`) &&
+              !(avenue.has(`${r.x},${r.y}`) && avenue.has(`${r.x + dx},${r.y + dy}`))
+            )
               expect(degree(r.x + dx, r.y + dy), `${owner} ${n} at ${r.x},${r.y}`).toBeLessThan(3);
         }
         // No building stands on a road.

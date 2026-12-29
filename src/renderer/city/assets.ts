@@ -73,7 +73,9 @@ export class AtlasTextures {
     // lines beside it. Past an edge where the road runs on, it continues with
     // its own edge pixels; past the others there is nothing.
     if (textureKey.startsWith("road/")) {
-      const mask = Number.parseInt(textureKey.split("/")[2] ?? "", 10) || 0;
+      // A fork's pieces run on on every side (their bare ground is clear at the edge).
+      const shape = textureKey.split("/")[2] ?? "";
+      const mask = shape.startsWith("fork") ? 0 : Number.parseInt(shape, 10) || 0;
       const made = { texture: edgeExtended(pixels, mask), density: frame.density ?? 1 };
       this.patterns.set(textureKey, made);
       return made;
