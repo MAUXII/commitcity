@@ -73,25 +73,22 @@ describe("generateCity", () => {
           true,
         );
         expect(built.has(`${d.x},${d.y}`)).toBe(false);
+        // Level with the street it opens onto: no wall between car and asphalt.
+        const front = model.roads.find(
+          (r) => (r.x === d.x + ax && r.y === d.y + ay) || (r.x === d.x - ax && r.y === d.y - ay),
+        )!;
+        const at = model.ground.find((g) => g.x === d.x && g.y === d.y)!;
+        expect(front.h ?? 0).toBe(at.h ?? 0);
       }
     }
     expect(total).toBeGreaterThan(0);
   });
 
-  it("ends a dead-end street on a paved apron, never a stub in the grass (04.4)", () => {
+  it("keeps the tile past a dead-end street clear of plants (04.4)", () => {
     for (const input of Object.values(FIXTURES)) {
       const model = generateCity(input, PLACEHOLDER_CATALOG);
       const roads = new Map(model.roads.map((r) => [`${r.x},${r.y}`, r.kind ?? "street"]));
-      const ground = new Map(model.ground.map((g) => [`${g.x},${g.y}`, g.kind]));
-      const built = new Set(
-        model.buildings.flatMap((b) =>
-          Array.from({ length: b.footprint ** 2 }, (_, i) => {
-            const x = b.origin.x + (i % b.footprint);
-            const y = b.origin.y + Math.floor(i / b.footprint);
-            return `${x},${y}`;
-          }),
-        ),
-      );
+      const decorated = new Set(model.decorations.map((d) => `${d.x},${d.y}`));
       for (const r of model.roads) {
         const kind = r.kind ?? "street";
         if (kind !== "street" && kind !== "residential") continue;
@@ -105,10 +102,7 @@ describe("generateCity", () => {
         ).filter(([dx, dy]) => roads.has(`${r.x + dx},${r.y + dy}`));
         if (links.length !== 1) continue;
         const [dx, dy] = links[0]!;
-        const past = `${r.x - dx},${r.y - dy}`;
-        const g = ground.get(past);
-        if (built.has(past) || g === undefined || g === "water") continue;
-        expect(["pavement", "dirt"], `${past}`).toContain(g);
+        expect(decorated.has(`${r.x - dx},${r.y - dy}`), `${r.x - dx},${r.y - dy}`).toBe(false);
       }
     }
   });

@@ -439,7 +439,9 @@ function boundary(kind: string, variant: number): Canvas {
       // Close-boarded timber, stained dark brown, on posts.
       const wood = ({ p }: { p: readonly [number, number, number] }): Rgb => {
         const board = Math.floor(along(p) / 1.1);
-        return scale([112, 78, 52], 0.86 + noise("boards", board) * 0.2);
+        // Alternate boards a shade apart, with a dark gap between them.
+        const gap = along(p) % 1.1 < 0.18 ? 0.7 : 1;
+        return scale([118, 84, 56], (0.84 + noise("boards", board) * 0.26) * gap);
       };
       parts.push({ solid: run(0.3, 0.8, 0, 4), paint: wood });
       for (const s of [0, 16])
@@ -555,7 +557,7 @@ function patio(variant: number): Canvas {
 /**
  * A driveway (04.4): a strip of pale concrete slabs from the kerb toward the
  * garden, beside a house, in variant 2k + axis (axis 0 along the tile's u, 1
- * along v); k = 0 empty, 1 a red car, 2 a blue one. Flat, so it never hides the
+ * along v); k = 0 empty, 1 to 6 a car (three shapes, six colours). Flat, so it never hides the
  * house beside it.
  */
 function driveway(variant: number): Canvas {
@@ -570,7 +572,9 @@ function driveway(variant: number): Canvas {
     // Joints between slabs every four units, a little darker.
     const joint = a % 4 < 0.35 || Math.abs(b - 8) < 0.2;
     const n = noise("driveway", Math.floor(a / 1.5), Math.floor(b / 1.5));
-    return scale([186, 180, 166], (joint ? 0.86 : 0.95) + n * 0.08);
+    // A few darker, worn slabs where the wheels run.
+    const worn = noise("driveway-wear", Math.floor(a / 4), Math.floor(b / 3)) < 0.3 ? 0.94 : 1;
+    return scale([186, 180, 166], ((joint ? 0.86 : 0.95) + n * 0.08) * worn);
   };
   const parts: HdPart[] = [
     { solid: box(0, 4.4, 0, 16, 11.6, 0.3), paint: slab, noShadow: true },
@@ -579,19 +583,42 @@ function driveway(variant: number): Canvas {
     { solid: box(0, 11.6, 0, 16, 12, 0.5), paint: () => [150, 146, 136], noShadow: true },
   ];
   if (style > 0) {
-    const body: Rgb = style === 1 ? [168, 54, 46] : [58, 92, 148];
-    const dark: Rgb = [40, 40, 46];
-    const glass: Rgb = [120, 150, 170];
-    // The car stands nose to the street (toward +a), a little back from the kerb.
+    // Six cars: a colour and one of three shapes (saloon, estate, small hatch).
+    const CARS: readonly { body: Rgb; shape: "saloon" | "estate" | "hatch" }[] = [
+      { body: [160, 56, 48], shape: "saloon" },
+      { body: [58, 90, 146], shape: "hatch" },
+      { body: [178, 182, 186], shape: "estate" },
+      { body: [226, 224, 218], shape: "saloon" },
+      { body: [64, 66, 72], shape: "hatch" },
+      { body: [52, 92, 64], shape: "estate" },
+    ];
+    const { body, shape } = CARS[(style - 1) % CARS.length]!;
+    const dark: Rgb = [34, 34, 38];
+    const glass: Rgb = [96, 124, 146];
+    const trim: Rgb = scale(body, 0.72);
+    // Nose toward the street (+a); length and cabin by shape.
+    const [rear, nose] =
+      shape === "hatch" ? [5, 11.6] : shape === "estate" ? [3.4, 12.6] : [3.6, 12.4];
+    const [cab0, cab1] =
+      shape === "hatch" ? [5.4, 9.8] : shape === "estate" ? [3.8, 10.2] : [5.4, 10.2];
     parts.push(
-      { solid: box(3.6, 5.6, 0.9, 12.4, 10.4, 2.6), paint: () => body },
-      { solid: box(5.4, 6, 2.6, 10.4, 10, 4.2), paint: () => glass },
-      { solid: box(5.8, 6.1, 4.2, 10, 9.9, 4.6), paint: () => body },
-      { solid: box(4.6, 5.3, 0.3, 6.2, 5.7, 1.6), paint: () => dark },
-      { solid: box(9.8, 5.3, 0.3, 11.4, 5.7, 1.6), paint: () => dark },
-      { solid: box(4.6, 10.3, 0.3, 6.2, 10.7, 1.6), paint: () => dark },
-      { solid: box(9.8, 10.3, 0.3, 11.4, 10.7, 1.6), paint: () => dark },
+      // Shade under the car where it meets the slabs.
+      {
+        solid: box(rear + 0.4, 5.9, 0.3, nose - 0.4, 10.1, 0.7),
+        paint: () => dark,
+        noShadow: true,
+      },
+      { solid: box(rear, 5.6, 0.7, nose, 10.4, 2.5), paint: () => body },
+      { solid: box(rear, 5.55, 1.4, nose, 10.45, 1.7), paint: () => trim },
+      { solid: box(cab0, 6, 2.5, cab1, 10, 4.1), paint: () => glass },
+      { solid: box(cab0 + 0.3, 6.2, 4.1, cab1 - 0.3, 9.8, 4.5), paint: () => body },
+      // Pillars between the windows.
+      { solid: box(cab1 - 0.5, 5.95, 2.5, cab1, 10.05, 4.1), paint: () => body },
+      { solid: box(cab0, 5.95, 2.5, cab0 + 0.4, 10.05, 4.1), paint: () => body },
     );
+    for (const a0 of [rear + 0.9, nose - 2.5])
+      for (const b0 of [5.25, 10.35])
+        parts.push({ solid: box(a0, b0, 0.3, a0 + 1.6, b0 + 0.4, 1.7), paint: () => dark });
   }
   return trimmed(renderHd(parts, { tiles: 1, density: D, samples: 2, height: 8 }));
 }
@@ -747,7 +774,7 @@ for (const kind of [
 }
 {
   const files: Record<string, Canvas> = {};
-  for (let v = 0; v < 6; v++) files[`variant-${v}.png`] = driveway(v);
+  for (let v = 0; v < 14; v++) files[`variant-${v}.png`] = driveway(v);
   writeFolder({
     dir: join(root, "vegetation", "driveway"),
     manifest: { id: "driveway", kind: "vegetation", ...CREDITS, density: D },

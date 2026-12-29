@@ -36,10 +36,10 @@ export const GROUND_VARIANT_COUNT = 4;
 export const DECORATION_VARIANT_COUNT = 3;
 /**
  * Decorations with more drawings than that: a driveway has one per axis for
- * each of its three looks (04.4).
+ * each of its seven looks (04.4).
  */
 export const DECORATION_VARIANTS: Readonly<Record<string, number>> = {
-  driveway: 6,
+  driveway: 14,
   // Garden boundaries: three looks, each along either edge (04.4).
   fence: 6,
   "garden-hedge": 6,

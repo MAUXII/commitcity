@@ -112,6 +112,8 @@ const DRIVEWAY_CHARACTERS: ReadonlySet<Character> = new Set([
 /** Open ground within this many tiles of both a works building and a house is planted as a belt (04.4). */
 const BUFFER_REACH = 4;
 const BUFFER_TREES = ["tree", "pine", "tree", "birch"] as const;
+/** Cars drawn for driveways (scripts/art/terrain.ts). */
+const CAR_LOOKS = 6;
 /** Fifths of the driveways with a car parked on them. */
 const CAR_SHARE = 3;
 /**
@@ -129,7 +131,7 @@ const MODEL_RADIUS = 8;
 const ROW_RADIUS = 12;
 const ROW_REPEAT = 12;
 /** Twentieths of the houses with room for one that get a patio set. */
-const PATIO_SHARE = 7;
+const PATIO_SHARE = 4;
 /** Look-alike drawings (districts.ts) are not repeated within this many tiles. */
 const LOOKALIKE_RADIUS = 6;
 /**
@@ -930,7 +932,7 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
           x: tx,
           y: ty,
           kind: "driveway",
-          variant: roll % 5 < CAR_SHARE ? 1 + (Math.floor(roll / 5) % 2) : 0,
+          variant: roll % 5 < CAR_SHARE ? 1 + (Math.floor(roll / 5) % CAR_LOOKS) : 0,
           axis: b.facing % 2 === 0 ? 0 : 1,
           repoId: "yard",
         });
@@ -996,8 +998,9 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
 
   for (const k of lawns) kinds.set(k, "lawn");
 
-  // A street that stops (by the shore, at the edge of town) ends on a paved
-  // turning apron (04.4) instead of a stub in the grass.
+  // A street that stops (by the shore, at the edge of town) ends on its kerbed
+  // cap with a clear verge past it (04.4): nothing planted on the tile beyond, so
+  // the end reads as finished rather than as a road cut off by a tree.
   {
     const roadKind = new Map(roads.map((r) => [key(r.x, r.y), r.kind ?? "street"]));
     for (const r of roads) {
@@ -1016,7 +1019,6 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
       const k = key(r.x - dx, r.y - dy);
       if (roadKind.has(k) || blocked.has(k) || inPark.has(k) || kinds.has(k)) continue;
       if (terrain.water(r.x - dx, r.y - dy)) continue;
-      kinds.set(k, "pavement");
       blocked.add(k);
     }
   }
@@ -1377,6 +1379,35 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
       kinds.set(key(t.x, t.y), "grass");
       variants.delete(key(t.x, t.y));
     }
+  // A driveway is kept only where a car could drive onto it (04.4 review): the
+  // street in front is level with the driveway, and level along that stretch,
+  // so no retaining wall or ramp stands between the asphalt and the car.
+  {
+    const roadHeight = new Map(roads.map((r) => [key(r.x, r.y), r.h ?? 0]));
+    const reachable = (d: Decoration) => {
+      const h = heightAt(d.x, d.y);
+      const [ax, ay] = d.axis === 0 ? [1, 0] : [0, 1];
+      for (const s of [1, -1]) {
+        const fx = d.x + ax * s;
+        const fy = d.y + ay * s;
+        const at = roadHeight.get(key(fx, fy));
+        if (at === undefined) continue;
+        // Along the street: both neighbours of the road tile, where they are road.
+        const along = [
+          roadHeight.get(key(fx + ay, fy + ax)),
+          roadHeight.get(key(fx - ay, fy - ax)),
+        ];
+        return at === h && along.every((a) => a === undefined || a === h);
+      }
+      return false;
+    };
+    for (let i = drivewayDecorations.length - 1; i >= 0; i--) {
+      const d = drivewayDecorations[i]!;
+      if (reachable(d)) continue;
+      driveways.delete(key(d.x, d.y));
+      drivewayDecorations.splice(i, 1);
+    }
+  }
   const decorations = [
     ...parkDecorations,
     ...medianDecorations,
