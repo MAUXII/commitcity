@@ -9,6 +9,7 @@ import {
   type CityInput,
   type CityModel,
   type Decoration,
+  type Facing,
   type GroundKind,
   MONTH_PREFIX,
   type RoadKind,
@@ -123,6 +124,8 @@ const DRIVEWAY_CHARACTERS: ReadonlySet<Character> = new Set([
 /** Open ground within this many tiles of both a works building and a house is planted as a belt (04.4). */
 const BUFFER_REACH = 4;
 const BUFFER_TREES = ["tree", "pine", "tree", "birch"] as const;
+/** Looks of a flight of front steps (scripts/art/terrain.ts): two materials, each rising either way. */
+const STEP_LOOKS = 4;
 /** Cars drawn for driveways (scripts/art/terrain.ts). */
 const CAR_LOOKS = 6;
 /** Fifths of the driveways with a car parked on them. */
@@ -1567,12 +1570,52 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
       drivewayDecorations.splice(i, 1);
     }
   }
+  // Front steps (04.5): a house whose terrace stands a level above the street in
+  // front of it gets a flight up the retaining wall from the pavement, so its
+  // front door is reached from the street. Only on a level stretch of a street
+  // with pavements running along the house, one flight to a street tile.
+  const stepDecorations: Decoration[] = [];
+  {
+    const roadAt = new Map(roads.map((r) => [key(r.x, r.y), r]));
+    const isRoad = (x: number, y: number) => roadAt.has(key(x, y));
+    const used = new Set<number>();
+    buildings.forEach((b) => {
+      const m = manifestById.get(b.manifestId);
+      if (!m || !hasGarden(m)) return;
+      const [sx, sy] = NEIGHBOURS[[0, 2, 1, 3][b.facing]!]!;
+      const f = b.footprint;
+      // The middle tile of the house's street front, and the street past it.
+      const i = Math.floor((f - 1) / 2);
+      const tx = sx > 0 ? b.origin.x + f - 1 : sx < 0 ? b.origin.x : b.origin.x + i;
+      const ty = sy > 0 ? b.origin.y + f - 1 : sy < 0 ? b.origin.y : b.origin.y + i;
+      const r = roadAt.get(key(tx + sx, ty + sy));
+      if (!r || used.has(key(r.x, r.y))) return;
+      if ((r.kind ?? "street") !== "street" && r.kind !== "residential") return;
+      if (heightAt(tx, ty) - (r.h ?? 0) !== LEVEL) return;
+      // A straight along the house front, level with the tiles either side.
+      if (!straightRoad(r.x, r.y, isRoad) || isRoad(r.x + sx, r.y + sy)) return;
+      for (const s of [1, -1]) {
+        const n = roadAt.get(key(r.x + sy * s, r.y + sx * s));
+        if (n && (n.h ?? 0) !== (r.h ?? 0)) return;
+      }
+      used.add(key(r.x, r.y));
+      stepDecorations.push({
+        x: r.x,
+        y: r.y,
+        kind: "front-steps",
+        variant: hash53(`${owner}:steps:${r.x},${r.y}`) % STEP_LOOKS,
+        side: ((b.facing + 2) % 4) as Facing,
+        repoId: "yard",
+      });
+    });
+  }
   const decorations = [
     ...parkDecorations,
     ...medianDecorations,
     ...drivewayDecorations,
     ...bufferDecorations,
     ...compoundDecorations,
+    ...stepDecorations,
     ...farms.filter((f) => inMap(f.x, f.y)),
     ...decorateFree(
       owner,

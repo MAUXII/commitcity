@@ -421,6 +421,13 @@ export function buildRenderList(
           // A quarter turn swaps the axes on screen; variant 2k + axis.
           textureKey: `decoration/${d.kind}/${d.variant * 2 + (d.axis ^ (orientation % 2))}`,
         };
+      if (d.side !== undefined)
+        return {
+          id: `d:${d.x},${d.y}`,
+          footprint: rotateFootprint({ x: d.x, y: d.y, size: 1 }, orientation),
+          // Four sides per look: variant 4k + the side on screen.
+          textureKey: `decoration/${d.kind}/${d.variant * 4 + rotateSide(d.side, orientation)}`,
+        };
       if (d.edge === undefined)
         return {
           id: `d:${d.x},${d.y}`,

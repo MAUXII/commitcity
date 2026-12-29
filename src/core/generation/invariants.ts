@@ -26,9 +26,10 @@ export function findCollisions(model: CityModel): Collision[] {
     }
   }
   for (const r of model.roads) claim(r.x, r.y, "road");
-  // A divider between gardens runs along a tile's edge, beside whatever grows on it.
+  // A divider between gardens runs along a tile's edge, beside whatever grows on
+  // it; front steps stand on a street's pavement, against its side (04.5).
   for (const d of model.decorations)
-    if (d.edge === undefined) claim(d.x, d.y, `${d.kind} of ${d.repoId}`);
+    if (d.edge === undefined && d.side === undefined) claim(d.x, d.y, `${d.kind} of ${d.repoId}`);
 
   const collisions: Collision[] = [];
   for (const [key, occupants] of owners) {

@@ -674,6 +674,61 @@ function driveway(variant: number): Canvas {
   return trimmed(renderHd(parts, { tiles: 1, density: D, samples: 2, height: 8 }));
 }
 
+/**
+ * Front steps (04.5): a flight up the retaining wall from the pavement to a
+ * house whose terrace stands one level (8 px) above its street. It hugs the
+ * wall along the pavement, rising to a landing in the middle of the edge.
+ * Variant 4 × look + side: the side of the road tile the wall is on (as a
+ * facing: 0 +x, 1 +y, 2 −x, 3 −y). Looks: grey stone rising clockwise, and
+ * anticlockwise; pale concrete with a brick cheek wall, both ways.
+ */
+function frontSteps(variant: number): Canvas {
+  const side = variant % 4;
+  const look = Math.floor(variant / 4);
+  const dir = look % 2 === 0 ? 1 : -1;
+  const brick = look >= 2;
+  // A point t in from the wall, a along it from the middle (clockwise positive).
+  const pt = (t: number, a: number): [number, number] => {
+    const s = a * dir;
+    if (side === 0) return [16 - t, 8 + s];
+    if (side === 1) return [8 - s, 16 - t];
+    if (side === 2) return [t, 8 - s];
+    return [8 + s, t];
+  };
+  const slab = (t0: number, t1: number, a0: number, a1: number, z0: number, z1: number) => {
+    const [u0, v0] = pt(t0, a0);
+    const [u1, v1] = pt(t1, a1);
+    return hbox(Math.min(u0, u1), Math.min(v0, v1), z0, Math.max(u0, u1), Math.max(v0, v1), z1);
+  };
+  const tread: Rgb = brick ? [196, 190, 178] : [170, 166, 158];
+  const riser: Rgb = scale(tread, 0.86);
+  const parts: HdPart[] = [];
+  const RISE = 8;
+  const W = 2.6;
+  for (let k = 0; k < RISE; k++) {
+    const a0 = -7.5 + k;
+    parts.push({
+      solid: slab(0, W, a0, 3.5, k, k + 1),
+      paint: ({ n }) => (n[2] > 0.9 ? tread : riser),
+    });
+  }
+  // The cheek wall along the open side of the flight, stepped with it.
+  const cheek: Rgb = brick ? [150, 84, 62] : [140, 136, 128];
+  for (let k = 0; k < RISE; k++)
+    parts.push({ solid: slab(W, W + 0.5, -7.5 + k, -6.5 + k, 0, k + 1), paint: () => cheek });
+  parts.push({ solid: slab(W, W + 0.5, 0.5, 3.5, 0, RISE), paint: () => cheek });
+  // A thin iron handrail over the open side, on posts at the foot and the top.
+  const iron: Rgb = [62, 58, 66];
+  parts.push({ solid: slab(W + 0.05, W + 0.4, -7.8, -7.45, 0, 3.4), paint: () => iron });
+  parts.push({ solid: slab(W + 0.05, W + 0.4, 0.2, 0.55, RISE, RISE + 3.4), paint: () => iron });
+  for (let k = 0; k < 8; k++)
+    parts.push({
+      solid: slab(W + 0.05, W + 0.4, -7.8 + k, -6.8 + k, k + 3, k + 3.4),
+      paint: () => iron,
+    });
+  return trimmed(renderHd(parts, { tiles: 1, density: D, samples: 2, height: 16 }));
+}
+
 /** Concrete of the industrial yards (04.5), for shadows cast on it. */
 const YARD_SHADOW: Rgb = scale(LAND.yard, 0.62);
 
@@ -1083,6 +1138,7 @@ for (const [kind, count, draw] of [
   ["yard-stock", 2 * STOCK_LOOKS, stock],
   ["lorry", 2 * LORRY_LOOKS, lorry],
   ["yard-fence", 4, meshFence],
+  ["front-steps", 16, frontSteps],
 ] as const) {
   const files: Record<string, Canvas> = {};
   for (let v = 0; v < count; v++) files[`variant-${v}.png`] = draw(v);

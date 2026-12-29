@@ -49,6 +49,8 @@ export const DECORATION_VARIANTS: Readonly<Record<string, number>> = {
   "yard-stock": 14,
   lorry: 4,
   "yard-fence": 4,
+  // Front steps up a terrace wall: four looks against each side (04.5).
+  "front-steps": 16,
 };
 export const ROAD_SHAPE_COUNT = 16;
 /**
@@ -96,6 +98,8 @@ const TILE_IDS: Record<TileKind, readonly string[] | null> = {
     "yard-stock",
     "lorry",
     "yard-fence",
+    // Steps from the pavement up to a house a level above its street (04.5).
+    "front-steps",
     "reeds",
     "flowers",
     "weeds",
