@@ -68,6 +68,18 @@ export class AtlasTextures {
         row * width * 4,
       );
     tile.getContext("2d")!.putImageData(pixels, 0, 0);
+    // A road is drawn over the ground with its own edges (kerbs, lines, a bare
+    // margin), so it does not repeat: its neighbours' kerbs would show as stray
+    // lines beside it. Past an edge where the road runs on, it continues with
+    // its own edge pixels; past the others there is nothing.
+    if (textureKey.startsWith("road/")) {
+      // A fork's pieces run on on every side (their bare ground is clear at the edge).
+      const shape = textureKey.split("/")[2] ?? "";
+      const mask = shape.startsWith("fork") ? 0 : Number.parseInt(shape, 10) || 0;
+      const made = { texture: edgeExtended(pixels, mask), density: frame.density ?? 1 };
+      this.patterns.set(textureKey, made);
+      return made;
+    }
     const canvas = document.createElement("canvas");
     canvas.width = width;
     canvas.height = height;
@@ -151,4 +163,53 @@ export class AtlasTextures {
     const frame = this.assets.packed.frames[key];
     return frame && { key, ...frame };
   }
+}
+
+/**
+ * A road tile whose pixels outside its diamond, past a side its road runs on
+ * through (`mask`, view sides as SIDE_OFFSETS), copy the nearest pixel at the
+ * diamond's edge, and are clear past the other sides: a slope mesh that reaches
+ * a pixel or two past the diamond closes the seam with the next road tile and
+ * adds nothing beside the road.
+ */
+function edgeExtended(pixels: ImageData, mask: number): Texture {
+  const { width, height, data } = pixels;
+  const out = new ImageData(width, height);
+  const cx = width / 2;
+  const cy = height / 2;
+  for (let row = 0; row < height; row++)
+    for (let col = 0; col < width; col++) {
+      const dx = col + 0.5 - cx;
+      const dy = row + 0.5 - cy;
+      // Diamond distance: 1 on the diamond's edge.
+      const u = Math.abs(dx) / cx + Math.abs(dy) / cy;
+      let sx = col;
+      let sy = row;
+      if (u > 1) {
+        // The side it lies past: +x lower right, +y lower left, -x upper left, -y upper right.
+        const side = dy >= 0 ? (dx >= 0 ? 0 : 1) : dx < 0 ? 2 : 3;
+        if (!(mask & (1 << side))) continue;
+        // Beside a vertex both sides that meet there must run on.
+        const nearX = Math.abs(dy) < 2 ? (dx >= 0 ? 0b1001 : 0b0110) : 0;
+        const nearY = Math.abs(dx) < 4 ? (dy >= 0 ? 0b0011 : 0b1100) : 0;
+        const both = nearX | nearY;
+        if ((mask & both) !== both) continue;
+        // Back along the ray to the centre, a texel inside the edge.
+        const f = Math.max(0, 1 - 1 / Math.min(cx, cy)) / u;
+        sx = Math.min(width - 1, Math.max(0, Math.floor(cx + dx * f)));
+        sy = Math.min(height - 1, Math.max(0, Math.floor(cy + dy * f)));
+      }
+      const from = (sy * width + sx) * 4;
+      out.data.set(data.subarray(from, from + 4), (row * width + col) * 4);
+    }
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  canvas.getContext("2d")!.putImageData(out, 0, 0);
+  const texture = Texture.from(canvas);
+  texture.source.scaleMode = "nearest";
+  // Clamped: past a vertex the mesh samples the column or row at that vertex,
+  // never the far side of the tile.
+  texture.source.addressMode = "clamp-to-edge";
+  return texture;
 }

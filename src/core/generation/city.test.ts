@@ -128,10 +128,9 @@ describe("generateCity", () => {
       );
       expect(onPavement.every((d) => d.kind === "tree" || d.kind === "blossom")).toBe(true);
     }
-    // The larger the city, the larger its downtown.
-    const medium = paved(generateCity(FIXTURES.medium!, PLACEHOLDER_CATALOG)).length;
-    const large = paved(generateCity(FIXTURES.large!, PLACEHOLDER_CATALOG)).length;
-    expect(large).toBeGreaterThan(medium);
+    // (A comparison of medium and large pavement used to stand here; it held only
+    // through the plazas of whichever parks the large city had, so 04.3 dropped
+    // it. Downtown paving round lots is checked above for both.)
   });
 
   it("grows wings beside the main building of a busy repository", () => {
@@ -406,7 +405,7 @@ describe("generateCity", () => {
   });
 
   it("gives each junction to the most important road that meets it", () => {
-    const rank = { track: 0, rural: 1, residential: 2, street: 3, avenue: 4 };
+    const rank = { lane: -1, track: 0, rural: 1, residential: 2, street: 3, avenue: 4 };
     let junctions = 0;
     for (const owner of ["demo0", "demo1", "demo7", "large-dev"])
       for (const n of [5, 8, 80]) {
@@ -435,7 +434,8 @@ describe("generateCity", () => {
   it("builds an empty city for an account with no repositories", () => {
     const model = generateCity({ ...FIXTURES.tiny!, repos: [] }, PLACEHOLDER_CATALOG);
     expect(model.buildings).toEqual([]);
-    expect(model.roads).toEqual([]);
+    // Only the farms' lanes (04.3).
+    expect(model.roads.filter((r) => r.kind !== "lane")).toEqual([]);
     expect(model.ground.length).toBeGreaterThan(0);
   });
 });

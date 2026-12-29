@@ -2,11 +2,19 @@ import { describe, expect, it } from "vitest";
 import tiny from "../../../fixtures/tiny.json";
 import { PLACEHOLDER_CATALOG } from "@/core/assets";
 import { generateCity } from "@/core/generation";
-import { type CityModel, parseCityInput } from "@/core/model";
+import { type CityModel, type RoadKind, parseCityInput } from "@/core/model";
 import { isBehind } from "./depth";
 import { rotateFootprint } from "./orientation";
 import { TILE_32, footprintAnchor, screenToWorld } from "./projection";
-import { buildRenderList, buildingKey, parseBuildingKey, roadKey, roadMask } from "./renderList";
+import {
+  forkPiece,
+  buildRenderList,
+  buildingKey,
+  parseBuildingKey,
+  roadKey,
+  roadMask,
+  sidewalkEnd,
+} from "./renderList";
 import type { Orientation } from "./types";
 
 const ORIENTATIONS: Orientation[] = [0, 1, 2, 3];
@@ -151,6 +159,28 @@ describe("road auto-tiling", () => {
     for (const o of ORIENTATIONS) expect(shapeCounts(o)).toEqual(shapeCounts(0));
   });
 
+  it("lets a dirt road meet a paved one at its edge, not as a junction", () => {
+    const model: CityModel = {
+      ...plus,
+      roads: [
+        { x: -1, y: 0, kind: "avenue" },
+        { x: 0, y: 0, kind: "avenue" },
+        { x: 1, y: 0, kind: "avenue" },
+        { x: 0, y: 1, kind: "track" },
+        { x: 0, y: -1, kind: "lane" },
+      ],
+    };
+    const keys = new Map(
+      buildRenderList(model, 0, TILE_32).roads.map((r) => {
+        const t = screenToWorld({ x: r.screenX, y: r.screenY }, TILE_32);
+        return [`${t.x},${t.y}`, r.textureKey];
+      }),
+    );
+    expect(keys.get("0,0")).toBe(roadKey(0b0101, "avenue"));
+    expect(keys.get("0,1")).toBe(roadKey(0b1000, "track"));
+    expect(keys.get("0,-1")).toBe(roadKey(0b0010, "lane"));
+  });
+
   it("reads neighbors in view space", () => {
     const roads = new Set(["1,0", "0,-1"]);
     expect(roadMask({ x: 0, y: 0 }, roads)).toBe(0b1001);
@@ -214,5 +244,61 @@ describe("building keys", () => {
       );
       expect(list.walls).toHaveLength(0);
     }
+  });
+});
+
+describe("sidewalkEnd", () => {
+  const kinds = (entries: [string, RoadKind | undefined][]) => new Map(entries);
+  it("tapers a straight town street toward the road out of town it runs on as", () => {
+    const at = kinds([
+      ["0,0", "residential"],
+      ["1,0", "rural"],
+      ["-1,0", "residential"],
+    ]);
+    expect(sidewalkEnd({ x: 0, y: 0 }, 5, "residential", at)).toBe(0);
+    expect(roadKey(5, "residential", 0)).toBe("road/residential/5-end0");
+  });
+  it("leaves junctions, bends, country roads and streets between two town streets alone", () => {
+    const at = kinds([
+      ["1,0", undefined],
+      ["-1,0", "residential"],
+      ["0,1", "rural"],
+    ]);
+    expect(sidewalkEnd({ x: 0, y: 0 }, 5, undefined, at)).toBeUndefined();
+    expect(sidewalkEnd({ x: 0, y: 0 }, 7, undefined, at)).toBeUndefined();
+    expect(sidewalkEnd({ x: 0, y: 0 }, 5, "rural", at)).toBeUndefined();
+  });
+});
+
+describe("forkPiece", () => {
+  // A divided avenue along +x: one carriageway from the edge, a fork block of
+  // three rows, then two carriageways at y = ±1 round a median on y = 0 (04.3).
+  const roads = new Set<string>();
+  const kinds = new Map<string, RoadKind>();
+  const add = (x: number, y: number) => {
+    roads.add(`${x},${y}`);
+    kinds.set(`${x},${y}`, "avenue");
+  };
+  for (let x = -3; x < 0; x++) add(x, 0);
+  for (let x = 0; x < 3; x++) for (let y = -1; y <= 1; y++) add(x, y);
+  for (let x = 3; x < 8; x++) {
+    add(x, -1);
+    add(x, 1);
+  }
+
+  it("names each tile of the fork block by its row and lane", () => {
+    for (let x = 0; x < 3; x++)
+      for (let y = -1; y <= 1; y++)
+        expect(forkPiece({ x, y }, roads, kinds)).toEqual({ side: 0, row: x, lane: y + 1 });
+  });
+
+  it("leaves the single road and the carriageways alone", () => {
+    expect(forkPiece({ x: -1, y: 0 }, roads, kinds)).toBeUndefined();
+    expect(forkPiece({ x: 4, y: 1 }, roads, kinds)).toBeUndefined();
+  });
+
+  it("needs an avenue", () => {
+    const streets = new Map([...kinds].map(([k]) => [k, "street" as RoadKind]));
+    expect(forkPiece({ x: 1, y: 0 }, roads, streets)).toBeUndefined();
   });
 });

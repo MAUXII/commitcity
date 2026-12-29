@@ -90,6 +90,9 @@ describe("terrainFor", () => {
   });
 });
 
+/** Tiles from anything built within which the land may change as a city grows. */
+const NEAR = 12;
+
 describe("a growing city", () => {
   it("keeps its water, land and hills where they are", () => {
     for (const owner of ["demo0", "demo3", "demo6"]) {
@@ -107,11 +110,13 @@ describe("a growing city", () => {
           return tiles;
         }),
       ];
+      // A farm parcel the town comes near goes back to grass as a whole, so the
+      // margin is a parcel's widest span (10) and its line beyond 8 (04.3).
       const nearTo = (built: { x: number; y: number }[]) => {
         const near = new Set<string>();
         for (const t of built)
-          for (let dx = -8; dx <= 8; dx++)
-            for (let dy = -8; dy <= 8; dy++) near.add(`${t.x + dx},${t.y + dy}`);
+          for (let dx = -NEAR; dx <= NEAR; dx++)
+            for (let dy = -NEAR; dy <= NEAR; dy++) near.add(`${t.x + dx},${t.y + dy}`);
         return near;
       };
       const reference = land(owner, big);
@@ -179,7 +184,8 @@ describe("a growing city", () => {
         // where the town has grown over them and its own streets take over.
         const roads = new Set(big.roads.map((r) => `${r.x},${r.y}`));
         const outward = roadsFor(terrainFor(owner));
-        const lost = small.roads.filter((r) => !roads.has(`${r.x},${r.y}`));
+        // Farm lanes go with their farm when the town reaches it (04.3).
+        const lost = small.roads.filter((r) => r.kind !== "lane" && !roads.has(`${r.x},${r.y}`));
         expect(lost.filter((r) => !outward.has(r.x, r.y))).toEqual([]);
         expect(lost.length / small.roads.length).toBeLessThan(0.2);
       }

@@ -145,7 +145,9 @@ export function useCity(input: CityInput, start: CityStart): City {
     focusPending.current = false;
     if (atPending.current && !selected)
       renderer.centerOnTile(atPending.current.x, atPending.current.y);
-    atPending.current = null;
+    // The scene is drawn again once the art has loaded (the catalogue, and so
+    // the city, change with it): keep the requested tile in view until then.
+    if (assets) atPending.current = null;
     // `selected` is read only to keep it in view.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, model, surroundings, orientation, assets, catalog]);

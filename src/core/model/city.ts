@@ -51,9 +51,10 @@ export interface Building {
 /** Road shapes are not stored; the view layer derives them from neighbors. */
 /**
  * What a road is, for its look: a city `street` (sidewalks, markings), a
- * `residential` street, an `avenue` or a `rural` road out of town, or a dirt `track`.
+ * `residential` street, an `avenue` or a `rural` road out of town, a dirt
+ * `track`, or a farm `lane` (04.3).
  */
-export type RoadKind = "street" | "residential" | "avenue" | "rural" | "track";
+export type RoadKind = "street" | "residential" | "avenue" | "rural" | "track" | "lane";
 
 export const ROAD_KINDS: readonly RoadKind[] = [
   "street",
@@ -61,6 +62,7 @@ export const ROAD_KINDS: readonly RoadKind[] = [
   "avenue",
   "rural",
   "track",
+  "lane",
 ];
 
 export interface RoadTile {

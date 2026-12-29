@@ -50,7 +50,9 @@ describe("tileFiles", () => {
     expect(tileFiles(ground)).toHaveLength(4);
     expect(tileFiles(ground)[3]).toEqual({ file: "variant-3.png", textureKey: "ground/grass/3" });
     const road = tileFiles({ ...ground, id: "street", kind: "road" });
-    expect(road).toHaveLength(16);
+    // 16 shapes and the sidewalk ends of its two straight tiles (04.3).
+    expect(road).toHaveLength(20);
+    expect(road[16]).toEqual({ file: "end-5-0.png", textureKey: "road/street/5-end0" });
     expect(road[5]).toEqual({ file: "mask-5.png", textureKey: "road/street/5" });
     expect(tileFiles({ ...ground, id: "tree", kind: "vegetation" })[2]!.textureKey).toBe(
       "decoration/tree/2",

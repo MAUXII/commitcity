@@ -107,6 +107,11 @@ function makeRoads(terrain: Terrain): Roads {
     return c;
   };
 
+  // The roads start on the crossing of street lines next to the centre (the
+  // main street and the street east of the centre block), so a road leaving in
+  // any direction runs along a street of the town and never jogs where the
+  // town's blocks take it over (04.3).
+  const start = { x: grid.start("x", 1) - 1, y: centre.y };
   // Directions out of town in an order of the owner's own; two or three roads.
   const order = [0, 1, 2, 3].sort(
     (a, b) => hash53(`${owner}:road:${a}`) - hash53(`${owner}:road:${b}`) || a - b,
@@ -115,7 +120,7 @@ function makeRoads(terrain: Terrain): Roads {
   const routes: number[][] = [];
   for (const d of order) {
     if (routes.length >= wanted) break;
-    const path = route(centre, d, costAt, terrain);
+    const path = route(start, d, costAt, terrain);
     if (path) routes.push(path);
   }
 

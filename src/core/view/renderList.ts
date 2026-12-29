@@ -1,4 +1,5 @@
 import type { CityModel, Decoration, GroundTile, RoadKind, RoadTile } from "@/core/model";
+import { FORK_ROADS, FORK_ROWS, forkKey } from "@/core/assets";
 import { type DepthItem, sortByDepth } from "./depth";
 import { rotateFootprint, rotateSide, rotateTile } from "./orientation";
 import { footprintAnchor, worldToScreen } from "./projection";
@@ -332,12 +333,26 @@ export function buildRenderList(
 
   const roadTiles = flat(allRoads);
   const roadSet = new Set(roadTiles.map(({ view }) => `${view.x},${view.y}`));
+  const kindAt = new Map(roadTiles.map(({ item, view }) => [`${view.x},${view.y}`, item.kind]));
+  // A dirt road (a field track or a farm lane) meets a paved road at its edge:
+  // it never turns the paved tile into a junction, so the paved road keeps its
+  // width and lines where a track comes in (04.3 review). The dirt road still
+  // runs up to the asphalt.
+  const DIRT = new Set<RoadKind | undefined>(["track", "lane"]);
+  const pavedSet = new Set(
+    roadTiles.filter(({ item }) => !DIRT.has(item.kind)).map(({ view }) => `${view.x},${view.y}`),
+  );
   const roads = roadTiles.map(({ item: road, view }, depth): RenderItem => {
     const screen = worldToScreen(view, tile);
-    const mask = roadMask(view, roadSet);
+    const mask = roadMask(view, DIRT.has(road.kind) ? roadSet : pavedSet);
     const item: RenderItem = {
       layer: "road",
-      textureKey: roadKey(mask, road.kind),
+      textureKey: (() => {
+        const fork = DIRT.has(road.kind) ? undefined : forkPiece(view, pavedSet, kindAt);
+        return fork
+          ? forkKey(road.kind ?? "street", fork.side, fork.row, fork.lane)
+          : roadKey(mask, road.kind, sidewalkEnd(view, mask, road.kind, kindAt));
+      })(),
       screenX: screen.x,
       screenY: screen.y,
       depth,
@@ -552,9 +567,64 @@ export function waterMask(view: { x: number; y: number }, water: TileSet): numbe
   return mask;
 }
 
-/** A road tile's texture: its kind's drawing for its neighbour mask. */
-export function roadKey(mask: RoadMask, kind: RoadKind = "street"): string {
-  return `road/${kind}/${mask}`;
+/** A road tile's texture: its kind's drawing for its neighbour mask, or its sidewalk end. */
+export function roadKey(mask: RoadMask, kind: RoadKind = "street", end?: number): string {
+  return end === undefined ? `road/${kind}/${mask}` : `road/${kind}/${mask}-end${end}`;
+}
+
+/**
+ * The view side toward which a straight town street with sidewalks runs on as
+ * a road without them, so its sidewalks taper off there (04.3); undefined
+ * otherwise, or when both ends do.
+ */
+export function sidewalkEnd(
+  view: { x: number; y: number },
+  mask: RoadMask,
+  kind: RoadKind | undefined,
+  kindAt: ReadonlyMap<string, RoadKind | undefined>,
+): number | undefined {
+  if ((kind ?? "street") !== "street" && kind !== "residential") return undefined;
+  const sides = mask === 5 ? [0, 2] : mask === 10 ? [1, 3] : [];
+  const ends = sides.filter((side) => {
+    const o = SIDE_OFFSETS[side]!;
+    const k = `${view.x + o.x},${view.y + o.y}`;
+    if (!kindAt.has(k)) return false;
+    const next = kindAt.get(k) ?? "street";
+    return next !== "street" && next !== "residential";
+  });
+  return ends.length === 1 ? ends[0] : undefined;
+}
+
+/**
+ * The piece of a fork a road tile is, where a divided road splits round its
+ * median (avenues.ts): three rows of three road tiles, the road's line running
+ * in from behind the first row and the median beginning past the last, with a
+ * carriageway on each side of it. Undefined for any other tile.
+ */
+export function forkPiece(
+  view: { x: number; y: number },
+  roads: ReadonlySet<string>,
+  kindAt: ReadonlyMap<string, RoadKind | undefined>,
+): { side: number; row: number; lane: number } | undefined {
+  const at = (x: number, y: number) => roads.has(`${x},${y}`);
+  for (let side = 0; side < 4; side++) {
+    const d = SIDE_OFFSETS[side]!;
+    const q = SIDE_OFFSETS[(side + 1) % 4]!;
+    for (let row = 0; row < FORK_ROWS; row++)
+      for (let lane = 0; lane < 3; lane++) {
+        // The fork's first tile on the road's line.
+        const ox = view.x - row * d.x - (lane - 1) * q.x;
+        const oy = view.y - row * d.y - (lane - 1) * q.y;
+        const kind = kindAt.get(`${ox},${oy}`);
+        if (!kind || !(FORK_ROADS as readonly string[]).includes(kind)) continue;
+        const cell = (r: number, l: number) => at(ox + r * d.x + l * q.x, oy + r * d.y + l * q.y);
+        let fits = !cell(-1, -1) && !cell(-1, 1) && !cell(FORK_ROWS, 0);
+        fits &&= cell(FORK_ROWS, -1) && cell(FORK_ROWS, 1);
+        for (let r = 0; fits && r < FORK_ROWS; r++) fits = cell(r, -1) && cell(r, 0) && cell(r, 1);
+        if (fits) return { side, row, lane };
+      }
+  }
+  return undefined;
 }
 
 /** A structure's sprite: a deck part along view axis 0 (x) or 1 (y), or a ramp toward a view side. */
