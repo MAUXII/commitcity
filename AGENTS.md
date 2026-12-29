@@ -28,6 +28,7 @@ A layer imports only from layers below it. `src/core` must not import React, Nex
 | `pnpm lint`, `pnpm typecheck`, `pnpm format:check` | Before every commit; CI runs all of them plus `pnpm build` |
 | `pnpm validate-assets` | After any change in `assets/` |
 | `pnpm art` | After changing the code-drawn art in `scripts/art/` |
+| `pnpm qa:city --base <ref>` | After any visual change, before screenshots go to review: audit, captures in four orientations, close-ups of findings, before/after diff (`docs/VISUAL_QA.md`) |
 
 ## Conventions
 

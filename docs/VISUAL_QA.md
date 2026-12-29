@@ -17,9 +17,9 @@ The review conversation is personal to the owner. Its address and any browser se
 After every significant visual milestone:
 
 1. Run the relevant automated checks (`pnpm test`, `pnpm typecheck`, `pnpm lint`, `pnpm validate-assets`).
-2. Launch the app (`pnpm dev`, `/dev/city`).
-3. Capture representative screenshots (§4).
-4. Inspect them yourself.
+2. Run `pnpm qa:city --base <the branch before this work>` (`scripts/README.md`). It audits the standard scenes, captures them in all four orientations, takes close-ups of what the audit found and compares everything with the base.
+3. Open `qa-out/city/findings/sheet.png` and fix every P0 and P1 the audit found, or write down why it is not a defect. Check `qa-out/city/compare/` for changes you did not intend.
+4. Capture the milestone's own screenshots (§4) and inspect them yourself.
 5. Fix obvious problems before asking anyone.
 6. Submit the screenshots with the message in §5.
 7. Read the complete review.
@@ -32,6 +32,8 @@ At most **three review rounds** per milestone. If P0 or P1 findings remain after
 Submit only screenshots, a summary of the work and the technical context the review needs. Never send secrets, tokens, environment variables or unrelated private information.
 
 If the browser, the upload or the reply fails, say so. Never report a review that did not happen.
+
+The audit only knows the rules written in `scripts/qa/lib/`: when the owner or the reviewer finds a defect it missed, add a check for it there, so it is caught automatically from then on.
 
 ## 3. Severities
 
