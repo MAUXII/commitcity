@@ -24,23 +24,24 @@ export interface Placement {
 /** Sides in filling order: front-left (+y), front-right (+x), back-right (-y), back-left (-x). */
 const SIDES: readonly Facing[] = [1, 0, 3, 2];
 
-/** Spots along one side of a block for a footprint, in walking order. */
-function* spots(rect: BlockRect, side: Facing, f: number): Generator<{ x: number; y: number }> {
-  if (f > rect.w || f > rect.h) return;
-  const { x, y, w, h } = rect;
-  switch (side) {
-    case 1:
-      for (let i = 0; i <= w - f; i++) yield { x: x + i, y: y + h - f };
-      return;
-    case 0:
-      for (let i = h - f; i >= 0; i--) yield { x: x + w - f, y: y + i };
-      return;
-    case 3:
-      for (let i = 0; i <= w - f; i++) yield { x: x + i, y };
-      return;
-    default:
-      for (let i = 0; i <= h - f; i++) yield { x, y: y + i };
-  }
+/** How many spots one side of a block has for a footprint. */
+function spotCount(rect: BlockRect, side: Facing, f: number): number {
+  if (f > rect.w || f > rect.h) return 0;
+  return (side === 1 || side === 3 ? rect.w : rect.h) - f + 1;
+}
+
+/** The i-th spot along one side of a block for a footprint, in walking order: x, then y. */
+function spotX(rect: BlockRect, side: Facing, f: number, i: number): number {
+  return side === 1 || side === 3 ? rect.x + i : side === 0 ? rect.x + rect.w - f : rect.x;
+}
+function spotY(rect: BlockRect, side: Facing, f: number, i: number): number {
+  return side === 1
+    ? rect.y + rect.h - f
+    : side === 0
+      ? rect.y + (rect.h - f - i)
+      : side === 3
+        ? rect.y
+        : rect.y + i;
 }
 
 /** A tile as one number, for the sets of taken tiles (|x|, |y| < 8192). */
@@ -96,8 +97,12 @@ export class BlockSpace {
 
   /** Places a footprint at the first free spot along one side. */
   placeOnSide(f: Footprint, gap: boolean, side: Facing): Placement | null {
-    for (const spot of spots(this.rect, side, f)) {
-      if (!this.free(spot.x, spot.y, f)) continue;
+    const count = spotCount(this.rect, side, f);
+    for (let i = 0; i < count; i++) {
+      const x = spotX(this.rect, side, f, i);
+      const y = spotY(this.rect, side, f, i);
+      if (!this.free(x, y, f)) continue;
+      const spot = { x, y };
       this.claim(spot.x, spot.y, f, f);
       if (gap) this.leaveGap(spot, side, f);
       const along = side === 1 || side === 3 ? spot.x : spot.y;
@@ -114,7 +119,12 @@ export class BlockSpace {
 
   /** Whether a 1 × 1 building still fits anywhere along the roads. */
   hasRoom(): boolean {
-    return SIDES.some((side) => [...spots(this.rect, side, 1)].some((p) => this.free(p.x, p.y, 1)));
+    for (const side of SIDES) {
+      const count = spotCount(this.rect, side, 1);
+      for (let i = 0; i < count; i++)
+        if (this.free(spotX(this.rect, side, 1, i), spotY(this.rect, side, 1, i), 1)) return true;
+    }
+    return false;
   }
 
   /** Keeps the strip after a building free of buildings: a small garden or yard. */
