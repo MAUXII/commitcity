@@ -85,6 +85,8 @@ export type GroundKind =
   | "forest"
   | "dirt"
   | "pavement"
+  /** Concrete hardstanding of an industrial yard (04.5). */
+  | "yard"
   | "water"
   | "field"
   | "rocks"
@@ -132,6 +134,12 @@ export interface Decoration {
    * x, 1 along y. The view picks the drawing for the axis as it appears on screen.
    */
   axis?: 0 | 1;
+  /**
+   * For a piece that stands against one side of its tile (a flight of front
+   * steps, 04.5): that side, as a building's `facing` (0 +x, 1 +y, 2 −x, 3 −y).
+   * The view picks the drawing for the side as it appears on screen.
+   */
+  side?: Facing;
 }
 
 export interface Aggregate {

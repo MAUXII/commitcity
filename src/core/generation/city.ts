@@ -9,6 +9,7 @@ import {
   type CityInput,
   type CityModel,
   type Decoration,
+  type Facing,
   type GroundKind,
   MONTH_PREFIX,
   type RoadKind,
@@ -48,12 +49,21 @@ import { MAIN_STREET_BLOCK, packBuildings } from "./packing";
 import { isParkBlock, parkBlock } from "./parks";
 import { LAND_GROUND, type Land, fieldsOf, landscapeMargin } from "./landscape";
 import { GRADE, HIGH, farmable, terrainFor } from "./terrain";
-import { DECK, LEVEL, STREET_GRADE, envelope, levelsFor } from "./levels";
+import {
+  DECK,
+  LEVEL,
+  STREET_GRADE,
+  envelope,
+  levelLaneBends,
+  levelsFor,
+  straightRoad,
+} from "./levels";
 import { roadsFor } from "./routes";
 import { divideAvenues, medianPlanting } from "./avenues";
 import { farmApron, farmLane, farmsteads, laneCost, terrainLane, tilesUnder } from "./farms";
 import { growthFor } from "./growth";
 import { type DividerKind, type YardHouse, yardsOf } from "./yards";
+import { type Compound, type Works, compoundOf } from "./compounds";
 import {
   GROUND_MARGIN,
   connectRoads,
@@ -114,6 +124,8 @@ const DRIVEWAY_CHARACTERS: ReadonlySet<Character> = new Set([
 /** Open ground within this many tiles of both a works building and a house is planted as a belt (04.4). */
 const BUFFER_REACH = 4;
 const BUFFER_TREES = ["tree", "pine", "tree", "birch"] as const;
+/** Looks of a flight of front steps (scripts/art/terrain.ts): two materials, each rising either way. */
+const STEP_LOOKS = 4;
 /** Cars drawn for driveways (scripts/art/terrain.ts). */
 const CAR_LOOKS = 6;
 /** Fifths of the driveways with a car parked on them. */
@@ -1118,6 +1130,76 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
       }
   }
 
+  // Industrial compounds (04.5): in the industrial estate the open land round
+  // the works is a fenced concrete yard with goods stored on it and a lorry at
+  // each works' loading bay, instead of a lawn.
+  const compoundTiles = new TileSet(bounds);
+  const compoundDecorations: Decoration[] = [];
+  const compoundBays: Compound["bays"] = [];
+  {
+    const roadKeys = new TileSet(
+      bounds,
+      roads.map((r) => key(r.x, r.y)),
+    );
+    const built = new TileSet(bounds);
+    for (const b of buildings)
+      for (let dx = 0; dx < b.footprint; dx++)
+        for (let dy = 0; dy < b.footprint; dy++) built.add(key(b.origin.x + dx, b.origin.y + dy));
+    const worksIn = new Map<number, Works[]>();
+    buildings.forEach((b, i) => {
+      const m = manifestById.get(b.manifestId);
+      if (!m || hasGarden(m)) return;
+      const at = placements[i]!.blockIndex;
+      if (districts.get(at)?.character !== "works") return;
+      const list = worksIn.get(at) ?? [];
+      list.push({ x: b.origin.x, y: b.origin.y, size: b.footprint });
+      worksIn.set(at, list);
+    });
+    const road = (x: number, y: number) => roadKeys.has(key(x, y));
+    const fenceable = (x: number, y: number) =>
+      !built.has(key(x, y)) && !terrain.water(x, y) && kinds.get(key(x, y)) !== "water";
+    for (const space of used) {
+      const works = worksIn.get(space.index);
+      if (!works) continue;
+      const open = (x: number, y: number) => {
+        const k = key(x, y);
+        return (
+          !blocked.has(k) &&
+          !inPark.has(k) &&
+          !downtown.has(k) &&
+          !yards.has(k) &&
+          (!kinds.has(k) || kinds.get(k) === "lawn")
+        );
+      };
+      const c = compoundOf(owner, space.rect, works, open, road, fenceable);
+      for (const t of c.yard) {
+        const k = key(t.x, t.y);
+        kinds.set(k, "yard");
+        blocked.add(k);
+        compoundTiles.add(k);
+      }
+      compoundBays.push(...c.bays);
+      for (const t of c.stock)
+        compoundDecorations.push({
+          x: t.x,
+          y: t.y,
+          kind: "yard-stock",
+          variant: t.look,
+          axis: t.axis,
+          repoId: "yard",
+        });
+      for (const f of c.fences)
+        compoundDecorations.push({
+          x: f.x,
+          y: f.y,
+          kind: "yard-fence",
+          variant: f.look,
+          edge: f.edge,
+          repoId: "yard",
+        });
+    }
+  }
+
   // The countryside grows wilder away from anything built: woods close in at the
   // edge, with a shaded floor under them, and lighter meadows in the open grass.
   const built = new Set([...blocked, ...inPark]);
@@ -1197,14 +1279,8 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
   {
     const at = new Map(roads.map((r) => [key(r.x, r.y), r]));
     const isRoad = (x: number, y: number) => at.has(key(x, y));
-    const levelPiece = (r: RoadTile) => {
-      if (terrain.water(r.x, r.y)) return true;
-      const alongX = isRoad(r.x + 1, r.y) && isRoad(r.x - 1, r.y);
-      const alongY = isRoad(r.x, r.y + 1) && isRoad(r.x, r.y - 1);
-      const sideX = isRoad(r.x + 1, r.y) || isRoad(r.x - 1, r.y);
-      const sideY = isRoad(r.x, r.y + 1) || isRoad(r.x, r.y - 1);
-      return !((alongX && !sideY) || (alongY && !sideX));
-    };
+    const levelPiece = (r: RoadTile) =>
+      !!terrain.water(r.x, r.y) || !straightRoad(r.x, r.y, isRoad);
     const queue = roads.filter((r) => terrain.water(r.x, r.y));
     while (queue.length) {
       const r = queue.pop()!;
@@ -1456,6 +1532,8 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
       kinds.set(key(t.x, t.y), "grass");
       variants.delete(key(t.x, t.y));
     }
+  // A winding lane never breaks into a step between two bends (04.5).
+  if (laneKeys.size) levelLaneBends(roads);
   // A driveway is kept only where a car could drive onto it (04.4 review): the
   // street in front is level with the driveway, and level along that stretch,
   // so no retaining wall or ramp stands between the asphalt and the car.
@@ -1485,11 +1563,90 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
       drivewayDecorations.splice(i, 1);
     }
   }
+  // A lorry stands at the first loading bay it can drive onto (04.5 review): the
+  // street beside the bay is level with the yard, and level along that stretch,
+  // so no retaining wall or ramp stands between the asphalt and the bay.
+  const lorryDecorations: Decoration[] = [];
+  {
+    const roadHeight = new Map(roads.map((r) => [key(r.x, r.y), r.h ?? 0]));
+    const usedBays = new Set<number>();
+    const STEP_OF: readonly (readonly [number, number])[] = [
+      [1, 0],
+      [0, 1],
+      [-1, 0],
+      [0, -1],
+    ];
+    for (const { candidates, look } of compoundBays) {
+      const bay = candidates.find((c) => {
+        if (usedBays.has(key(c.x, c.y))) return false;
+        const [dx, dy] = STEP_OF[c.side]!;
+        const at = roadHeight.get(key(c.x + dx, c.y + dy));
+        const h = heightAt(c.x, c.y);
+        if (at !== h) return false;
+        return [
+          roadHeight.get(key(c.x + dx + dy, c.y + dy + dx)),
+          roadHeight.get(key(c.x + dx - dy, c.y + dy - dx)),
+        ].every((a) => a === undefined || a === h);
+      });
+      if (!bay) continue;
+      usedBays.add(key(bay.x, bay.y));
+      lorryDecorations.push({
+        x: bay.x,
+        y: bay.y,
+        kind: "lorry",
+        variant: look,
+        side: bay.side,
+        repoId: "yard",
+      });
+    }
+  }
+  // Front steps (04.5): a house whose terrace stands a level above the street in
+  // front of it gets a flight up the retaining wall from the pavement, so its
+  // front door is reached from the street. Only on a level stretch of a street
+  // with pavements running along the house, one flight to a street tile.
+  const stepDecorations: Decoration[] = [];
+  {
+    const roadAt = new Map(roads.map((r) => [key(r.x, r.y), r]));
+    const isRoad = (x: number, y: number) => roadAt.has(key(x, y));
+    const used = new Set<number>();
+    buildings.forEach((b) => {
+      const m = manifestById.get(b.manifestId);
+      if (!m || !hasGarden(m)) return;
+      const [sx, sy] = NEIGHBOURS[[0, 2, 1, 3][b.facing]!]!;
+      const f = b.footprint;
+      // The middle tile of the house's street front, and the street past it.
+      const i = Math.floor((f - 1) / 2);
+      const tx = sx > 0 ? b.origin.x + f - 1 : sx < 0 ? b.origin.x : b.origin.x + i;
+      const ty = sy > 0 ? b.origin.y + f - 1 : sy < 0 ? b.origin.y : b.origin.y + i;
+      const r = roadAt.get(key(tx + sx, ty + sy));
+      if (!r || used.has(key(r.x, r.y))) return;
+      if ((r.kind ?? "street") !== "street" && r.kind !== "residential") return;
+      if (heightAt(tx, ty) - (r.h ?? 0) !== LEVEL) return;
+      // A straight along the house front, level with the tiles either side.
+      if (!straightRoad(r.x, r.y, isRoad) || isRoad(r.x + sx, r.y + sy)) return;
+      for (const s of [1, -1]) {
+        const n = roadAt.get(key(r.x + sy * s, r.y + sx * s));
+        if (n && (n.h ?? 0) !== (r.h ?? 0)) return;
+      }
+      used.add(key(r.x, r.y));
+      stepDecorations.push({
+        x: r.x,
+        y: r.y,
+        kind: "front-steps",
+        variant: hash53(`${owner}:steps:${r.x},${r.y}`) % STEP_LOOKS,
+        side: ((b.facing + 2) % 4) as Facing,
+        repoId: "yard",
+      });
+    });
+  }
   const decorations = [
     ...parkDecorations,
     ...medianDecorations,
     ...drivewayDecorations,
     ...bufferDecorations,
+    ...compoundDecorations,
+    ...stepDecorations,
+    ...lorryDecorations,
     ...farms.filter((f) => inMap(f.x, f.y)),
     ...decorateFree(
       owner,
@@ -1508,12 +1665,19 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
     for (let dx = 0; dx < b.footprint; dx++)
       for (let dy = 0; dy < b.footprint; dy++)
         footprints.add(key(b.origin.x + dx, b.origin.y + dy));
+  // Under a lane the ground is the lane's own height, levelled at its bends.
+  const laneHeight = new Map(
+    roads.filter((r) => r.kind === "lane").map((r) => [key(r.x, r.y), r.h ?? 0]),
+  );
   for (const g of ground) {
     if (g.kind === "water") continue;
-    const h = heightAt(g.x, g.y);
+    const h = laneHeight.get(key(g.x, g.y)) ?? heightAt(g.x, g.y);
     if (h) g.h = h;
     const k = key(g.x, g.y);
-    if (lots.has(k) && (footprints.has(k) || g.kind === "pavement" || driveways.has(k)))
+    if (
+      lots.has(k) &&
+      (footprints.has(k) || g.kind === "pavement" || g.kind === "yard" || driveways.has(k))
+    )
       g.level = true;
   }
 

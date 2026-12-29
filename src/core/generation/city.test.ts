@@ -52,6 +52,55 @@ describe("generateCity", () => {
     expect(summary(model)).toMatchSnapshot();
   });
 
+  it("parks each lorry at a bay level with the street its cab faces (04.5)", () => {
+    for (const input of Object.values(FIXTURES)) {
+      const model = generateCity(input, PLACEHOLDER_CATALOG);
+      const roads = new Map(model.roads.map((r) => [`${r.x},${r.y}`, r]));
+      const ground = new Map(model.ground.map((g) => [`${g.x},${g.y}`, g]));
+      for (const d of model.decorations.filter((d) => d.kind === "lorry")) {
+        const [sx, sy] = [
+          [1, 0],
+          [0, 1],
+          [-1, 0],
+          [0, -1],
+        ][d.side!]!;
+        const r = roads.get(`${d.x + sx!},${d.y + sy!}`);
+        expect(r).toBeDefined();
+        expect(ground.get(`${d.x},${d.y}`)!.kind).toBe("yard");
+        expect(r!.h ?? 0).toBe(ground.get(`${d.x},${d.y}`)!.h ?? 0);
+      }
+    }
+  });
+
+  it("puts front steps on a street's pavement below a house a level up (04.5)", () => {
+    let total = 0;
+    for (const input of Object.values(FIXTURES)) {
+      const model = generateCity(input, PLACEHOLDER_CATALOG);
+      const roads = new Map(model.roads.map((r) => [`${r.x},${r.y}`, r]));
+      const ground = new Map(model.ground.map((g) => [`${g.x},${g.y}`, g]));
+      const built = new Set<string>();
+      for (const b of model.buildings)
+        for (let dx = 0; dx < b.footprint; dx++)
+          for (let dy = 0; dy < b.footprint; dy++)
+            built.add(`${b.origin.x + dx},${b.origin.y + dy}`);
+      for (const d of model.decorations.filter((d) => d.kind === "front-steps")) {
+        total++;
+        const r = roads.get(`${d.x},${d.y}`)!;
+        expect(r).toBeDefined();
+        const [sx, sy] = [
+          [1, 0],
+          [0, 1],
+          [-1, 0],
+          [0, -1],
+        ][d.side!]!;
+        const house = `${d.x + sx!},${d.y + sy!}`;
+        expect(built.has(house)).toBe(true);
+        expect((ground.get(house)!.h ?? 0) - (r.h ?? 0)).toBe(8);
+      }
+    }
+    expect(total).toBeGreaterThan(0);
+  });
+
   it("lays each driveway between a house and its street, along the street's normal (04.4)", () => {
     let total = 0;
     for (const input of Object.values(FIXTURES)) {

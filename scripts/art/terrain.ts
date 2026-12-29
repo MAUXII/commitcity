@@ -13,7 +13,16 @@ const W = 32;
 const H = 16;
 
 type GroundArt =
-  "grass" | "lawn" | "meadow" | "forest" | "dirt" | "sand" | "field" | "rocks" | "pavement";
+  | "grass"
+  | "lawn"
+  | "meadow"
+  | "forest"
+  | "dirt"
+  | "sand"
+  | "field"
+  | "rocks"
+  | "pavement"
+  | "yard";
 
 /** Paving slabs: joints on the 2:1 grid repeat every half tile, so they line up across tiles. */
 function pavement(variant: number): Canvas {
@@ -73,6 +82,7 @@ const LAND = {
   wave: [150, 204, 212],
   wetSand: [172, 158, 116],
   dirt: [146, 112, 76],
+  yard: [154, 152, 146],
   crops: [
     [
       [112, 84, 52],
@@ -217,6 +227,47 @@ function land(kind: GroundArt, variant: number): Canvas {
           const color = dy === 1 ? dark : lit > 0.7 ? light : lit > -0.2 ? face : shade;
           c.paint(bx + dx, by + dy, hex(color));
         }
+    }
+  } else if (kind === "yard") {
+    // Industrial hardstanding (04.5): large concrete slabs whose joints run on
+    // from tile to tile (a period of 32 divides the 64 px tile step), worn grey
+    // with tyre tracks, oil stains and a few weeds in the joints.
+    const base = LAND.yard;
+    eachDiamondPixel(W2, (x, y) => {
+      const a = (((x + 2 * y) % 32) + 32) % 32;
+      const b = (((x - 2 * y) % 32) + 32) % 32;
+      const joint = a < 1 || b < 1;
+      const v = smooth(seed, x, y, 7) * 0.6 + smooth(seed + "f", x, y, 3) * 0.4;
+      // Slabs a shade apart, so the hardstanding reads as poured in bays.
+      const slab = noise(
+        "yard-slab",
+        Math.floor((x + 2 * y + 640) / 32),
+        Math.floor((x - 2 * y + 640) / 32),
+      );
+      const k = (joint ? 0.82 : 0.93 + slab * 0.06) + v * 0.07;
+      c.set(x, y, hex(scale(base, k)));
+    });
+    // Oil stains: a dark core with a softer rim, where lorries stand.
+    for (let i = 0; i < 1 + (variant % 3); i++) {
+      const cx = 14 + Math.floor(n("oil-x", i) * (W2 - 28));
+      const cy = 9 + Math.floor(n("oil-y", i) * (H2 - 18));
+      const r = 2 + Math.floor(n("oil-r", i) * 3);
+      for (let dy = -r; dy <= r; dy++)
+        for (let dx = -2 * r; dx <= 2 * r; dx++) {
+          const e = (dx / (2 * r)) ** 2 + (dy / r) ** 2;
+          if (e > 1 || !c.opaque(cx + dx, cy + dy)) continue;
+          const tone = unhex(c.get(cx + dx, cy + dy)!);
+          c.set(cx + dx, cy + dy, hex(scale(tone, e < 0.4 ? 0.8 : 0.9)));
+        }
+    }
+    // Weeds in the joints.
+    for (let i = 0; i < 5; i++) {
+      const x = 4 + Math.floor(n("weed-x", i) * (W2 - 8));
+      const y = 3 + Math.floor(n("weed-y", i) * (H2 - 6));
+      const a = (((x + 2 * y) % 32) + 32) % 32;
+      if (a > 1 || !c.opaque(x, y) || !c.opaque(x, y - 1)) continue;
+      c.set(x, y, hex(scale(LAND.grass, 0.8)));
+      c.set(x, y - 1, hex(scale(LAND.grass, 0.95)));
     }
   } else if (kind === "field") {
     // Crop rows along one axis; a period of 8 divides the 64 px tile step, so
@@ -623,6 +674,434 @@ function driveway(variant: number): Canvas {
   return trimmed(renderHd(parts, { tiles: 1, density: D, samples: 2, height: 8 }));
 }
 
+/**
+ * Front steps (04.5): a flight up the retaining wall from the pavement to a
+ * house whose terrace stands one level (8 px) above its street. It hugs the
+ * wall along the pavement, rising to a landing in the middle of the edge.
+ * Variant 4 × look + side: the side of the road tile the wall is on (as a
+ * facing: 0 +x, 1 +y, 2 −x, 3 −y). Looks: grey stone rising clockwise, and
+ * anticlockwise; pale concrete with a brick cheek wall, both ways.
+ */
+function frontSteps(variant: number): Canvas {
+  const side = variant % 4;
+  const look = Math.floor(variant / 4);
+  const dir = look % 2 === 0 ? 1 : -1;
+  const brick = look >= 2;
+  // A point t in from the wall, a along it from the middle (clockwise positive).
+  const pt = (t: number, a: number): [number, number] => {
+    const s = a * dir;
+    if (side === 0) return [16 - t, 8 + s];
+    if (side === 1) return [8 - s, 16 - t];
+    if (side === 2) return [t, 8 - s];
+    return [8 + s, t];
+  };
+  const slab = (t0: number, t1: number, a0: number, a1: number, z0: number, z1: number) => {
+    const [u0, v0] = pt(t0, a0);
+    const [u1, v1] = pt(t1, a1);
+    return hbox(Math.min(u0, u1), Math.min(v0, v1), z0, Math.max(u0, u1), Math.max(v0, v1), z1);
+  };
+  const tread: Rgb = brick ? [196, 190, 178] : [170, 166, 158];
+  const riser: Rgb = scale(tread, 0.74);
+  const parts: HdPart[] = [];
+  const RISE = 8;
+  const W = 2.6;
+  for (let k = 0; k < RISE; k++) {
+    const a0 = -7.5 + k;
+    parts.push({
+      solid: slab(0, W, a0, 3.5, k, k + 1),
+      paint: ({ p, n }) => {
+        if (n[2] <= 0.9) return riser;
+        // A pale nosing along the front edge of each tread.
+        const along =
+          (side === 0 ? p[1] - 8 : side === 1 ? 8 - p[0] : side === 2 ? 8 - p[1] : p[0] - 8) * dir;
+        return along - a0 < 0.45 && k < RISE - 1 ? scale(tread, 1.14) : tread;
+      },
+    });
+  }
+  // The cheek wall along the open side of the flight, stepped with it.
+  const cheek: Rgb = brick ? [150, 84, 62] : [140, 136, 128];
+  for (let k = 0; k < RISE; k++)
+    parts.push({ solid: slab(W, W + 0.5, -7.5 + k, -6.5 + k, 0, k + 1), paint: () => cheek });
+  parts.push({ solid: slab(W, W + 0.5, 0.5, 3.5, 0, RISE), paint: () => cheek });
+  // A thin iron handrail over the open side, on posts at the foot and the top.
+  const iron: Rgb = [62, 58, 66];
+  parts.push({ solid: slab(W + 0.05, W + 0.4, -7.8, -7.45, 0, 3.4), paint: () => iron });
+  parts.push({ solid: slab(W + 0.05, W + 0.4, 0.2, 0.55, RISE, RISE + 3.4), paint: () => iron });
+  for (let k = 0; k < 8; k++)
+    parts.push({
+      solid: slab(W + 0.05, W + 0.4, -7.8 + k, -6.8 + k, k + 3, k + 3.4),
+      paint: () => iron,
+    });
+  return trimmed(renderHd(parts, { tiles: 1, density: D, samples: 2, height: 16 }));
+}
+
+/** Concrete of the industrial yards (04.5), for shadows cast on it. */
+const YARD_SHADOW: Rgb = scale(LAND.yard, 0.56);
+
+/**
+ * Something stored in an industrial yard (04.5), in variant 2k + axis (axis 0:
+ * its long side along the tile's u, 1 along v), so long loads line up with the
+ * street the way the view turns. Each stands on its own hard shadow, cast to
+ * the lower right like the buildings'.
+ *
+ * k: 0 pallets of boxed goods; 1 two stacked containers; 2 drums on a pallet;
+ * 3 a heap of gravel in a block bay; 4 a stack of steel sections; 5 a skip;
+ * 6 two more containers in other liveries.
+ */
+const STOCK_LOOKS = 7;
+function stock(variant: number): Canvas {
+  const axis = variant % 2;
+  const look = Math.floor(variant / 2);
+  // Along-axis a, across-axis b.
+  const box = (a0: number, b0: number, z0: number, a1: number, b1: number, z1: number) =>
+    axis === 0 ? hbox(a0, b0, z0, a1, b1, z1) : hbox(b0, a0, z0, b1, a1, z1);
+  const cyl = (a: number, b: number, r: number, z0: number, z1: number) =>
+    axis === 0 ? hcyl(a, b, r, z0, z1) : hcyl(b, a, r, z0, z1);
+  const flat = (c: Rgb) => () => c;
+  const grain =
+    (base: Rgb, seed: string, cell = 1.2) =>
+    ({ p }: { p: readonly [number, number, number] }) =>
+      scale(
+        base,
+        0.88 +
+          noise(seed, Math.floor(p[0] / cell), Math.floor(p[1] / cell), Math.floor(p[2] / cell)) *
+            0.2,
+      );
+  const parts: HdPart[] = [];
+  // A hard shadow on the concrete: the item's footprint pushed toward +u, -v.
+  const shadow = (a0: number, b0: number, a1: number, b1: number, reach: number) => {
+    const [du, dv] = [reach * 0.55, -reach * 0.7];
+    const [u0, v0, u1, v1] = axis === 0 ? [a0, b0, a1, b1] : [b0, a0, b1, a1];
+    parts.push({
+      solid: hbox(
+        Math.min(16, u0 + du * 0.5),
+        Math.max(0, v0 + dv),
+        0,
+        Math.min(16, u1 + du),
+        v1,
+        0.06,
+      ),
+      paint: flat(YARD_SHADOW),
+      noShadow: true,
+    });
+  };
+  const pallet = (a0: number, b0: number, a1: number, b1: number) =>
+    parts.push({ solid: box(a0, b0, 0, a1, b1, 0.8), paint: grain([150, 116, 74], "pallet") });
+  if (look === 0) {
+    // Two pallets of goods in brown cartons, one wrapped in film.
+    shadow(2.5, 3, 13.5, 13, 3);
+    for (const [a0, tall, wrap] of [
+      [2.5, 4.2, false],
+      [8.5, 3.2, true],
+    ] as const) {
+      pallet(a0, 3.5, a0 + 5, 12.5);
+      const carton = ({ p }: { p: readonly [number, number, number] }): Rgb => {
+        const seam = (axis === 0 ? p[1] : p[0]) % 3 < 0.25 || p[2] % 1.6 < 0.2;
+        const base: Rgb = wrap ? [196, 196, 188] : [178, 136, 86];
+        return scale(base, seam ? 0.8 : 0.95 + noise("carton", Math.floor(p[2] / 1.6)) * 0.08);
+      };
+      parts.push({ solid: box(a0 + 0.2, 3.7, 0.8, a0 + 4.8, 12.3, 0.8 + tall), paint: carton });
+    }
+  } else if (look === 1 || look === 6) {
+    // Two shipping containers, one on the other, ribbed, in two liveries.
+    const ribbed =
+      (base: Rgb) =>
+      ({ p }: { p: readonly [number, number, number] }): Rgb => {
+        const s = axis === 0 ? p[0] : p[1];
+        const rib = s % 1.2 < 0.4 ? 0.86 : 1;
+        return scale(base, rib * (0.92 + noise("box", Math.floor(s / 4)) * 0.08));
+      };
+    const pairs: [Rgb, Rgb][] = [
+      [
+        [160, 70, 48],
+        [56, 98, 140],
+      ],
+      [
+        [64, 118, 86],
+        [190, 150, 64],
+      ],
+    ];
+    const [low, high] = pairs[look === 1 ? 0 : 1]!;
+    shadow(1, 4.6, 15, 11.4, 8);
+    parts.push({ solid: box(1, 4.6, 0, 15, 11.4, 5.6), paint: ribbed(low) });
+    parts.push({ solid: box(1.6, 4.6, 5.6, 14.4, 11.4, 11.2), paint: ribbed(high) });
+    // Doors at both ends: two leaves with locking bars, on each container.
+    for (const [z0, z1, c, a0, a1] of [
+      [0.2, 5.4, low, 14.9, 15.05],
+      [5.8, 11, high, 14.3, 14.45],
+    ] as const) {
+      parts.push({
+        solid: box(a0, 4.8, z0, a1, 11.2, z1),
+        paint: ({ p }) => {
+          const b = axis === 0 ? p[1] : p[0];
+          const bar = [5.9, 7.4, 8.6, 10.1].some((k) => Math.abs(b - k) < 0.3);
+          return scale(c, bar ? 0.55 : Math.abs(b - 8) < 0.25 ? 0.5 : 0.82);
+        },
+      });
+    }
+    // Corner castings: small dark blocks at every corner of both boxes.
+    for (const [a0, a1, z0, z1] of [
+      [1, 15, 0, 5.6],
+      [1.6, 14.4, 5.6, 11.2],
+    ] as const)
+      for (const a of [a0, a1 - 0.6])
+        for (const b of [4.6, 10.8])
+          for (const z of [z0, z1 - 0.5])
+            parts.push({
+              solid: box(a - 0.1, b - 0.1, z, a + 0.7, b + 0.7, z + 0.6),
+              paint: flat([58, 54, 52]),
+            });
+  } else if (look === 2) {
+    // Steel drums, blue and grey, on two pallets.
+    shadow(2, 2.5, 14, 13.5, 3);
+    pallet(2, 2.5, 14, 13.5);
+    const drums: [number, number, Rgb][] = [
+      [4.6, 5, [54, 92, 150]],
+      [8, 5, [54, 92, 150]],
+      [11.4, 5, [150, 150, 146]],
+      [4.6, 8.6, [150, 150, 146]],
+      [8, 8.6, [54, 92, 150]],
+      [11.4, 8.6, [176, 64, 50]],
+      [6.3, 12, [54, 92, 150]],
+      [9.7, 12, [150, 150, 146]],
+    ];
+    for (const [a, b, c] of drums) {
+      parts.push({
+        solid: cyl(a, b, 1.55, 0.8, 4.4),
+        paint: ({ p, n }) => {
+          // A pale lid with a darker rim, rolling hoops, a dark foot.
+          if (n[2] > 0.9)
+            return Math.hypot(p[0] - (axis === 0 ? a : b), p[1] - (axis === 0 ? b : a)) > 1.15
+              ? scale(c, 0.75)
+              : scale(c, 1.12);
+          if (p[2] < 1.2) return scale(c, 0.6);
+          return scale(c, Math.abs(p[2] - 2) < 0.2 || Math.abs(p[2] - 3.4) < 0.2 ? 0.72 : 1);
+        },
+      });
+    }
+  } else if (look === 3) {
+    // A heap of gravel against an L of concrete blocks.
+    const block = grain([168, 164, 154], "lego", 2);
+    parts.push({ solid: box(1.5, 1.5, 0, 14.5, 3.5, 4), paint: block });
+    parts.push({ solid: box(1.5, 3.5, 0, 3.5, 14.5, 4), paint: block });
+    const gravel = ({ p }: { p: readonly [number, number, number] }): Rgb =>
+      scale(
+        [150, 136, 116],
+        0.86 +
+          noise("gravel", Math.floor(p[0] * 2), Math.floor(p[1] * 2), Math.floor(p[2] * 2)) * 0.22,
+      );
+    parts.push({
+      solid: box(3.5, 3.5, 0, 14.6, 14.6, 0.1),
+      paint: flat(YARD_SHADOW),
+      noShadow: true,
+    });
+    parts.push({ solid: hsphere(9, 9, -2.4, 6.6, 0), paint: gravel });
+  } else if (look === 4) {
+    // Steel sections stacked on timber bearers, long side along the axis.
+    shadow(1, 4, 15, 12, 3);
+    for (const a of [2.5, 12])
+      parts.push({ solid: box(a, 4, 0, a + 1.4, 12, 0.9), paint: grain([132, 100, 66], "bearer") });
+    const steel = ({ p }: { p: readonly [number, number, number] }): Rgb =>
+      scale(
+        [118, 124, 132],
+        0.86 +
+          noise("steel", Math.floor(p[2] / 0.9), Math.floor((axis === 0 ? p[1] : p[0]) / 1.8)) *
+            0.18,
+      );
+    for (let row = 0; row < 3; row++)
+      for (let k = 0; k < 4 - row; k++) {
+        const b0 = 4.3 + row * 0.9 + k * 1.85;
+        parts.push({
+          solid: box(1, b0, 0.9 + row * 1.2, 15, b0 + 1.6, 2 + row * 1.2),
+          paint: steel,
+        });
+      }
+  } else {
+    // A builder's skip, sloping ends, in yellow, with rubble inside.
+    shadow(3, 4, 13, 12, 4);
+    const yellow: Rgb = [214, 168, 42];
+    parts.push({
+      solid: box(4, 4.4, 0, 12, 11.6, 4.6),
+      paint: ({ p }) => scale(yellow, (axis === 0 ? p[0] : p[1]) % 2 < 0.3 ? 0.84 : 1),
+    });
+    parts.push({ solid: box(3, 4.4, 1.2, 4, 11.6, 4.6), paint: flat(scale(yellow, 0.9)) });
+    parts.push({ solid: box(12, 4.4, 1.2, 13, 11.6, 4.6), paint: flat(scale(yellow, 0.9)) });
+    const rubble = ({ p }: { p: readonly [number, number, number] }): Rgb =>
+      scale(
+        [132, 120, 108],
+        0.8 + noise("rubble-skip", Math.floor(p[0] * 1.5), Math.floor(p[1] * 1.5)) * 0.3,
+      );
+    parts.push({ solid: box(4.3, 4.8, 4.4, 11.7, 11.2, 4.9), paint: rubble });
+    // A reinforced rim and lifting lugs on both sides.
+    parts.push({ solid: box(3, 4.2, 4.4, 13, 4.6, 4.9), paint: flat(scale(yellow, 0.7)) });
+    parts.push({ solid: box(3, 11.4, 4.4, 13, 11.8, 4.9), paint: flat(scale(yellow, 0.7)) });
+    for (const b of [4, 11.6])
+      parts.push({ solid: box(7.4, b, 3.2, 8.6, b + 0.4, 4.2), paint: flat([70, 66, 60]) });
+  }
+  return trimmed(renderHd(parts, { tiles: 1, density: D, samples: 2, height: 16 }));
+}
+
+/**
+ * A lorry at a loading bay (04.5), in variant 4k + side: its cab toward that
+ * side of the tile (as a facing: 0 +x, 1 +y, 2 −x, 3 −y), where the street is,
+ * backed up to the works, so it keeps its place in every view. k: 0 a box van
+ * in weathered white, 1 a curtain-sider. Over painted bay lines, on its own
+ * shadow cast to the lower right.
+ */
+const LORRY_LOOKS = 2;
+function lorry(variant: number): Canvas {
+  const side = variant % 4;
+  const look = Math.floor(variant / 4);
+  // a: from the rear (0) to the cab (16); b: across, 0 to 16.
+  const uv = (a: number, b: number): [number, number] =>
+    side === 0 ? [a, b] : side === 1 ? [16 - b, a] : side === 2 ? [16 - a, 16 - b] : [b, 16 - a];
+  const box = (a0: number, b0: number, z0: number, a1: number, b1: number, z1: number) => {
+    const [u0, v0] = uv(a0, b0);
+    const [u1, v1] = uv(a1, b1);
+    return hbox(Math.min(u0, u1), Math.min(v0, v1), z0, Math.max(u0, u1), Math.max(v0, v1), z1);
+  };
+  const flat = (c: Rgb) => () => c;
+  const along = (p: readonly [number, number, number]) =>
+    side === 0 ? p[0] : side === 1 ? p[1] : side === 2 ? 16 - p[0] : 16 - p[1];
+  const dark: Rgb = [30, 30, 34];
+  const line: Rgb = [206, 182, 74];
+  const parts: HdPart[] = [
+    // Bay lines either side and across the back.
+    { solid: box(0.2, 3.2, 0, 15.8, 3.7, 0.08), paint: flat(line), noShadow: true },
+    { solid: box(0.2, 12.3, 0, 15.8, 12.8, 0.08), paint: flat(line), noShadow: true },
+    { solid: box(0.2, 3.2, 0, 0.7, 12.8, 0.08), paint: flat(line), noShadow: true },
+  ];
+  // The shadow on the concrete, toward the lower right of the sprite.
+  {
+    const [u0, v0] = uv(1, 4.6);
+    const [u1, v1] = uv(15.2, 11.4);
+    const lo = [Math.min(u0, u1), Math.min(v0, v1)];
+    const hi = [Math.max(u0, u1), Math.max(v0, v1)];
+    parts.push({
+      solid: hbox(
+        lo[0]! + 1.5,
+        Math.max(0.1, lo[1]! - 3),
+        0,
+        Math.min(15.9, hi[0]! + 3),
+        hi[1]!,
+        0.1,
+      ),
+      paint: flat(YARD_SHADOW),
+      noShadow: true,
+    });
+  }
+  // Wheels: tyres with a pale hub on the outer face.
+  for (const a0 of [1.8, 4.1, 12])
+    for (const [b0, b1] of [
+      [4.3, 5],
+      [11, 11.7],
+    ] as const)
+      parts.push({
+        solid: box(a0, b0, 0, a0 + 1.9, b1, 1.9),
+        paint: ({ p }) => {
+          const c = Math.hypot(along(p) - (a0 + 0.95), p[2] - 0.95);
+          return c < 0.45 ? [150, 150, 146] : dark;
+        },
+      });
+  // Chassis and bumper.
+  parts.push({ solid: box(1, 5, 1, 15.2, 11, 1.9), paint: flat([52, 52, 56]) });
+  parts.push({ solid: box(15, 4.8, 0.9, 15.6, 11.2, 1.7), paint: flat([40, 40, 44]) });
+  // The cargo body.
+  if (look === 0) {
+    const body: Rgb = [206, 204, 196];
+    parts.push({
+      solid: box(1, 4.6, 1.9, 11, 11.4, 9.2),
+      paint: ({ p, n }) => {
+        if (n[2] > 0.9) return scale(body, 0.93);
+        const a = along(p);
+        // Panel seams along the side, a darker rail at the top, grime low down.
+        const seam = (a - 1) % 2.4 < 0.22 ? 0.86 : 1;
+        const rail = p[2] > 8.6 ? 0.88 : 1;
+        const grime = p[2] < 3 ? 0.9 : 1;
+        // The rear doors, a shade darker.
+        if (a < 1.08) return scale(body, 0.92 * grime);
+        return scale(
+          body,
+          seam * rail * grime * (0.96 + noise("van", Math.floor(a), Math.floor(p[2])) * 0.05),
+        );
+      },
+    });
+    // Rear door seam and lights.
+    parts.push({ solid: box(0.9, 7.9, 2, 1.0, 8.1, 9.1), paint: flat([120, 118, 112]) });
+    for (const [b0, b1] of [
+      [4.7, 5.6],
+      [10.4, 11.3],
+    ] as const)
+      parts.push({ solid: box(0.85, b0, 2.2, 1.0, b1, 2.9), paint: flat([186, 46, 40]) });
+  } else {
+    const curtain: Rgb = [70, 96, 128];
+    parts.push({
+      solid: box(1, 4.6, 1.9, 11, 11.4, 9.2),
+      paint: ({ p, n }) => {
+        if (n[2] > 0.9) return [150, 154, 158];
+        const a = along(p);
+        if (p[2] > 8.6) return [150, 154, 158];
+        if (p[2] < 2.6) return [60, 62, 66];
+        // Folds of the curtain and the straps that hold it down.
+        const fold = 0.9 + Math.sin(a * 3.1) * 0.07;
+        const strap = (a - 1) % 1.6 < 0.2 ? 0.75 : 1;
+        return scale(curtain, fold * strap);
+      },
+    });
+    for (const [b0, b1] of [
+      [4.7, 5.6],
+      [10.4, 11.3],
+    ] as const)
+      parts.push({ solid: box(0.85, b0, 2.2, 1.0, b1, 2.9), paint: flat([186, 46, 40]) });
+  }
+  // The cab: body colour, grille, lamps, windscreen and side windows.
+  const cab: Rgb = look === 0 ? [176, 54, 46] : [58, 88, 140];
+  parts.push({ solid: box(11.3, 5, 1.9, 15.2, 11, 7), paint: flat(cab) });
+  parts.push({ solid: box(11.4, 5.1, 7, 14.8, 10.9, 7.5), paint: flat(scale(cab, 0.85)) });
+  parts.push({ solid: box(15.15, 6.2, 2.1, 15.3, 9.8, 3.8), paint: flat([44, 44, 48]) });
+  for (const [b0, b1] of [
+    [5.3, 6],
+    [10, 10.7],
+  ] as const)
+    parts.push({ solid: box(15.15, b0, 2.4, 15.3, b1, 3.1), paint: flat([236, 226, 168]) });
+  const glass = ({ p }: { p: readonly [number, number, number] }): Rgb =>
+    p[2] > 6 ? [128, 158, 180] : [70, 92, 112];
+  parts.push({ solid: box(15.15, 5.4, 4.3, 15.3, 10.6, 6.6), paint: glass });
+  for (const [b0, b1] of [
+    [4.9, 5.05],
+    [10.95, 11.1],
+  ] as const)
+    parts.push({ solid: box(12.2, b0, 4.3, 14.4, b1, 6.4), paint: glass });
+  return trimmed(renderHd(parts, { tiles: 1, density: D, samples: 2, height: 16 }));
+}
+
+/**
+ * A welded-mesh security fence round an industrial yard (04.5), like the
+ * garden boundaries: variant 2 × look + edge. Looks: dark green panels;
+ * galvanised grey panels. Posts at both ends and the middle.
+ */
+function meshFence(variant: number): Canvas {
+  const e = (variant % 2) as 0 | 1;
+  const look = Math.floor(variant / 2);
+  const run = (t0: number, t1: number, z0: number, z1: number, a = 0, b = 16) =>
+    e === 0 ? hbox(16 - t1, a, z0, 16 - t0, b, z1) : hbox(a, 16 - t1, z0, b, 16 - t0, z1);
+  const colour: Rgb = look === 0 ? [58, 92, 66] : [150, 156, 160];
+  const post: Rgb = scale(colour, 0.8);
+  const parts: HdPart[] = [];
+  // Vertical wires every 0.8, rails top and bottom.
+  for (let k = 0; k < 20; k++)
+    parts.push({
+      solid: run(0.45, 0.6, 0.3, 6, k * 0.8 + 0.2, k * 0.8 + 0.42),
+      paint: () => colour,
+    });
+  parts.push({ solid: run(0.4, 0.65, 5.6, 6), paint: () => colour });
+  parts.push({ solid: run(0.4, 0.65, 0.3, 0.7), paint: () => colour });
+  parts.push({ solid: run(0.4, 0.65, 3, 3.3), paint: () => colour });
+  for (const s of [0, 8, 16])
+    parts.push({ solid: run(0.2, 0.85, 0, 6.6, s - 0.35, s + 0.35), paint: () => post });
+  return trimmed(renderHd(parts, { tiles: 1, density: D, samples: 2, height: 12 }));
+}
+
 const STONE: Material = { ramp: ["625565", "7f708a", "9babb2", "c7dcd0"] };
 const POOL: Material = { ramp: ["323353", "4d65b4", "4d9be6", "8fd3ff"] };
 const WOOD: Material = { ramp: ["45293f", "6e2727", "9e4539", "cd683d"] };
@@ -717,6 +1196,7 @@ for (const kind of [
   "field",
   "rocks",
   "pavement",
+  "yard",
 ] as const) {
   const files: Record<string, Canvas> = {};
   const dense = kind !== "pavement";
@@ -778,6 +1258,20 @@ for (const kind of [
   writeFolder({
     dir: join(root, "vegetation", "driveway"),
     manifest: { id: "driveway", kind: "vegetation", ...CREDITS, density: D },
+    files,
+  });
+}
+for (const [kind, count, draw] of [
+  ["yard-stock", 2 * STOCK_LOOKS, stock],
+  ["lorry", 4 * LORRY_LOOKS, lorry],
+  ["yard-fence", 4, meshFence],
+  ["front-steps", 16, frontSteps],
+] as const) {
+  const files: Record<string, Canvas> = {};
+  for (let v = 0; v < count; v++) files[`variant-${v}.png`] = draw(v);
+  writeFolder({
+    dir: join(root, "vegetation", kind),
+    manifest: { id: kind, kind: "vegetation", ...CREDITS, density: D },
     files,
   });
 }

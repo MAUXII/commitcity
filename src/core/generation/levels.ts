@@ -1,3 +1,4 @@
+import type { RoadTile } from "@/core/model";
 import type { BlockRect, StreetGrid } from "./grid";
 import type { Terrain } from "./terrain";
 
@@ -186,4 +187,63 @@ export function envelope(
     }
   }
   return v;
+}
+
+/**
+ * Whether a road tile is a plain straight, which the renderer tilts to climb;
+ * every other piece (a bend, a crossing, an end) is drawn level.
+ */
+export function straightRoad(
+  x: number,
+  y: number,
+  isRoad: (x: number, y: number) => boolean,
+): boolean {
+  const alongX = isRoad(x + 1, y) && isRoad(x - 1, y);
+  const alongY = isRoad(x, y + 1) && isRoad(x, y - 1);
+  const sideX = isRoad(x + 1, y) || isRoad(x - 1, y);
+  const sideY = isRoad(x, y + 1) || isRoad(x, y - 1);
+  return (alongX && !sideY) || (alongY && !sideX);
+}
+
+/**
+ * A farm lane follows the lie of the land, but its bends, forks and ends are
+ * drawn level like any road's. Where such pieces touch, the lane ones take one
+ * height: that of a road of another kind among them, else the lowest. So a
+ * winding lane never breaks into a step between two bends; the straights beside
+ * them ramp to meet them (04.5). Changes the lanes in place.
+ */
+export function levelLaneBends(roads: RoadTile[]): void {
+  const keyOf = (x: number, y: number) => `${x},${y}`;
+  const at = new Map(roads.map((r) => [keyOf(r.x, r.y), r]));
+  const isRoad = (x: number, y: number) => at.has(keyOf(x, y));
+  const level = (r: RoadTile) => !straightRoad(r.x, r.y, isRoad);
+  const seen = new Set<string>();
+  for (const start of roads) {
+    if (start.kind !== "lane" || seen.has(keyOf(start.x, start.y)) || !level(start)) continue;
+    const group: RoadTile[] = [start];
+    seen.add(keyOf(start.x, start.y));
+    for (let i = 0; i < group.length; i++) {
+      const r = group[i]!;
+      for (const [dx, dy] of [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ] as const) {
+        const k = keyOf(r.x + dx, r.y + dy);
+        const n = at.get(k);
+        if (!n || seen.has(k) || !level(n)) continue;
+        seen.add(k);
+        group.push(n);
+      }
+    }
+    if (group.length < 2) continue;
+    const fixed = group.find((r) => r.kind !== "lane");
+    const h = fixed ? (fixed.h ?? 0) : Math.min(...group.map((r) => r.h ?? 0));
+    for (const r of group) {
+      if (r.kind !== "lane") continue;
+      if (h) r.h = h;
+      else delete r.h;
+    }
+  }
 }
