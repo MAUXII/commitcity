@@ -52,6 +52,67 @@ describe("generateCity", () => {
     expect(summary(model)).toMatchSnapshot();
   });
 
+  it("lays each driveway between a house and its street, along the street's normal (04.4)", () => {
+    let total = 0;
+    for (const input of Object.values(FIXTURES)) {
+      const model = generateCity(input, PLACEHOLDER_CATALOG);
+      const roads = new Set(model.roads.map((r) => `${r.x},${r.y}`));
+      const built = new Set<string>();
+      for (const b of model.buildings)
+        for (let dx = 0; dx < b.footprint; dx++)
+          for (let dy = 0; dy < b.footprint; dy++)
+            built.add(`${b.origin.x + dx},${b.origin.y + dy}`);
+      for (const d of model.decorations.filter((d) => d.kind === "driveway")) {
+        total++;
+        const [ax, ay] = d.axis === 0 ? [1, 0] : [0, 1];
+        // A road at one end of the strip, and a building beside it across the axis.
+        expect(roads.has(`${d.x + ax},${d.y + ay}`) || roads.has(`${d.x - ax},${d.y - ay}`)).toBe(
+          true,
+        );
+        expect(built.has(`${d.x + ay},${d.y + ax}`) || built.has(`${d.x - ay},${d.y - ax}`)).toBe(
+          true,
+        );
+        expect(built.has(`${d.x},${d.y}`)).toBe(false);
+      }
+    }
+    expect(total).toBeGreaterThan(0);
+  });
+
+  it("ends a dead-end street on a paved apron, never a stub in the grass (04.4)", () => {
+    for (const input of Object.values(FIXTURES)) {
+      const model = generateCity(input, PLACEHOLDER_CATALOG);
+      const roads = new Map(model.roads.map((r) => [`${r.x},${r.y}`, r.kind ?? "street"]));
+      const ground = new Map(model.ground.map((g) => [`${g.x},${g.y}`, g.kind]));
+      const built = new Set(
+        model.buildings.flatMap((b) =>
+          Array.from({ length: b.footprint ** 2 }, (_, i) => {
+            const x = b.origin.x + (i % b.footprint);
+            const y = b.origin.y + Math.floor(i / b.footprint);
+            return `${x},${y}`;
+          }),
+        ),
+      );
+      for (const r of model.roads) {
+        const kind = r.kind ?? "street";
+        if (kind !== "street" && kind !== "residential") continue;
+        const links = (
+          [
+            [1, 0],
+            [-1, 0],
+            [0, 1],
+            [0, -1],
+          ] as const
+        ).filter(([dx, dy]) => roads.has(`${r.x + dx},${r.y + dy}`));
+        if (links.length !== 1) continue;
+        const [dx, dy] = links[0]!;
+        const past = `${r.x - dx},${r.y - dy}`;
+        const g = ground.get(past);
+        if (built.has(past) || g === undefined || g === "water") continue;
+        expect(["pavement", "dirt"], `${past}`).toContain(g);
+      }
+    }
+  });
+
   it("stamps the generator and catalog versions", () => {
     const model = generateCity(FIXTURES.tiny!, PLACEHOLDER_CATALOG);
     expect(model.generatorVersion).toBe(GENERATOR_VERSION);

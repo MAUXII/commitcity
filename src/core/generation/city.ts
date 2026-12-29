@@ -1,4 +1,9 @@
-import { type AssetCatalog, type BuildingManifest, GROUND_VARIANT_COUNT } from "@/core/assets";
+import {
+  type AssetCatalog,
+  type BuildingManifest,
+  DECORATION_VARIANT_COUNT,
+  GROUND_VARIANT_COUNT,
+} from "@/core/assets";
 import {
   type Building,
   type CityInput,
@@ -104,6 +109,9 @@ const DRIVEWAY_CHARACTERS: ReadonlySet<Character> = new Set([
   "hamlet",
   "terraces",
 ]);
+/** Tiles from both a works building and a house that are planted as a belt (04.4). */
+const BUFFER_REACH = 2;
+const BUFFER_TREES = ["tree", "pine", "tree", "birch"] as const;
 /** Fifths of the driveways with a car parked on them. */
 const CAR_SHARE = 3;
 /**
@@ -988,6 +996,78 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
 
   for (const k of lawns) kinds.set(k, "lawn");
 
+  // A street that stops (by the shore, at the edge of town) ends on a paved
+  // turning apron (04.4) instead of a stub in the grass.
+  {
+    const roadKind = new Map(roads.map((r) => [key(r.x, r.y), r.kind ?? "street"]));
+    for (const r of roads) {
+      const kind = r.kind ?? "street";
+      if (kind !== "street" && kind !== "residential") continue;
+      const links = (
+        [
+          [1, 0],
+          [-1, 0],
+          [0, 1],
+          [0, -1],
+        ] as const
+      ).filter(([dx, dy]) => roadKind.has(key(r.x + dx, r.y + dy)));
+      if (links.length !== 1) continue;
+      const [dx, dy] = links[0]!;
+      const k = key(r.x - dx, r.y - dy);
+      if (roadKind.has(k) || blocked.has(k) || inPark.has(k) || kinds.has(k)) continue;
+      if (terrain.water(r.x - dx, r.y - dy)) continue;
+      kinds.set(k, "pavement");
+      blocked.add(k);
+    }
+  }
+
+  // A planted belt between works and homes (04.4): open ground within reach of
+  // both a works building and a house is planted thick with trees, on either
+  // side of the street, so a yard of tanks never stands bare against a garden.
+  const bufferDecorations: Decoration[] = [];
+  {
+    const near = (set: Set<number>, x: number, y: number) => {
+      for (let dx = -BUFFER_REACH; dx <= BUFFER_REACH; dx++)
+        for (let dy = -BUFFER_REACH; dy <= BUFFER_REACH; dy++)
+          if (set.has(key(x + dx, y + dy))) return true;
+      return false;
+    };
+    const works = new Set<number>();
+    const homes = new Set<number>();
+    const blockOf = new Map<number, number>();
+    for (const space of used)
+      for (let dx = 0; dx < space.rect.w; dx++)
+        for (let dy = 0; dy < space.rect.h; dy++)
+          blockOf.set(key(space.rect.x + dx, space.rect.y + dy), space.index);
+    buildings.forEach((b, i) => {
+      const character = districts.get(placements[i]!.blockIndex)?.character;
+      const m = manifestById.get(b.manifestId);
+      const set = character === "works" ? works : m && hasGarden(m) ? homes : null;
+      if (!set) return;
+      for (let dx = 0; dx < b.footprint; dx++)
+        for (let dy = 0; dy < b.footprint; dy++) set.add(key(b.origin.x + dx, b.origin.y + dy));
+    });
+    if (works.size && homes.size)
+      for (const [k, index] of blockOf) {
+        if (blocked.has(k) || inPark.has(k) || downtown.has(k) || patios.has(k)) continue;
+        if (kinds.has(k) && kinds.get(k) !== "lawn") continue;
+        const x = tileX(k);
+        const y = tileY(k);
+        if (!near(works, x, y) || !near(homes, x, y)) continue;
+        const character = districts.get(index)?.character;
+        if (!character) continue;
+        const roll = hash53(`${owner}:buffer:${x},${y}`);
+        bufferDecorations.push({
+          x,
+          y,
+          kind: BUFFER_TREES[roll % BUFFER_TREES.length]!,
+          variant: Math.floor(roll / 8) % DECORATION_VARIANT_COUNT,
+          repoId: "yard",
+        });
+        blocked.add(k);
+      }
+  }
+
   // The countryside grows wilder away from anything built: woods close in at the
   // edge, with a shaded floor under them, and lighter meadows in the open grass.
   const built = new Set([...blocked, ...inPark]);
@@ -1294,6 +1374,7 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
     ...parkDecorations,
     ...medianDecorations,
     ...drivewayDecorations,
+    ...bufferDecorations,
     ...farms.filter((f) => inMap(f.x, f.y)),
     ...decorateFree(
       owner,
