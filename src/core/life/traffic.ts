@@ -35,6 +35,16 @@ export interface Route {
   phase: number;
   /** Which drawing (a car's model and colour, a walker's clothes). */
   look: number;
+  /**
+   * Cars only: how long the car waits on entering each tile, in tiles of
+   * driving time (it stops at the edge, as at a junction's stop line), so that
+   * one trip round the loop lasts a whole fraction of the traffic's period.
+   */
+  waits?: number[];
+  /** Cars only: when the car enters each tile, from the start of a trip; one more entry for the trip's length. */
+  clock?: number[];
+  /** Cars only: how far into a tile the car stops to wait (near the junction, or a car's length back). */
+  stop?: number;
 }
 
 export interface LifePlan {
@@ -63,13 +73,26 @@ const OUT_OF_TOWN = 4;
 /** Longest way back searched, in tiles. */
 const MAX_RETURN = 400;
 /**
- * Cars all drive at one speed, so where they meet depends only on their
- * phases. Each car's phase is picked among this many, spread round its loop,
- * as the one that shares the fewest tiles with the cars before it over the
- * first HORIZON tiles of driving (checked every half tile).
+ * Cars all drive at one speed, and each car waits at its junctions just long
+ * enough that one trip round its loop lasts a divisor of PERIOD (in tiles of
+ * driving time). So the whole traffic repeats every PERIOD, and where two cars
+ * meet depends only on their phases. Each car's phase is picked among
+ * PHASE_TRIES, spread round its trip, as the one that shares the fewest tiles
+ * inside the map with the cars before it over a whole period (checked every
+ * half tile). What holds for one period then holds forever.
  */
-const PHASE_TRIES = 8;
-const HORIZON = 432;
+const PERIOD = 2520;
+/** The traffic repeats after this many tiles of driving time. */
+export const TRAFFIC_PERIOD = PERIOD;
+/** How far into the tile before a junction a waiting car stops. */
+const STOP_AT = 0.65;
+/** Where every other car waits instead: a car's length further back, so two waiting cars queue. */
+const STOP_BEHIND = 0.15;
+const PHASE_TRIES = 32;
+/** Trip lengths a car may take: the divisors of PERIOD. */
+const TRIPS: readonly number[] = Array.from({ length: PERIOD }, (_, i) => i + 1).filter(
+  (d) => PERIOD % d === 0,
+);
 
 const key = (x: number, y: number) => `${x},${y}`;
 const DIRT: ReadonlySet<RoadKind> = new Set(["track", "lane"]);
@@ -167,33 +190,57 @@ function roadNetwork(
     const back = ((s + 2) % 4) as Side;
     return oneWay.get(from) !== back && oneWay.get(to) !== back;
   };
+  // Loops ask the same questions again and again (the way back searches the
+  // whole neighbourhood): remember the answers.
+  const memo = new Map<number, Side[]>();
   return {
     has: (k) => tiles.has(k) && !closed(k),
     exits(t, heading) {
-      const k = key(t.x, t.y);
-      const f = forks.get(k);
-      let sides = ([0, 1, 2, 3] as Side[]).filter((s) => canMove(t, s));
-      if (f && !plain.has(forkId(k, f))) {
-        const d = f.side;
-        const q = ((f.side + 1) % 4) as Side;
-        const minusD = ((d + 2) % 4) as Side;
-        const minusQ = ((d + 3) % 4) as Side;
-        const last = f.row === FORK_ROWS - 1;
-        if (f.lane === 1 && !last) sides = sides.filter((s) => s === d || s === minusD);
-        else if (f.lane === 1 && last)
-          // Out to the right-hand carriageway, or in from the left-hand one and back down the road.
-          sides = sides.filter((s) => (heading === q ? s === minusD : s === q || s === minusD));
-        else if (f.lane === 2) sides = sides.filter((s) => s === d);
-        else if (f.lane === 0) sides = sides.filter((s) => s === q && heading !== minusQ);
-      }
-      if (heading === undefined) return sides;
-      const back = ((heading + 2) % 4) as Side;
-      const ahead = sides.filter((s) => s !== back);
-      // Turning round only where the road ends.
-      return ahead.length ? ahead : sides.filter((s) => s === back);
+      const m = state(t, heading ?? 4);
+      const known = memo.get(m);
+      if (known) return known;
+      const result = exitsOf(t, heading);
+      memo.set(m, result);
+      return result;
     },
   };
+  function exitsOf(t: TilePoint, heading: Side | undefined): Side[] {
+    const k = key(t.x, t.y);
+    const f = forks.get(k);
+    let sides = ([0, 1, 2, 3] as Side[]).filter((s) => canMove(t, s));
+    if (f && !plain.has(forkId(k, f))) {
+      const d = f.side;
+      const q = ((f.side + 1) % 4) as Side;
+      const minusD = ((d + 2) % 4) as Side;
+      const minusQ = ((d + 3) % 4) as Side;
+      const last = f.row === FORK_ROWS - 1;
+      if (f.lane === 1 && !last) sides = sides.filter((s) => s === d || s === minusD);
+      else if (f.lane === 1 && last)
+        // Out to the right-hand carriageway, or in from the left-hand one and back down the road.
+        sides = sides.filter((s) => (heading === q ? s === minusD : s === q || s === minusD));
+      else if (f.lane === 2) sides = sides.filter((s) => s === d);
+      else if (f.lane === 0) sides = sides.filter((s) => s === q && heading !== minusQ);
+    } else if (f && f.lane === 1 && f.row === FORK_ROWS - 1) {
+      // A two-way fork: in from either carriageway and on down the road, never
+      // straight across to the other one (a U-turn through the median's nose).
+      const q = ((f.side + 1) % 4) as Side;
+      const minusQ = ((f.side + 3) % 4) as Side;
+      if (heading === q || heading === minusQ) sides = sides.filter((s) => s === (f.side + 2) % 4);
+    }
+    if (heading === undefined) return sides;
+    const back = ((heading + 2) % 4) as Side;
+    const ahead = sides.filter((s) => s !== back);
+    // Turning round only where the road ends.
+    return ahead.length ? ahead : sides.filter((s) => s === back);
+  }
 }
+
+/** A number for a tile and a heading (4 for none), for maps keyed by both. */
+const state = (t: TilePoint, h: number) => ((t.x + 4096) * 8192 + (t.y + 4096)) * 5 + h;
+const stateTile = (k: number): TilePoint => {
+  const xy = Math.floor(k / 5);
+  return { x: Math.floor(xy / 8192) - 4096, y: (xy % 8192) - 4096 };
+};
 
 /**
  * Plans every car's and walker's loop. A route is a random drive that prefers
@@ -239,45 +286,94 @@ export function planLife(roads: readonly RoadTile[], options: PlanOptions): Life
     // A village gets a car or a walker or two as well.
     const count = Math.min(max, starts.length < 3 ? 0 : Math.ceil(starts.length / perAgent));
     const routes: Route[] = [];
-    // Who is on which tile, half a tile of driving at a time: the bitmask of
-    // the headings there. Cars meeting head-on keep to their own lanes; any
-    // other pair on one tile at once would overlap.
-    const taken = new Map<number, number>();
-    const slot = (k: number, t: TilePoint) => (k * 2048 + (t.x + 1024)) * 2048 + (t.y + 1024);
-    const visit = (tiles: TilePoint[], phase: number, each: (k: number, h: number) => void) => {
+    // Who is on which tile inside the map, half a tile of driving at a time
+    // over a whole period: the bitmask of the headings there. Cars meeting
+    // head-on keep to their own lanes; any other pair on one tile would overlap.
+    const ids = new Map<string, number>();
+    if (!walkers)
+      for (const r of sorted)
+        if (inside(r) && net.has(key(r.x, r.y))) ids.set(key(r.x, r.y), ids.size);
+    const steps = PERIOD * 2;
+    const size = ids.size;
+    const taken = walkers ? new Uint8Array(0) : new Uint8Array(steps * size);
+    // One trip at half-step resolution, from phase 0: the tile id (or -1
+    // outside the map) and heading bit at each half step. A phase that is a
+    // whole number of half steps just starts this sequence further on.
+    const trace = (route: Route) => {
+      const { tiles, clock } = route;
       const n = tiles.length;
-      for (let k = 0; k < HORIZON * 2; k++) {
-        const i = Math.floor(phase + k / 2) % n;
-        each(slot(k, tiles[i]!), 1 << sideOf(tiles[i]!, tiles[(i + 1) % n]!));
+      const half = clock![n]! * 2;
+      const at = new Int32Array(half);
+      const head = new Uint8Array(half);
+      let i = 0;
+      for (let k = 0; k < half; k++) {
+        while (clock![i + 1]! <= k / 2) i++;
+        const t = tiles[i]!;
+        at[k] = ids.get(key(t.x, t.y)) ?? -1;
+        head[k] = 1 << sideOf(t, tiles[(i + 1) % n]!);
       }
+      return { at, head };
     };
     for (let i = 0; i < count; i++) {
       const random = createRandom(`${options.seed}:life:${salt}:${i}`);
       const start = starts[Math.floor(random.next() * starts.length)]!;
       const tiles = loop(start, net, random);
       if (tiles.length < 2) continue;
-      let phase = random.next() * tiles.length;
-      if (!walkers) {
-        let best = phase;
-        let fewest = Infinity;
-        for (let j = 0; j < PHASE_TRIES && fewest > 0; j++) {
-          const p = (phase + (j * tiles.length) / PHASE_TRIES) % tiles.length;
-          let meets = 0;
-          visit(tiles, p, (k, h) => {
-            const there = taken.get(k) ?? 0;
-            // Opposite headings are bits h and h rotated by two.
-            const opposite = ((h << 2) | (h >> 2)) & 15;
-            if (there & ~opposite) meets++;
-          });
-          if (meets < fewest) {
-            fewest = meets;
-            best = p;
-          }
-        }
-        phase = best;
-        visit(tiles, phase, (k, h) => taken.set(k, (taken.get(k) ?? 0) | h));
+      const phase = random.next() * tiles.length;
+      const look = hash53(`${options.seed}:${salt}-look:${i}`) % looks;
+      if (walkers || tiles.length > PERIOD) {
+        routes.push({ tiles, phase, look });
+        continue;
       }
-      routes.push({ tiles, phase, look: hash53(`${options.seed}:${salt}-look:${i}`) % looks });
+      // Waits at junctions to round the trip up to a divisor of the period.
+      const n = tiles.length;
+      const trip = TRIPS.find((d) => d >= n)!;
+      const junctions: number[] = [];
+      tiles.forEach((t, j) => {
+        let ways = 0;
+        for (const d of STEP) if (net.has(key(t.x + d.x, t.y + d.y))) ways++;
+        if (ways >= 3) junctions.push(j);
+      });
+      // A car waits on the tile before a junction, short of its edge, so it
+      // stays clear of the cars crossing.
+      const waits = new Array<number>(n).fill(0);
+      const stops = junctions.length ? junctions.map((j) => (j - 1 + n) % n) : [0];
+      for (const j of stops) waits[j] = (trip - n) / stops.length;
+      const clock = [0];
+      for (let j = 0; j < n; j++) clock.push(clock[j]! + waits[j]! + 1);
+      clock[n] = trip;
+      const stop = routes.length % 2 ? STOP_BEHIND : STOP_AT;
+      const route: Route = { tiles, phase: 0, look, waits, clock, stop };
+      const { at, head } = trace(route);
+      const half = trip * 2;
+      // Half steps from the start of the trip to try, spread round it.
+      const first = Math.floor((phase / n) * half);
+      let best = first;
+      let fewest = Infinity;
+      for (let j = 0; j < PHASE_TRIES && fewest > 0; j++) {
+        const off = (first + Math.floor((j * half) / PHASE_TRIES)) % half;
+        let meets = 0;
+        for (let k = 0, q = off; k < steps && meets < fewest; k++) {
+          const id = at[q]!;
+          if (id >= 0) {
+            const h = head[q]!;
+            // Opposite headings are bits h and h rotated by two.
+            if (taken[k * size + id]! & ~(((h << 2) | (h >> 2)) & 15)) meets++;
+          }
+          if (++q === half) q = 0;
+        }
+        if (meets < fewest) {
+          fewest = meets;
+          best = off;
+        }
+      }
+      route.phase = best / 2;
+      for (let k = 0, q = best; k < steps; k++) {
+        const id = at[q]!;
+        if (id >= 0) taken[k * size + id] = taken[k * size + id]! | head[q]!;
+        if (++q === half) q = 0;
+      }
+      routes.push(route);
     }
     return routes;
   };
@@ -332,8 +428,7 @@ function wayBack(
   leave: Side,
   net: Network,
 ): TilePoint[] | null {
-  const state = (t: TilePoint, h: Side) => `${t.x},${t.y},${h}`;
-  const prev = new Map<string, string | null>();
+  const prev = new Map<number, number | null>();
   const queue: { t: TilePoint; h: Side; d: number }[] = [];
   const first = { x: from.x + STEP[heading]!.x, y: from.y + STEP[heading]!.y };
   prev.set(state(first, heading), null);
@@ -342,10 +437,8 @@ function wayBack(
     const { t, h, d } = queue[q]!;
     if (t.x === goal.x && t.y === goal.y && net.exits(t, h).includes(leave)) {
       const out: TilePoint[] = [];
-      for (let k: string | null = state(t, h); k; k = prev.get(k) ?? null) {
-        const [x, y] = k.split(",").map(Number) as [number, number];
-        out.push({ x, y });
-      }
+      for (let k: number | null = state(t, h); k !== null; k = prev.get(k) ?? null)
+        out.push(stateTile(k));
       out.reverse();
       // The goal itself is the route's first tile.
       return out.slice(0, -1);
@@ -384,9 +477,31 @@ const sideOf = (from: TilePoint, to: TilePoint): Side =>
  */
 export function poseAt(route: Route, t: number, speed: number, lane: number): AgentPose {
   const n = route.tiles.length;
-  const s = (((route.phase + t * speed) % n) + n) % n;
-  const i = Math.floor(s);
-  const f = s - i;
+  const { clock, waits } = route;
+  const trip = clock ? clock[n]! : n;
+  const s = (((route.phase + t * speed) % trip) + trip) % trip;
+  let i: number;
+  let f: number;
+  if (clock && waits) {
+    // The tile entered last, then how far into it after the wait at its edge.
+    let lo = 0;
+    let hi = n - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (clock[mid]! <= s) lo = mid;
+      else hi = mid - 1;
+    }
+    i = lo;
+    // It drives to its stop, waits, then drives on.
+    const local = s - clock[i]!;
+    const w = waits[i]!;
+    const at = route.stop ?? STOP_AT;
+    f = local < at ? local : local < at + w ? at : local - w;
+    f = Math.min(0.999999, Math.max(0.000001, f));
+  } else {
+    i = Math.floor(s);
+    f = s - i;
+  }
   const at = route.tiles[i]!;
   const prev = route.tiles[(i - 1 + n) % n]!;
   const next = route.tiles[(i + 1) % n]!;

@@ -61,6 +61,12 @@ describe("findPanes among greenery", () => {
       return img;
     };
     expect(findPanes(leaf(["llll", "lggl", "lggl", "llll"]))).toEqual([]);
+    // Three dark patches in a pink flower bed: framed and repeated, but not windows.
+    const bed = image(["wwwwwwwwww", "wggwggwggw", "wggwggwggw", "wwwwwwwwww"]);
+    bed.data.forEach((_, i) => {
+      if (i % 4 === 0 && bed.data[i] === 180) bed.data.set([200, 90, 160, 255], i);
+    });
+    expect(findPanes(bed)).toEqual([]);
     expect(findPanes(image(["gg.", "ggw", "www"]))).toEqual([]);
   });
 });

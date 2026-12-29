@@ -4,7 +4,7 @@ import { PLACEHOLDER_CATALOG } from "@/core/assets";
 import { generateCity } from "@/core/generation/city";
 import { parseCityInput } from "@/core/model";
 import { buildRenderList, depthSlots, TILE_32 } from "@/core/view";
-import { CAR_ROADS, WALK_ROADS, planLife, poseAt } from "./traffic";
+import { CAR_ROADS, TRAFFIC_PERIOD, WALK_ROADS, planLife, poseAt } from "./traffic";
 
 const model = generateCity(parseCityInput(medium), PLACEHOLDER_CATALOG);
 const options = { seed: "medium", bounds: model.bounds, carLooks: 8, walkerLooks: 6 };
@@ -51,6 +51,18 @@ describe("poseAt", () => {
         expect(Math.floor(p.x)).toBe(p.tile.x);
         expect(Math.floor(p.y)).toBe(p.tile.y);
         last = p;
+      }
+    }
+  });
+
+  it("repeats the traffic every period, waits included", () => {
+    for (const route of plan.cars) {
+      expect(TRAFFIC_PERIOD % route.clock![route.tiles.length]!).toBe(0);
+      for (const t of [3, 77.5, 1000]) {
+        const a = poseAt(route, t, 0.9, 0.16);
+        const b = poseAt(route, t + TRAFFIC_PERIOD / 0.9, 0.9, 0.16);
+        expect(b.x).toBeCloseTo(a.x, 3);
+        expect(b.y).toBeCloseTo(a.y, 3);
       }
     }
   });

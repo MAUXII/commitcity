@@ -33,11 +33,13 @@ const LAMP_SPREAD = 0.08;
 const LAMP_RISE = 3;
 /** Headlight wedges: how far past the nose each reaches and how wide it ends, in tiles. */
 const BEAM_BANDS: readonly (readonly [number, number])[] = [
-  [0.3, 0.14],
-  [0.55, 0.2],
+  [0.2, 0.12],
+  [0.35, 0.155],
+  [0.5, 0.19],
+  [0.65, 0.225],
   [0.8, 0.26],
 ];
-const BEAM_ALPHA = 0.09;
+const BEAM_ALPHA = 0.055;
 
 interface Agent {
   route: Route;
@@ -142,6 +144,9 @@ export class CityLife {
       const beam = kind === "car" ? new Graphics(this.beamContext(0)) : null;
       const lamps = kind === "car" ? new Graphics(this.lampContext(0)) : null;
       if (beam && lamps) {
+        // Off-screen lights cost nothing.
+        beam.cullable = true;
+        lamps.cullable = true;
         beam.blendMode = "add";
         beam.visible = false;
         lamps.visible = false;
@@ -191,12 +196,9 @@ export class CityLife {
         const along = front ? CAR_NOSE : -CAR_NOSE;
         for (const across of [-LAMP_SPREAD, LAMP_SPREAD]) {
           const [x, y] = this.offset(s, along, across);
-          c.rect(
-            Math.round(x) - (front ? 1 : 0.5),
-            Math.round(y) - LAMP_RISE,
-            front ? 2 : 1,
-            1,
-          ).fill(front ? 0xfff6d8 : 0xe0302a);
+          c.rect(Math.round(x) - 0.5, Math.round(y) - LAMP_RISE, 1, 1).fill(
+            front ? 0xfff6d8 : 0xe0302a,
+          );
         }
         this.lampShapes.push(c);
       }

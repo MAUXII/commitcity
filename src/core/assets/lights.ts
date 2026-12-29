@@ -102,7 +102,8 @@ export function findPanes(image: RgbaImage): Pane[] {
         const r = data[n * 4]!;
         const g = data[n * 4 + 1]!;
         const b = data[n * 4 + 2]!;
-        if (g > r + 8 && g > b + 8) green++;
+        // Leaves, or the pink and purple of a flower bed.
+        if ((g > r + 8 && g > b + 8) || (r > g + 25 && b > g + 15)) green++;
         if (lumAt(data, n * 4) > lumAt(data, p * 4) + FRAME_CONTRAST) bright++;
       }
     }
