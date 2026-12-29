@@ -48,9 +48,11 @@ export function levelsFor(terrain: Terrain, grid: StreetGrid): Levels {
 }
 
 function makeLevels(terrain: Terrain, grid: StreetGrid): Levels {
-  const blocks = new Map<string, { level: number; fits: boolean }>();
+  // Blocks by number: x and y each well inside ±2^13.
+  const blockKey = (bx: number, by: number) => (bx + 8192) * 16384 + (by + 8192);
+  const blocks = new Map<number, { level: number; fits: boolean }>();
   const measure = (rect: BlockRect) => {
-    const key = `${rect.block.x},${rect.block.y}`;
+    const key = blockKey(rect.block.x, rect.block.y);
     let m = blocks.get(key);
     if (!m) {
       const hs: number[] = [];
@@ -87,9 +89,9 @@ function makeLevels(terrain: Terrain, grid: StreetGrid): Levels {
   // Neighbouring blocks stand at most one level apart, so no wall along a
   // street is taller than a level: a block on a hillside is cut down toward the
   // lowest block near it (L1 distance in blocks, up to SMOOTH_REACH away).
-  const smoothed = new Map<string, number>();
+  const smoothed = new Map<number, number>();
   const levelOf = (bx: number, by: number) => {
-    const key = `${bx},${by}`;
+    const key = blockKey(bx, by);
     let level = smoothed.get(key);
     if (level === undefined) {
       level = natural(bx, by);
@@ -114,10 +116,10 @@ function makeLevels(terrain: Terrain, grid: StreetGrid): Levels {
       const cy = cell("y", y);
       if (!cx.street && !cy.street) return undefined;
       // A street line between columns i - 1 and i, or rows j - 1 and j.
-      const xs = cx.street ? [cx.i - 1, cx.i] : [cx.i];
-      const ys = cy.street ? [cy.i - 1, cy.i] : [cy.i];
       let low = Infinity;
-      for (const bx of xs) for (const by of ys) low = Math.min(low, levelOf(bx, by));
+      for (let bx = cx.street ? cx.i - 1 : cx.i; bx <= cx.i; bx++)
+        for (let by = cy.street ? cy.i - 1 : cy.i; by <= cy.i; by++)
+          low = Math.min(low, levelOf(bx, by));
       return low;
     },
   };
@@ -136,27 +138,51 @@ export function envelope(
   mode: "min" | "max" = "min",
 ): Float64Array {
   const v = values;
-  const s = mode === "min" ? step : -step;
-  const better = mode === "min" ? (a: number, b: number) => a < b : (a: number, b: number) => a > b;
-  for (let y = 0; y < height; y++) {
-    const row = y * width;
-    for (let x = 1; x < width; x++) {
-      const c = v[row + x - 1]! + s;
-      if (better(c, v[row + x]!)) v[row + x] = c;
+  // One sweep per direction. Min and max are written out apart so the inner
+  // loops compare directly: this runs over the whole map for every city.
+  if (mode === "min") {
+    for (let y = 0; y < height; y++) {
+      const row = y * width;
+      for (let x = 1; x < width; x++) {
+        const c = v[row + x - 1]! + step;
+        if (c < v[row + x]!) v[row + x] = c;
+      }
+      for (let x = width - 2; x >= 0; x--) {
+        const c = v[row + x + 1]! + step;
+        if (c < v[row + x]!) v[row + x] = c;
+      }
     }
-    for (let x = width - 2; x >= 0; x--) {
-      const c = v[row + x + 1]! + s;
-      if (better(c, v[row + x]!)) v[row + x] = c;
+    for (let x = 0; x < width; x++) {
+      for (let y = 1; y < height; y++) {
+        const c = v[(y - 1) * width + x]! + step;
+        if (c < v[y * width + x]!) v[y * width + x] = c;
+      }
+      for (let y = height - 2; y >= 0; y--) {
+        const c = v[(y + 1) * width + x]! + step;
+        if (c < v[y * width + x]!) v[y * width + x] = c;
+      }
     }
-  }
-  for (let x = 0; x < width; x++) {
-    for (let y = 1; y < height; y++) {
-      const c = v[(y - 1) * width + x]! + s;
-      if (better(c, v[y * width + x]!)) v[y * width + x] = c;
+  } else {
+    for (let y = 0; y < height; y++) {
+      const row = y * width;
+      for (let x = 1; x < width; x++) {
+        const c = v[row + x - 1]! - step;
+        if (c > v[row + x]!) v[row + x] = c;
+      }
+      for (let x = width - 2; x >= 0; x--) {
+        const c = v[row + x + 1]! - step;
+        if (c > v[row + x]!) v[row + x] = c;
+      }
     }
-    for (let y = height - 2; y >= 0; y--) {
-      const c = v[(y + 1) * width + x]! + s;
-      if (better(c, v[y * width + x]!)) v[y * width + x] = c;
+    for (let x = 0; x < width; x++) {
+      for (let y = 1; y < height; y++) {
+        const c = v[(y - 1) * width + x]! - step;
+        if (c > v[y * width + x]!) v[y * width + x] = c;
+      }
+      for (let y = height - 2; y >= 0; y--) {
+        const c = v[(y + 1) * width + x]! - step;
+        if (c > v[y * width + x]!) v[y * width + x] = c;
+      }
     }
   }
   return v;

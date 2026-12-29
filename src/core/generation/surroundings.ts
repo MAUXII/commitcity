@@ -34,7 +34,7 @@ export function roadAlong(rect: BlockRect, side: Facing): Tile[] {
 export function connectRoads(
   pieces: readonly Tile[],
   candidates: readonly Tile[],
-  cost: (from: Tile, to: Tile) => number = () => 1,
+  cost: (fromX: number, fromY: number, toX: number, toY: number) => number = () => 1,
 ): Tile[] {
   // Tiles as numbers ordered by y, then x, so the smallest is the first in that order.
   const SPAN = 1 << 14;
@@ -80,7 +80,9 @@ export function connectRoads(
     }
     let reached = -1;
     while (heap.size && reached < 0) {
-      const [g, k] = heap.pop();
+      const g = heap.topPriority;
+      const k = heap.topKey;
+      heap.pop();
       if (g > dist.get(k)!) continue;
       for (const step of steps) {
         const n = k + step;
@@ -90,7 +92,7 @@ export function connectRoads(
           break;
         }
         if (!open.has(n) || joined.has(n)) continue;
-        const ng = g + cost({ x: xOf(k), y: yOf(k) }, { x: xOf(n), y: yOf(n) });
+        const ng = g + cost(xOf(k), yOf(k), xOf(n), yOf(n));
         if (ng >= (dist.get(n) ?? Infinity)) continue;
         dist.set(n, ng);
         from.set(n, k);
@@ -105,45 +107,65 @@ export function connectRoads(
 }
 
 /** A binary min-heap of [priority, tile]; ties go to the smaller tile. */
+/** A binary heap of (priority, key) pairs, least priority first, then least key. */
 class MinHeap {
-  private readonly items: [number, number][] = [];
+  private readonly ps: number[] = [];
+  private readonly ks: number[] = [];
   get size() {
-    return this.items.length;
+    return this.ps.length;
+  }
+  private before(i: number, j: number) {
+    const ps = this.ps;
+    return ps[i]! < ps[j]! || (ps[i] === ps[j] && this.ks[i]! < this.ks[j]!);
+  }
+  private swap(i: number, j: number) {
+    const { ps, ks } = this;
+    const p = ps[i]!;
+    ps[i] = ps[j]!;
+    ps[j] = p;
+    const k = ks[i]!;
+    ks[i] = ks[j]!;
+    ks[j] = k;
   }
   push(p: number, k: number) {
-    const a = this.items;
-    a.push([p, k]);
-    let i = a.length - 1;
+    this.ps.push(p);
+    this.ks.push(k);
+    let i = this.ps.length - 1;
     while (i > 0) {
       const up = (i - 1) >> 1;
-      if (!before(a[i]!, a[up]!)) break;
-      [a[i], a[up]] = [a[up]!, a[i]!];
+      if (!this.before(i, up)) break;
+      this.swap(i, up);
       i = up;
     }
   }
-  pop(): [number, number] {
-    const a = this.items;
-    const top = a[0]!;
-    const end = a.pop()!;
-    if (a.length) {
-      a[0] = end;
+  /** Takes the least pair off the heap; read it with `topPriority` and `topKey` first. */
+  pop() {
+    const { ps, ks } = this;
+    const p = ps.pop()!;
+    const k = ks.pop()!;
+    if (ps.length) {
+      ps[0] = p;
+      ks[0] = k;
       let i = 0;
       for (;;) {
         const l = 2 * i + 1;
         const r = l + 1;
         let m = i;
-        if (l < a.length && before(a[l]!, a[m]!)) m = l;
-        if (r < a.length && before(a[r]!, a[m]!)) m = r;
+        if (l < ps.length && this.before(l, m)) m = l;
+        if (r < ps.length && this.before(r, m)) m = r;
         if (m === i) break;
-        [a[i], a[m]] = [a[m]!, a[i]!];
+        this.swap(i, m);
         i = m;
       }
     }
-    return top;
+  }
+  get topPriority() {
+    return this.ps[0]!;
+  }
+  get topKey() {
+    return this.ks[0]!;
   }
 }
-const before = (a: [number, number], b: [number, number]) =>
-  a[0] < b[0] || (a[0] === b[0] && a[1] < b[1]);
 
 /** Unique road tiles, sorted by y, then x (ARCHITECTURE.md §6.6). */
 export function uniqueRoads(tiles: readonly Tile[]): RoadTile[] {
@@ -162,6 +184,88 @@ const KEY_SPAN = 1 << 14;
 const KEY_OFFSET = 1 << 13;
 /** A tile as one small integer, a fast key for maps and sets (|x|, |y| < 8192). */
 export const tileKey = (x: number, y: number) => (x + KEY_OFFSET) * KEY_SPAN + (y + KEY_OFFSET);
+
+type Area = { minX: number; minY: number; maxX: number; maxY: number };
+
+/** Where a tile key falls in a grid over `area`, or -1 outside it. */
+function gridIndex(area: Area, width: number, k: number): number {
+  const x = Math.floor(k / KEY_SPAN) - KEY_OFFSET - area.minX;
+  const y = (k % KEY_SPAN) - KEY_OFFSET - area.minY;
+  return x >= 0 && x < width && y >= 0 && y <= area.maxY - area.minY ? y * width + x : -1;
+}
+
+/**
+ * A set of tile keys, kept in a grid over an area (keys outside it in a plain
+ * set), for the many lookups of a pass over the map. It iterates in insertion
+ * order, like a Set; tiles are never taken out.
+ */
+export class TileSet {
+  private readonly width: number;
+  private readonly cells: Uint8Array;
+  private readonly rest = new Set<number>();
+  private readonly order: number[] = [];
+  constructor(
+    private readonly area: Area,
+    keys: Iterable<number> = [],
+  ) {
+    this.width = area.maxX - area.minX + 1;
+    this.cells = new Uint8Array(Math.max(0, this.width * (area.maxY - area.minY + 1)));
+    for (const k of keys) this.add(k);
+  }
+  has(k: number): boolean {
+    const i = gridIndex(this.area, this.width, k);
+    return i < 0 ? this.rest.has(k) : this.cells[i] === 1;
+  }
+  add(k: number): this {
+    const i = gridIndex(this.area, this.width, k);
+    if (i < 0) {
+      if (this.rest.has(k)) return this;
+      this.rest.add(k);
+    } else {
+      if (this.cells[i]) return this;
+      this.cells[i] = 1;
+    }
+    this.order.push(k);
+    return this;
+  }
+  get size(): number {
+    return this.order.length;
+  }
+  [Symbol.iterator](): Iterator<number> {
+    return this.order[Symbol.iterator]();
+  }
+}
+
+/** A map from tile keys, kept in a grid over an area like TileSet. It is not iterable. */
+export class TileMap<V> {
+  private readonly width: number;
+  private readonly cells: (V | undefined)[];
+  private readonly rest = new Map<number, V>();
+  constructor(private readonly area: Area) {
+    this.width = area.maxX - area.minX + 1;
+    this.cells = new Array<V | undefined>(
+      Math.max(0, this.width * (area.maxY - area.minY + 1)),
+    ).fill(undefined);
+  }
+  get(k: number): V | undefined {
+    const i = gridIndex(this.area, this.width, k);
+    return i < 0 ? this.rest.get(k) : this.cells[i];
+  }
+  has(k: number): boolean {
+    return this.get(k) !== undefined;
+  }
+  set(k: number, v: V): this {
+    const i = gridIndex(this.area, this.width, k);
+    if (i < 0) this.rest.set(k, v);
+    else this.cells[i] = v;
+    return this;
+  }
+  delete(k: number): void {
+    const i = gridIndex(this.area, this.width, k);
+    if (i < 0) this.rest.delete(k);
+    else this.cells[i] = undefined;
+  }
+}
 /** The x and y of a `tileKey`. */
 export const tileX = (k: number) => Math.floor(k / KEY_SPAN) - KEY_OFFSET;
 export const tileY = (k: number) => (k % KEY_SPAN) - KEY_OFFSET;
@@ -173,8 +277,8 @@ export const tileY = (k: number) => (k % KEY_SPAN) - KEY_OFFSET;
 export function fillGround(
   owner: string,
   bounds: { minX: number; minY: number; maxX: number; maxY: number },
-  kinds: ReadonlyMap<number, GroundKind>,
-  variants: ReadonlyMap<number, number> = new Map(),
+  kinds: { get(k: number): GroundKind | undefined },
+  variants: { get(k: number): number | undefined } = new Map(),
   outside: ReadonlySet<number> = new Set(),
 ): GroundTile[] {
   const ground: GroundTile[] = [];
@@ -212,22 +316,27 @@ function groveOf(owner: string, gx: number, gy: number, density: number, what = 
  * few of which hold a grove around a hashed center. `density` is the chance that
  * a cell has a grove, out of 100.
  */
+/** Groves already worked out, by density and then by grove cell. */
+export type GroveCache = Map<number, Map<number, ReturnType<typeof groveOf>>>;
+
 export function inGrove(
   owner: string,
   x: number,
   y: number,
   density: number,
-  cache = new Map<string, ReturnType<typeof groveOf>>(),
+  cache: GroveCache = new Map(),
 ): boolean {
   const cx = Math.floor(x / GROVE_CELL);
   const cy = Math.floor(y / GROVE_CELL);
+  let cells = cache.get(density);
+  if (!cells) cache.set(density, (cells = new Map()));
   for (let gy = cy - 1; gy <= cy + 1; gy++) {
     for (let gx = cx - 1; gx <= cx + 1; gx++) {
-      const key = `${gx},${gy},${density}`;
-      let grove = cache.get(key);
+      const key = tileKey(gx, gy);
+      let grove = cells.get(key);
       if (grove === undefined) {
         grove = groveOf(owner, gx, gy, density);
-        cache.set(key, grove);
+        cells.set(key, grove);
       }
       if (!grove) continue;
       const dx = x - grove.x;
@@ -243,13 +352,13 @@ export function inMeadow(
   owner: string,
   x: number,
   y: number,
-  cache = new Map<string, ReturnType<typeof groveOf>>(),
+  cache = new Map<number, ReturnType<typeof groveOf>>(),
 ): boolean {
   const cx = Math.floor(x / GROVE_CELL);
   const cy = Math.floor(y / GROVE_CELL);
   for (let gy = cy - 1; gy <= cy + 1; gy++) {
     for (let gx = cx - 1; gx <= cx + 1; gx++) {
-      const key = `${gx},${gy}`;
+      const key = tileKey(gx, gy);
       let patch = cache.get(key);
       if (patch === undefined) {
         patch = groveOf(owner, gx, gy, 30, "meadow");
@@ -364,11 +473,18 @@ export function decorateFree(
   const decorations: Decoration[] = [];
   // Woods have an inside and an edge: trees thin out into scrub where they meet
   // open land, so woods fade into fields and meadows instead of stopping at a line.
-  const wooded = new Set<number>();
+  const area = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+  for (const t of free) {
+    area.minX = Math.min(area.minX, t.x);
+    area.minY = Math.min(area.minY, t.y);
+    area.maxX = Math.max(area.maxX, t.x);
+    area.maxY = Math.max(area.maxY, t.y);
+  }
+  const wooded = free.length ? new TileSet(area) : new Set<number>();
   for (const t of free)
     if (t.land === "forest" || t.land === "highland") wooded.add(tileKey(t.x, t.y));
   const canopy = fieldsOf(owner).canopy;
-  const groves = new Map<string, ReturnType<typeof groveOf>>();
+  const groves: GroveCache = new Map();
   const seed = hash53(`${owner}:nature`) >>> 0;
   for (const {
     x,
