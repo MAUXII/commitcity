@@ -1040,10 +1040,15 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
       ).filter(([dx, dy]) => roadKind.has(key(r.x + dx, r.y + dy)));
       if (links.length !== 1) continue;
       const [dx, dy] = links[0]!;
-      const k = key(r.x - dx, r.y - dy);
-      if (roadKind.has(k) || blocked.has(k) || inPark.has(k) || kinds.has(k)) continue;
-      if (terrain.water(r.x - dx, r.y - dy)) continue;
-      blocked.add(k);
+      // The tile past the cap and the two beside it.
+      for (const side of [0, 1, -1]) {
+        const x = r.x - dx + dy * side;
+        const y = r.y - dy + dx * side;
+        const k = key(x, y);
+        if (roadKind.has(k) || blocked.has(k) || inPark.has(k) || kinds.has(k)) continue;
+        if (terrain.water(x, y)) continue;
+        blocked.add(k);
+      }
     }
   }
 

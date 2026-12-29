@@ -102,7 +102,10 @@ describe("generateCity", () => {
         ).filter(([dx, dy]) => roads.has(`${r.x + dx},${r.y + dy}`));
         if (links.length !== 1) continue;
         const [dx, dy] = links[0]!;
-        expect(decorated.has(`${r.x - dx},${r.y - dy}`), `${r.x - dx},${r.y - dy}`).toBe(false);
+        for (const side of [0, 1, -1]) {
+          const t = `${r.x - dx + dy * side},${r.y - dy + dx * side}`;
+          if (!roads.has(t)) expect(decorated.has(t), t).toBe(false);
+        }
       }
     }
   });
