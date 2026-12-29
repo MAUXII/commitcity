@@ -46,7 +46,7 @@ import { GRADE, HIGH, farmable, terrainFor } from "./terrain";
 import { DECK, LEVEL, STREET_GRADE, envelope, levelsFor } from "./levels";
 import { roadsFor } from "./routes";
 import { divideAvenues, medianPlanting } from "./avenues";
-import { farmLane, farmsteads, laneCost, terrainLane, tilesUnder } from "./farms";
+import { farmApron, farmLane, farmsteads, laneCost, terrainLane, tilesUnder } from "./farms";
 import { growthFor } from "./growth";
 import { type DividerKind, type YardHouse, yardsOf } from "./yards";
 import {
@@ -1156,6 +1156,7 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
     return false;
   };
   const laneKeys = new Set<number>();
+  const aprons = new Set<number>();
   const cost = laneCost(terrain);
   const laneBlocked = (k: number) =>
     blocked.has(k) ||
@@ -1189,6 +1190,14 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
       const h = heightAt(t.x, t.y);
       roads.push(h ? { x: t.x, y: t.y, h, kind: "lane" } : { x: t.x, y: t.y, kind: "lane" });
     }
+    if (laid[0])
+      for (const t of farmApron(farm, laid[0])) {
+        const k = key(t.x, t.y);
+        if (!inMap(t.x, t.y) || laneBlocked(k) || (roadKeySet.has(k) && !laneKeys.has(k))) continue;
+        kinds.set(k, "dirt");
+        variants.delete(k);
+        aprons.add(k);
+      }
     return true;
   });
   for (const farm of farms)
@@ -1201,7 +1210,12 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
     ...parkDecorations,
     ...medianDecorations,
     ...farms.filter((f) => inMap(f.x, f.y)),
-    ...decorateFree(owner, laneKeys.size ? free.filter((t) => !laneKeys.has(key(t.x, t.y))) : free),
+    ...decorateFree(
+      owner,
+      laneKeys.size || aprons.size
+        ? free.filter((t) => !laneKeys.has(key(t.x, t.y)) && !aprons.has(key(t.x, t.y)))
+        : free,
+    ),
     ...dividers,
   ];
   const ground = fillGround(owner, bounds, kinds, variants);

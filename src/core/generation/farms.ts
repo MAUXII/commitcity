@@ -66,6 +66,28 @@ export function* tilesUnder(d: Decoration): Generator<{ x: number; y: number }> 
     for (let dy = 0; dy < size; dy++) yield { x: d.x + dx, y: d.y + dy };
 }
 
+/**
+ * The farm's yard where its lane arrives (04.3 review, round 2): the lane's
+ * first tile (its gate) and the tiles beside it along the same side of the
+ * farm, laid as packed earth, so the ruts widen into a yard at the farm's edge
+ * instead of stopping on the grass.
+ */
+export function farmApron(
+  farm: Decoration,
+  gate: { x: number; y: number },
+): { x: number; y: number }[] {
+  const size = farm.size ?? 1;
+  const out = [gate];
+  // Along the side the gate is on.
+  const alongX = gate.y === farm.y - 1 || gate.y === farm.y + size;
+  for (const d of [-1, 1]) {
+    const t = alongX ? { x: gate.x + d, y: gate.y } : { x: gate.x, y: gate.y + d };
+    const i = alongX ? t.x - farm.x : t.y - farm.y;
+    if (i >= 0 && i < size) out.push(t);
+  }
+  return out;
+}
+
 /** Most a farm lane may cost (`farmLane`): about twenty steps over grass. */
 export const LANE_BUDGET = 64;
 

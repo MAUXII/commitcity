@@ -13,7 +13,7 @@ import { LAND_GROUND } from "./landscape";
 import { HIGH, farmable, terrainFor } from "./terrain";
 import { decorateFree, groundSeedOf, groundVariant, tileKey } from "./surroundings";
 import { divideAvenues, medianPlanting } from "./avenues";
-import { farmsteads, terrainLane, tilesUnder } from "./farms";
+import { farmApron, farmsteads, terrainLane, tilesUnder } from "./farms";
 
 // The land around the map (ADR 0001: pure and deterministic). The city's model
 // covers the town and a margin of countryside; past it the same terrain
@@ -259,6 +259,16 @@ export function generateOutskirts(owner: string, model: CityModel, ring?: number
       taken.add(k);
       roads.push(g.h ? { x: t.x, y: t.y, h: g.h, kind: "lane" } : { x: t.x, y: t.y, kind: "lane" });
     }
+    const gate = lanesOf.get(farm)?.[0];
+    if (gate)
+      for (const t of farmApron(farm, gate)) {
+        const k = tileKey(t.x, t.y);
+        const g = byTile.get(k);
+        if (!g || g.kind === "water" || (taken.has(k) && !lanes.has(k))) continue;
+        g.kind = "dirt";
+        g.variant = groundVariant(groundSeed, t.x, t.y);
+        lanes.add(k);
+      }
   }
   // Past the land drawn the roads go on, over the plain land of the backdrop,
   // so none ends at the edge of the world (04.3 review, P1-03): every road at
