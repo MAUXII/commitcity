@@ -334,13 +334,21 @@ export function buildRenderList(
   const roadTiles = flat(allRoads);
   const roadSet = new Set(roadTiles.map(({ view }) => `${view.x},${view.y}`));
   const kindAt = new Map(roadTiles.map(({ item, view }) => [`${view.x},${view.y}`, item.kind]));
+  // A dirt road (a field track or a farm lane) meets a paved road at its edge:
+  // it never turns the paved tile into a junction, so the paved road keeps its
+  // width and lines where a track comes in (04.3 review). The dirt road still
+  // runs up to the asphalt.
+  const DIRT = new Set<RoadKind | undefined>(["track", "lane"]);
+  const pavedSet = new Set(
+    roadTiles.filter(({ item }) => !DIRT.has(item.kind)).map(({ view }) => `${view.x},${view.y}`),
+  );
   const roads = roadTiles.map(({ item: road, view }, depth): RenderItem => {
     const screen = worldToScreen(view, tile);
-    const mask = roadMask(view, roadSet);
+    const mask = roadMask(view, DIRT.has(road.kind) ? roadSet : pavedSet);
     const item: RenderItem = {
       layer: "road",
       textureKey: (() => {
-        const fork = forkPiece(view, roadSet, kindAt);
+        const fork = DIRT.has(road.kind) ? undefined : forkPiece(view, pavedSet, kindAt);
         return fork
           ? forkKey(road.kind ?? "street", fork.side, fork.row, fork.lane)
           : roadKey(mask, road.kind, sidewalkEnd(view, mask, road.kind, kindAt));

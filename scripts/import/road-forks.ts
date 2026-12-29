@@ -1,9 +1,8 @@
 // Forks of a divided road (04.3): where a single avenue splits round a planted
-// median, its pavement widens over three tiles and the median begins as a narrow
-// nose, instead of the two carriageways turning off at right angles. Drawn per
-// pixel in the road's own materials: the asphalt grain and the edge-line paint
-// are sampled from the imported straight tile (mask 5), so the pieces match the
-// road they join. Nine pieces per fork (three rows of three tiles), for each of the
+// median, its two carriageways ease apart over three tiles and the median opens
+// as a nose between them, instead of turning off at right angles. Each
+// carriageway is the imported straight tile moved sideways, so the road keeps
+// its exact width, lines and grain through the fork. Nine pieces per fork (three rows of three tiles), for each of the
 // four view sides a fork can open toward (FORK_PIECES); ground shows through
 // wherever there is no pavement.
 // Run by import.ts after it writes the road sets; on its own:
@@ -21,45 +20,40 @@ const SIDES = [
   [-1, 0],
   [0, -1],
 ] as const;
-/** Edge line: its inner and outer distance from the pavement's edge, in tiles (as the straight tile's). */
-const LINE_IN = 0.066;
-const LINE_OUT = 0.03;
-/** The straight tile leaves its side corners bare this many pixels in: so do the pieces, along their outer edge. */
-const TIP = 4;
-
 const ease = (x: number) => {
   const t = Math.min(1, Math.max(0, x));
   return t * t * (3 - 2 * t);
 };
-/** Half the paved width at `s` tiles from the fork's start: one tile's, easing out to three. */
-const outer = (s: number) => 0.5 + ease(s / FORK_ROWS);
-/** Half the median's width: nothing on the first row, then a nose easing out to a tile. */
-const nose = (s: number) => (s < 1 ? -1 : 0.5 * ease((s - 1) / (FORK_ROWS - 1)));
-const slope = (f: (s: number) => number, s: number) => (f(s + 0.01) - f(s - 0.01)) / 0.02;
+/**
+ * How far each carriageway's centre line is from the road's line at `s` tiles
+ * from the fork's start: none at the start, a whole tile (where the divided
+ * road's carriageways run) at its end, easing in and out so neither end kinks.
+ */
+const offset = (s: number) => ease(s / FORK_ROWS);
+const slope = (s: number) => (offset(s + 0.01) - offset(s - 0.01)) / 0.02;
 
-/** Writes the fork pieces of a road set folder holding its 16 masks. */
+/**
+ * Writes the fork pieces of a road set folder holding its 16 masks.
+ *
+ * The rule (04.3 review): a fork never changes the road's width. Each of the two
+ * carriageways is the straight tile itself, moved sideways by `offset`: every
+ * pixel copies the straight tile's pixel at the same distance from the nearer
+ * carriageway's centre line, and at its own place along the road. So asphalt,
+ * edge lines, dashes and width are exactly the straight road's, the pieces meet
+ * the straight tiles on both ends without a step, and where the two carriageways
+ * still overlap their inner edges fall inside the other's asphalt and vanish.
+ */
 export function writeForks(dir: string): void {
-  const straight = PNG.sync.read(readFileSync(join(dir, "mask-5.png")));
-  const { width, height, data } = straight;
-  const lum = (i: number) => (data[i]! + data[i + 1]! + data[i + 2]!) / 3;
-  // The road's materials: asphalt grain and line paint, as the straight tile has them.
-  const centre: number[] = [];
-  for (let y = height / 2 - 2; y < height / 2 + 2; y++)
-    for (let x = width / 2 - 4; x < width / 2 + 4; x++) centre.push(lum((y * width + x) * 4));
-  centre.sort((a, b) => a - b);
-  const asphaltLum = centre[centre.length >> 1]!;
-  const asphalt: number[][] = [];
-  const paint: number[][] = [];
-  for (let i = 0; i < data.length; i += 4) {
-    if (data[i + 3] === 0) continue;
-    const px = [data[i]!, data[i + 1]!, data[i + 2]!, 255];
-    if (lum(i) < asphaltLum + 20) asphalt.push(px);
-    else if (lum(i) > asphaltLum + 60) paint.push(px);
-  }
-  const pick = (from: number[][], px: number, py: number, salt: number) => {
-    let h = (px * 73856093) ^ (py * 19349663) ^ (salt * 83492791);
-    h = Math.imul(h ^ (h >>> 13), 0x5bd1e995);
-    return from[((h ^ (h >>> 15)) >>> 0) % from.length]!;
+  const alongX = PNG.sync.read(readFileSync(join(dir, "mask-5.png")));
+  const alongY = PNG.sync.read(readFileSync(join(dir, "mask-10.png")));
+  const { width, height } = alongX;
+  /** The straight tile's pixel at tile coordinates (u, v), or undefined off the tile. */
+  const sample = (png: PNG, u: number, v: number) => {
+    const px = Math.floor(((u - v) / 2 + 0.5) * width);
+    const py = Math.floor(((u + v) / 2) * height);
+    if (px < 0 || py < 0 || px >= width || py >= height) return undefined;
+    const i = (py * width + px) * 4;
+    return png.data[i + 3] ? png.data.subarray(i, i + 4) : undefined;
   };
 
   for (const { side, row, lane } of FORK_PIECES) {
@@ -77,24 +71,19 @@ export function writeForks(dir: string): void {
         const u = sx - 0.5 + sy;
         const v = sy - (sx - 0.5);
         if (u < 0 || u > 1 || v < 0 || v > 1) continue;
-        // Along the fork from its start (s) and across from the road's line (t).
+        // Along the fork from its start (s) and across from the road's line (t, signed).
         const rx = ox + u - 0.5;
         const ry = oy + v - 0.5;
         const s = rx * dx + ry * dy + 0.5;
-        const t = Math.abs(rx * qx + ry * qy);
-        const e = outer(s);
-        const n = nose(s);
-        if (t > e || t < n) continue;
-        // Distance to each edge, square to it.
-        const toOuter = (e - t) / Math.hypot(1, slope(outer, s));
-        const toNose = n >= 0 ? (t - n) / Math.hypot(1, slope(nose, s)) : Infinity;
-        const line = (d: number) => d >= LINE_OUT && d <= LINE_IN;
-        if ((px < TIP || px >= width - TIP) && toOuter < LINE_IN + LINE_OUT) continue;
-        const colour =
-          line(toOuter) || line(toNose)
-            ? pick(paint, px, py, side * 8 + row * 3 + lane)
-            : pick(asphalt, px, py, side * 8 + row * 3 + lane);
-        png.data.set(colour, (py * width + px) * 4);
+        const t = rx * qx + ry * qy;
+        // Across from the nearer carriageway's centre line.
+        const c = offset(s);
+        const across = Math.abs(t - c) <= Math.abs(t + c) ? t - c : t + c;
+        // Measured square to the carriageway, so it keeps its width where it slants.
+        const d = across / Math.hypot(1, slope(s));
+        // The straight tile at that distance across, at this pixel's place along.
+        const from = dx !== 0 ? sample(alongX, u, 0.5 + d * qy) : sample(alongY, 0.5 + d * qx, v);
+        if (from) png.data.set(from, (py * width + px) * 4);
       }
     writeFileSync(join(dir, `fork-${side}-${row}${lane}.png`), PNG.sync.write(png));
   }

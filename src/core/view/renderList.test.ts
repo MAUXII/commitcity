@@ -159,6 +159,28 @@ describe("road auto-tiling", () => {
     for (const o of ORIENTATIONS) expect(shapeCounts(o)).toEqual(shapeCounts(0));
   });
 
+  it("lets a dirt road meet a paved one at its edge, not as a junction", () => {
+    const model: CityModel = {
+      ...plus,
+      roads: [
+        { x: -1, y: 0, kind: "avenue" },
+        { x: 0, y: 0, kind: "avenue" },
+        { x: 1, y: 0, kind: "avenue" },
+        { x: 0, y: 1, kind: "track" },
+        { x: 0, y: -1, kind: "lane" },
+      ],
+    };
+    const keys = new Map(
+      buildRenderList(model, 0, TILE_32).roads.map((r) => {
+        const t = screenToWorld({ x: r.screenX, y: r.screenY }, TILE_32);
+        return [`${t.x},${t.y}`, r.textureKey];
+      }),
+    );
+    expect(keys.get("0,0")).toBe(roadKey(0b0101, "avenue"));
+    expect(keys.get("0,1")).toBe(roadKey(0b1000, "track"));
+    expect(keys.get("0,-1")).toBe(roadKey(0b0010, "lane"));
+  });
+
   it("reads neighbors in view space", () => {
     const roads = new Set(["1,0", "0,-1"]);
     expect(roadMask({ x: 0, y: 0 }, roads)).toBe(0b1001);
