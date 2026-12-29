@@ -311,7 +311,10 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
   // Neighbourhoods (districts.ts): each block takes the character of its
   // neighbourhood, and a block beside a lower zone steps its buildings down. A
   // village, a small satellite and a town of a couple of blocks are hamlets.
-  const districts = new Map<number, { character: Character; cap: number; heavy: boolean }>();
+  const districts = new Map<
+    number,
+    { character: Character; cap: number; heavy: boolean; buffer?: boolean }
+  >();
   const axis = village
     ? undefined
     : industryAxis(owner, terrain.centre, growth.satellites, highways);
@@ -354,6 +357,7 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
         cap: levelCap(zone, lowest),
         // Heavy plant only where every built block round it is industry too.
         heavy: use === "heavy" && !besideOtherUse(g.block),
+        buffer: use === "buffer",
       });
     }
   }
@@ -455,7 +459,7 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
       p,
       catalog,
       (m) =>
-        styleMisfit(district.character, m, district.heavy) +
+        styleMisfit(district.character, m, district.heavy, district.buffer) +
         facingMisfit(m, p.facing) +
         (civicModels.has(modelName(m.id)) ? 500 : 0) +
         penalty(m),
@@ -823,6 +827,7 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
       ? divideAvenues(roads, {
           bounds,
           dividable: (x, y) => !terrain.water(x, y) && highways.has(x, y),
+          bridge: (x, y) => !!terrain.water(x, y),
           open: (x, y, main) =>
             !occupied.has(key(x, y)) &&
             !terrain.water(x, y) &&
@@ -1183,6 +1188,39 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
           else delete road.h;
         }
       }
+  }
+  // Only a straight stretch of road can climb (the renderer tilts it along its
+  // length); crossings, bends, ends and bridge decks are drawn level. So two
+  // such level pieces never meet at different heights: where a bridge lands
+  // straight on a crossing or a street end, the crossing rises to the deck, and
+  // the straight streets beyond it ramp down instead (04.4 visual QA).
+  {
+    const at = new Map(roads.map((r) => [key(r.x, r.y), r]));
+    const isRoad = (x: number, y: number) => at.has(key(x, y));
+    const levelPiece = (r: RoadTile) => {
+      if (terrain.water(r.x, r.y)) return true;
+      const alongX = isRoad(r.x + 1, r.y) && isRoad(r.x - 1, r.y);
+      const alongY = isRoad(r.x, r.y + 1) && isRoad(r.x, r.y - 1);
+      const sideX = isRoad(r.x + 1, r.y) || isRoad(r.x - 1, r.y);
+      const sideY = isRoad(r.x, r.y + 1) || isRoad(r.x, r.y - 1);
+      return !((alongX && !sideY) || (alongY && !sideX));
+    };
+    const queue = roads.filter((r) => terrain.water(r.x, r.y));
+    while (queue.length) {
+      const r = queue.pop()!;
+      for (const [dx, dy] of [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ] as const) {
+        const n = at.get(key(r.x + dx, r.y + dy));
+        if (!n || !levelPiece(n) || (n.h ?? 0) >= (r.h ?? 0)) continue;
+        n.h = r.h;
+        hard[cell(n.x, n.y)] = r.h!;
+        queue.push(n);
+      }
+    }
   }
   const cutTo = envelope(
     bw,

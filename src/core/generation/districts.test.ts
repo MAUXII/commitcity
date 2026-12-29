@@ -10,7 +10,7 @@ import {
   styleMisfit,
   styleOf,
 } from "./districts";
-import { chooseManifest } from "./buildings";
+import { REJECTED, chooseManifest } from "./buildings";
 
 const traits = {
   family: "industrial" as const,
@@ -134,6 +134,42 @@ describe("neighbourhoods", () => {
     expect(styleOf(heavy)).toBe("heavy");
     expect(styleMisfit("works", heavy, false)).toBeGreaterThanOrEqual(1000);
     expect(styleMisfit("works", heavy, true)).toBeLessThan(1000);
+  });
+
+  it("never lets an industry block touch a block left to homes, corners included (04.4)", () => {
+    const axes = [
+      { x: 1, y: 0 },
+      { x: 0, y: -1 },
+      { x: Math.SQRT1_2, y: Math.SQRT1_2 },
+    ];
+    const satellites = [{ x: 7, y: 2 }];
+    for (const axis of axes)
+      for (let y = -12; y <= 12; y++)
+        for (let x = -12; x <= 12; x++) {
+          const use = landUseOf(axis, { x, y }, 0, satellites);
+          if (use !== "industry" && use !== "heavy") continue;
+          for (let dy = -1; dy <= 1; dy++)
+            for (let dx = -1; dx <= 1; dx++)
+              expect(landUseOf(axis, { x: x + dx, y: y + dy }, 0, satellites)).toBeDefined();
+        }
+  });
+
+  it("falls back on a factory outside the estate only after anything else, and on no house in its buffer (04.4)", () => {
+    const works = {
+      ...PLACEHOLDER_MANIFESTS[0]!,
+      id: "industrial-pki0014x3-l1",
+      family: "industrial" as const,
+    };
+    const house = {
+      ...PLACEHOLDER_MANIFESTS[0]!,
+      id: "residential-pkr0320x3-l1",
+      family: "residential" as const,
+    };
+    expect(styleMisfit("market", works)).toBeGreaterThan(REJECTED);
+    expect(styleMisfit("garden", works)).toBeGreaterThan(REJECTED);
+    expect(styleMisfit("works", works)).toBe(0);
+    expect(styleMisfit("market", house, false, true)).toBe(REJECTED);
+    expect(styleMisfit("market", house)).toBeLessThan(REJECTED);
   });
 
   it("draws everything in the industrial estate as industry, public buildings included", () => {

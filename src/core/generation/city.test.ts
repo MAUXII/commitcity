@@ -92,6 +92,31 @@ describe("generateCity", () => {
     expect(total).toBeGreaterThan(0);
   });
 
+  it("never sets a bridge's deck against a crossing, bend or end at another height (04.4)", () => {
+    for (const input of Object.values(FIXTURES)) {
+      const model = generateCity(input, PLACEHOLDER_CATALOG);
+      const at = new Map(model.roads.map((r) => [`${r.x},${r.y}`, r]));
+      const water = new Set(
+        model.ground.filter((g) => g.kind === "water").map((g) => `${g.x},${g.y}`),
+      );
+      const isRoad = (x: number, y: number) => at.has(`${x},${y}`);
+      const straight = (x: number, y: number) =>
+        (isRoad(x + 1, y) && isRoad(x - 1, y) && !isRoad(x, y + 1) && !isRoad(x, y - 1)) ||
+        (isRoad(x, y + 1) && isRoad(x, y - 1) && !isRoad(x + 1, y) && !isRoad(x - 1, y));
+      for (const deck of model.roads.filter((r) => water.has(`${r.x},${r.y}`)))
+        for (const [dx, dy] of [
+          [1, 0],
+          [-1, 0],
+          [0, 1],
+          [0, -1],
+        ] as const) {
+          const n = at.get(`${deck.x + dx},${deck.y + dy}`);
+          if (!n || water.has(`${n.x},${n.y}`) || straight(n.x, n.y)) continue;
+          expect(n.h ?? 0).toBe(deck.h ?? 0);
+        }
+    }
+  });
+
   it("keeps the tile past a dead-end street clear of plants (04.4)", () => {
     for (const input of Object.values(FIXTURES)) {
       const model = generateCity(input, PLACEHOLDER_CATALOG);
