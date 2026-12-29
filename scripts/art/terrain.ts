@@ -407,42 +407,121 @@ function trimmed(img: ReturnType<typeof renderHd>): Canvas {
 }
 
 /**
- * What divides two back gardens (04.2.1): a white picket fence, a low clipped
- * hedge or a low brick wall. Variant 0 runs along the tile's +x edge, 1 along its
- * +y edge and 2 along both; the generator places it on whichever of the two
- * tiles it divides puts it on the + side in the current view.
+ * What divides two back gardens (04.2.1): a picket fence, a hedge or a low
+ * garden wall, each in three looks (04.4), so a street of gardens is not one
+ * kit. Variant 2 × look + edge: edge 0 runs along the tile's +x edge, 1 along
+ * its +y edge; the generator places it on whichever of the two tiles it divides
+ * puts it on the + side in the current view.
+ *
+ * - fence: white pickets between posts; dark-stained boards; pickets with roses.
+ * - garden-hedge: clipped; untrimmed and uneven (also where a garden meets open
+ *   land); clipped and low with a flowering shrub.
+ * - garden-wall: brick; grey rubble stone; brick with ivy.
  */
 function boundary(kind: string, variant: number): Canvas {
-  // One run along the +x edge (u near 16) or the +y edge (v near 16).
-  const run = (along: 0 | 1, t0: number, t1: number, z0: number, z1: number, a = 0, b = 16) =>
-    along === 0 ? hbox(16 - t1, a, z0, 16 - t0, b, z1) : hbox(a, 16 - t1, z0, b, 16 - t0, z1);
-  const edges: (0 | 1)[] = variant === 2 ? [0, 1] : [variant as 0 | 1];
+  const e = (variant % 2) as 0 | 1;
+  const look = Math.floor(variant / 2);
+  // A box across the run (t from the edge inwards) and along it (a to b).
+  const run = (t0: number, t1: number, z0: number, z1: number, a = 0, b = 16) =>
+    e === 0 ? hbox(16 - t1, a, z0, 16 - t0, b, z1) : hbox(a, 16 - t1, z0, b, 16 - t0, z1);
+  // A point at distance t from the edge, s along it.
+  const at = (t: number, s: number): [number, number] => (e === 0 ? [16 - t, s] : [s, 16 - t]);
+  const along = (p: readonly [number, number, number]) => (e === 0 ? p[1] : p[0]);
   const parts: HdPart[] = [];
-  for (const e of edges) {
-    if (kind === "fence") {
+  const leafy =
+    (base: Rgb, grain = 1.5, seed = "garden-hedge") =>
+    ({ p }: { p: readonly [number, number, number] }) => {
+      const cell = (k: number) => Math.floor(k * grain);
+      return scale(base, 0.82 + noise(seed, cell(p[0]), cell(p[1]), cell(p[2])) * 0.3);
+    };
+  if (kind === "fence") {
+    if (look === 1) {
+      // Close-boarded timber, stained dark brown, on posts.
+      const wood = ({ p }: { p: readonly [number, number, number] }): Rgb => {
+        const board = Math.floor(along(p) / 1.1);
+        // Alternate boards a shade apart, with a dark gap between them.
+        const gap = along(p) % 1.1 < 0.18 ? 0.7 : 1;
+        return scale([118, 84, 56], (0.84 + noise("boards", board) * 0.26) * gap);
+      };
+      parts.push({ solid: run(0.3, 0.8, 0, 4), paint: wood });
+      for (const s of [0, 16])
+        parts.push({ solid: run(0.1, 1, 0, 4.6, s - 0.5, s + 0.5), paint: () => [88, 62, 42] });
+    } else {
       const white = (): Rgb => [226, 220, 204];
       for (let k = 0; k < 10; k++)
-        parts.push({ solid: run(e, 0.4, 0.8, 0, 3.4, k * 1.6 + 0.3, k * 1.6 + 1.3), paint: white });
-      parts.push({ solid: run(e, 0.2, 0.4, 2.2, 2.8), paint: white });
-    } else if (kind === "garden-wall") {
+        parts.push({ solid: run(0.4, 0.8, 0, 3.4, k * 1.6 + 0.3, k * 1.6 + 1.3), paint: white });
+      parts.push({ solid: run(0.2, 0.4, 2.2, 2.8), paint: white });
+      // Square posts at both ends: a run of fence ends on a post.
+      for (const s of [0, 16])
+        parts.push({ solid: run(0.15, 1.05, 0, 4, s - 0.45, s + 0.45), paint: white });
+      if (look === 2)
+        for (const [s, z, r] of [
+          [3.5, 2.6, 1.5],
+          [5, 3.4, 1.2],
+          [11.5, 2.4, 1.6],
+        ] as const) {
+          const [u, v] = at(1.2, s);
+          parts.push({ solid: hsphere(u, v, z, r), paint: leafy([70, 118, 44], 2, "rose-leaf") });
+          const [fu, fv] = at(1.9, s + 0.4);
+          parts.push({ solid: hsphere(fu, fv, z + 0.4, 0.85), paint: () => [204, 58, 84] });
+        }
+    }
+  } else if (kind === "garden-wall") {
+    if (look === 1) {
+      // Rubble stone with a flat stone coping.
+      const stone = ({ p }: { p: readonly [number, number, number] }): Rgb => {
+        const row = Math.floor(p[2] / 1.3);
+        const n = noise("rubble", row, Math.floor((along(p) + row * 0.7) / 1.7));
+        return scale([150, 146, 136], 0.8 + n * 0.3);
+      };
+      parts.push({ solid: run(0, 1.6, 0, 3.2), paint: stone });
+      parts.push({ solid: run(-0.1, 1.7, 3.2, 3.7), paint: () => [168, 164, 154] });
+    } else {
       const brick = ({ p }: { p: readonly [number, number, number] }): Rgb => {
         const row = Math.floor(p[2] / 1);
-        const s = e === 0 ? p[1] : p[0];
-        const n = noise("wall", row, Math.floor((s + (row % 2)) / 2));
+        const n = noise("wall", row, Math.floor((along(p) + (row % 2)) / 2));
         return scale([150, 84, 62], 0.88 + n * 0.2);
       };
-      parts.push({ solid: run(e, 0, 1.4, 0, 3.4), paint: brick });
-      parts.push({ solid: run(e, -0.2, 1.6, 3.4, 4), paint: () => [176, 168, 156] });
-    } else {
-      const leafy = ({ p }: { p: readonly [number, number, number] }) => {
-        const cell = (k: number) => Math.floor(k * 1.5);
-        return scale(
-          [78, 132, 46],
-          0.82 + noise("garden-hedge", cell(p[0]), cell(p[1]), cell(p[2])) * 0.3,
-        );
-      };
-      parts.push({ solid: run(e, 0, 2, 0, 4.5), paint: leafy });
+      parts.push({ solid: run(0, 1.4, 0, 3.4), paint: brick });
+      parts.push({ solid: run(-0.2, 1.6, 3.4, 4), paint: () => [176, 168, 156] });
+      if (look === 2)
+        // Ivy spilling over the wall at one end.
+        for (const [s, z, r] of [
+          [2, 3.2, 1.8],
+          [4, 2.2, 1.6],
+          [3.2, 0.8, 1.4],
+          [5.8, 3.4, 1.2],
+        ] as const) {
+          const [u, v] = at(1.2, s);
+          parts.push({ solid: hsphere(u, v, z, r), paint: leafy([62, 108, 42], 2.2, "ivy") });
+        }
     }
+  } else if (look === 1) {
+    // Untrimmed: a lower core with uneven mounds along it, darker and mixed.
+    parts.push({ solid: run(0.2, 1.8, 0, 3.4), paint: leafy([70, 120, 44]) });
+    for (let k = 0; k < 5; k++) {
+      const s = 1.6 + k * 3.2 + (noise("wild-hedge-s", k) - 0.5) * 1.2;
+      const r = 1.5 + noise("wild-hedge-r", k) * 1.3;
+      const [u, v] = at(1, s);
+      const base: Rgb = k % 2 ? [66, 116, 42] : [82, 134, 50];
+      parts.push({ solid: hsphere(u, v, 2.6 + r * 0.6, r, 0), paint: leafy(base, 1.7) });
+    }
+  } else if (look === 2) {
+    // Clipped low, with a flowering shrub rising out of it.
+    parts.push({ solid: run(0, 2, 0, 3.2), paint: leafy([78, 132, 46]) });
+    const [u, v] = at(1.2, 10.5);
+    parts.push({ solid: hsphere(u, v, 4, 2.4, 0), paint: leafy([84, 130, 52], 1.8, "shrub") });
+    for (const [ds, dz] of [
+      [-1.2, 5.6],
+      [0.8, 6],
+      [1.6, 4.6],
+      [-0.4, 4.4],
+    ] as const) {
+      const [fu, fv] = at(2.4, 10.5 + ds);
+      parts.push({ solid: hsphere(fu, fv, dz, 0.8), paint: () => [236, 196, 214] });
+    }
+  } else {
+    parts.push({ solid: run(0, 2, 0, 4.5), paint: leafy([78, 132, 46]) });
   }
   return trimmed(renderHd(parts, { tiles: 1, density: D, samples: 2, height: 8 }));
 }
@@ -472,6 +551,75 @@ function patio(variant: number): Canvas {
     { solid: hbox(10.4, 7.3, 0.35, 11.6, 8.7, 1.6), paint: () => [120, 84, 56] },
     { solid: hbox(4.4, 7.3, 0.35, 5.6, 8.7, 1.6), paint: () => [120, 84, 56] },
   ];
+  return trimmed(renderHd(parts, { tiles: 1, density: D, samples: 2, height: 8 }));
+}
+
+/**
+ * A driveway (04.4): a strip of pale concrete slabs from the kerb toward the
+ * garden, beside a house, in variant 2k + axis (axis 0 along the tile's u, 1
+ * along v); k = 0 empty, 1 to 6 a car (three shapes, six colours). Flat, so it never hides the
+ * house beside it.
+ */
+function driveway(variant: number): Canvas {
+  const axis = variant % 2;
+  const style = Math.floor(variant / 2);
+  // Along-axis coordinate a, across-axis b.
+  const box = (a0: number, b0: number, z0: number, a1: number, b1: number, z1: number) =>
+    axis === 0 ? hbox(a0, b0, z0, a1, b1, z1) : hbox(b0, a0, z0, b1, a1, z1);
+  const slab = ({ p }: { p: readonly [number, number, number] }): Rgb => {
+    const a = axis === 0 ? p[0] : p[1];
+    const b = axis === 0 ? p[1] : p[0];
+    // Joints between slabs every four units, a little darker.
+    const joint = a % 4 < 0.35 || Math.abs(b - 8) < 0.2;
+    const n = noise("driveway", Math.floor(a / 1.5), Math.floor(b / 1.5));
+    // A few darker, worn slabs where the wheels run.
+    const worn = noise("driveway-wear", Math.floor(a / 4), Math.floor(b / 3)) < 0.3 ? 0.94 : 1;
+    return scale([186, 180, 166], ((joint ? 0.86 : 0.95) + n * 0.08) * worn);
+  };
+  const parts: HdPart[] = [
+    { solid: box(0, 4.4, 0, 16, 11.6, 0.3), paint: slab, noShadow: true },
+    // A thin kerb of grass-edging stones along both sides.
+    { solid: box(0, 4, 0, 16, 4.4, 0.5), paint: () => [150, 146, 136], noShadow: true },
+    { solid: box(0, 11.6, 0, 16, 12, 0.5), paint: () => [150, 146, 136], noShadow: true },
+  ];
+  if (style > 0) {
+    // Six cars: a colour and one of three shapes (saloon, estate, small hatch).
+    const CARS: readonly { body: Rgb; shape: "saloon" | "estate" | "hatch" }[] = [
+      { body: [160, 56, 48], shape: "saloon" },
+      { body: [58, 90, 146], shape: "hatch" },
+      { body: [178, 182, 186], shape: "estate" },
+      { body: [226, 224, 218], shape: "saloon" },
+      { body: [64, 66, 72], shape: "hatch" },
+      { body: [52, 92, 64], shape: "estate" },
+    ];
+    const { body, shape } = CARS[(style - 1) % CARS.length]!;
+    const dark: Rgb = [34, 34, 38];
+    const glass: Rgb = [96, 124, 146];
+    const trim: Rgb = scale(body, 0.72);
+    // Nose toward the street (+a); length and cabin by shape.
+    const [rear, nose] =
+      shape === "hatch" ? [5, 11.6] : shape === "estate" ? [3.4, 12.6] : [3.6, 12.4];
+    const [cab0, cab1] =
+      shape === "hatch" ? [5.4, 9.8] : shape === "estate" ? [3.8, 10.2] : [5.4, 10.2];
+    parts.push(
+      // Shade under the car where it meets the slabs.
+      {
+        solid: box(rear + 0.4, 5.9, 0.3, nose - 0.4, 10.1, 0.7),
+        paint: () => dark,
+        noShadow: true,
+      },
+      { solid: box(rear, 5.6, 0.7, nose, 10.4, 2.5), paint: () => body },
+      { solid: box(rear, 5.55, 1.4, nose, 10.45, 1.7), paint: () => trim },
+      { solid: box(cab0, 6, 2.5, cab1, 10, 4.1), paint: () => glass },
+      { solid: box(cab0 + 0.3, 6.2, 4.1, cab1 - 0.3, 9.8, 4.5), paint: () => body },
+      // Pillars between the windows.
+      { solid: box(cab1 - 0.5, 5.95, 2.5, cab1, 10.05, 4.1), paint: () => body },
+      { solid: box(cab0, 5.95, 2.5, cab0 + 0.4, 10.05, 4.1), paint: () => body },
+    );
+    for (const a0 of [rear + 0.9, nose - 2.5])
+      for (const b0 of [5.25, 10.35])
+        parts.push({ solid: box(a0, b0, 0.3, a0 + 1.6, b0 + 0.4, 1.7), paint: () => dark });
+  }
   return trimmed(renderHd(parts, { tiles: 1, density: D, samples: 2, height: 8 }));
 }
 
@@ -608,7 +756,7 @@ for (const kind of [
   const low = kind === "flowers" || kind === "weeds" || kind === "reeds";
   const divides = kind === "fence" || kind === "garden-hedge" || kind === "garden-wall";
   const dense = low || kind === "hedge" || divides || kind === "patio";
-  for (let v = 0; v < DECORATION_VARIANT_COUNT; v++)
+  for (let v = 0; v < (divides ? 6 : DECORATION_VARIANT_COUNT); v++)
     files[`variant-${v}.png`] = low
       ? lowPlants(kind, v)
       : kind === "hedge"
@@ -621,6 +769,15 @@ for (const kind of [
   writeFolder({
     dir: join(root, "vegetation", kind),
     manifest: { id: kind, kind: "vegetation", ...CREDITS, ...(dense ? { density: D } : {}) },
+    files,
+  });
+}
+{
+  const files: Record<string, Canvas> = {};
+  for (let v = 0; v < 14; v++) files[`variant-${v}.png`] = driveway(v);
+  writeFolder({
+    dir: join(root, "vegetation", "driveway"),
+    manifest: { id: "driveway", kind: "vegetation", ...CREDITS, density: D },
     files,
   });
 }

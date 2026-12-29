@@ -1,4 +1,9 @@
-import { type AssetCatalog, type BuildingManifest, GROUND_VARIANT_COUNT } from "@/core/assets";
+import {
+  type AssetCatalog,
+  type BuildingManifest,
+  DECORATION_VARIANT_COUNT,
+  GROUND_VARIANT_COUNT,
+} from "@/core/assets";
 import {
   type Building,
   type CityInput,
@@ -95,6 +100,25 @@ const DIVIDERS: Partial<Record<Character, readonly DividerKind[]>> = {
 /** About one building in eight keeps a one-tile garden beside it. */
 const GAP_CHANCE = 8;
 /**
+ * About one house in two keeps a tile beside it (04.4): where it is a
+ * suburban house, that tile is its driveway.
+ */
+const HOUSE_GAP_CHANCE = 2;
+/** Neighbourhoods whose houses have driveways beside them (04.4). */
+const DRIVEWAY_CHARACTERS: ReadonlySet<Character> = new Set([
+  "garden",
+  "estate",
+  "hamlet",
+  "terraces",
+]);
+/** Open ground within this many tiles of both a works building and a house is planted as a belt (04.4). */
+const BUFFER_REACH = 4;
+const BUFFER_TREES = ["tree", "pine", "tree", "birch"] as const;
+/** Cars drawn for driveways (scripts/art/terrain.ts). */
+const CAR_LOOKS = 6;
+/** Fifths of the driveways with a car parked on them. */
+const CAR_SHARE = 3;
+/**
  * Drawings are not repeated within this many tiles, nor models (the same
  * building in other colours) within a street's view (04.2.1).
  */
@@ -109,7 +133,7 @@ const MODEL_RADIUS = 8;
 const ROW_RADIUS = 12;
 const ROW_REPEAT = 12;
 /** Twentieths of the houses with room for one that get a patio set. */
-const PATIO_SHARE = 7;
+const PATIO_SHARE = 4;
 /** Look-alike drawings (districts.ts) are not repeated within this many tiles. */
 const LOOKALIKE_RADIUS = 6;
 /**
@@ -176,7 +200,14 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
     ...repos.map((repo) => {
       const main = buildingTraits(repo, repoStream(owner, repo.id, "building"), village);
       const wings = wingsFromCommits(repo.commitCount, repo.isFork);
-      const gap = hash53(`${owner}:gap:${repo.id}`) % GAP_CHANCE === 0;
+      // Houses keep a tile beside them more often: their driveway (04.4).
+      // By the repository's own family, the same in a village and a city, so
+      // the town keeps its layout as it grows.
+      const house =
+        main.family === "residential" ||
+        (village &&
+          buildingTraits(repo, repoStream(owner, repo.id, "building")).family === "residential");
+      const gap = hash53(`${owner}:gap:${repo.id}`) % (house ? HOUSE_GAP_CHANCE : GAP_CHANCE) === 0;
       return {
         at: Date.parse(repo.createdAt),
         id: repo.id,
@@ -197,7 +228,12 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
         at: Date.parse(`${m.month}-01T00:00:00Z`),
         id: `${MONTH_PREFIX}${m.month}`,
         parts: [
-          { id: `${MONTH_PREFIX}${m.month}`, traits: houseTraits(m, village), wing: 0, gap: false },
+          {
+            id: `${MONTH_PREFIX}${m.month}`,
+            traits: houseTraits(m, village),
+            wing: 0,
+            gap: hash53(`${owner}:gap:${m.month}`) % HOUSE_GAP_CHANCE === 0,
+          },
         ],
       })),
   ].sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
@@ -275,7 +311,10 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
   // Neighbourhoods (districts.ts): each block takes the character of its
   // neighbourhood, and a block beside a lower zone steps its buildings down. A
   // village, a small satellite and a town of a couple of blocks are hamlets.
-  const districts = new Map<number, { character: Character; cap: number; heavy: boolean }>();
+  const districts = new Map<
+    number,
+    { character: Character; cap: number; heavy: boolean; buffer?: boolean }
+  >();
   const axis = village
     ? undefined
     : industryAxis(owner, terrain.centre, growth.satellites, highways);
@@ -318,6 +357,7 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
         cap: levelCap(zone, lowest),
         // Heavy plant only where every built block round it is industry too.
         heavy: use === "heavy" && !besideOtherUse(g.block),
+        buffer: use === "buffer",
       });
     }
   }
@@ -419,7 +459,7 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
       p,
       catalog,
       (m) =>
-        styleMisfit(district.character, m, district.heavy) +
+        styleMisfit(district.character, m, district.heavy, district.buffer) +
         facingMisfit(m, p.facing) +
         (civicModels.has(modelName(m.id)) ? 500 : 0) +
         penalty(m),
@@ -787,6 +827,7 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
       ? divideAvenues(roads, {
           bounds,
           dividable: (x, y) => !terrain.water(x, y) && highways.has(x, y),
+          bridge: (x, y) => !!terrain.water(x, y),
           open: (x, y, main) =>
             !occupied.has(key(x, y)) &&
             !terrain.water(x, y) &&
@@ -871,6 +912,64 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
       }
   });
 
+  // Driveways (04.4): a suburban house that kept the tile beside it along its
+  // street parks there. The tile at the street is paved from the kerb toward the
+  // garden, drawn as one piece that turns with the camera; the garden fences
+  // stop at it.
+  const driveways = new Set<number>();
+  const drivewayDecorations: Decoration[] = [];
+  {
+    const roadSet = new Set(roads.map((r) => key(r.x, r.y)));
+    buildings.forEach((b, i) => {
+      const m = manifestById.get(b.manifestId);
+      if (!m || !hasGarden(m)) return;
+      const p = placements[i]!;
+      const character = districts.get(p.blockIndex)?.character ?? (village ? "hamlet" : "garden");
+      if (!DRIVEWAY_CHARACTERS.has(character)) return;
+      const f = b.footprint;
+      const { x, y } = b.origin;
+      // The house's row along its street, and the tiles just past each end of it:
+      // the one packing.ts kept after the house first, then the one before it.
+      const [sx, sy] = [
+        [1, 0],
+        [0, 1],
+        [-1, 0],
+        [0, -1],
+      ][b.facing]!;
+      const rowX = sx! > 0 ? x + f - 1 : x;
+      const rowY = sy! > 0 ? y + f - 1 : y;
+      const [ax, ay] = sx === 0 ? [1, 0] : [0, 1];
+      const ends: [number, number][] =
+        b.facing === 0
+          ? [
+              [rowX, rowY - 1],
+              [rowX, rowY + f],
+            ]
+          : [
+              [rowX + ax * f, rowY + ay * f],
+              [rowX - ax, rowY - ay],
+            ];
+      for (const [tx, ty] of ends) {
+        const k = key(tx, ty);
+        if (!inBlock.has(k) || blocked.has(k) || downtown.has(k) || kinds.has(k)) continue;
+        if (!roadSet.has(key(tx + sx!, ty + sy!))) continue;
+        driveways.add(k);
+        blocked.add(k);
+        kinds.set(k, "lawn");
+        const roll = hash53(`${owner}:driveway:${tx},${ty}`);
+        drivewayDecorations.push({
+          x: tx,
+          y: ty,
+          kind: "driveway",
+          variant: roll % 5 < CAR_SHARE ? 1 + (Math.floor(roll / 5) % CAR_LOOKS) : 0,
+          axis: b.facing % 2 === 0 ? 0 : 1,
+          repoId: "yard",
+        });
+        return;
+      }
+    });
+  }
+
   // Back gardens (04.2.1): each house owns the land behind it toward the middle
   // of its block, divided from its neighbours by fences, hedges and low walls.
   const yards = new TileSet(bounds);
@@ -920,13 +1019,104 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
         x: d.x,
         y: d.y,
         kind: d.kind,
-        variant: d.edge,
+        variant: d.look,
         edge: d.edge,
         repoId: "yard",
       });
   }
 
   for (const k of lawns) kinds.set(k, "lawn");
+
+  // A street that stops (by the shore, at the edge of town) ends on its kerbed
+  // cap with a clear verge past it (04.4): nothing planted on the tile beyond, so
+  // the end reads as finished rather than as a road cut off by a tree.
+  {
+    const roadKind = new Map(roads.map((r) => [key(r.x, r.y), r.kind ?? "street"]));
+    for (const r of roads) {
+      const kind = r.kind ?? "street";
+      if (kind !== "street" && kind !== "residential") continue;
+      const links = (
+        [
+          [1, 0],
+          [-1, 0],
+          [0, 1],
+          [0, -1],
+        ] as const
+      ).filter(([dx, dy]) => roadKind.has(key(r.x + dx, r.y + dy)));
+      if (links.length !== 1) continue;
+      const [dx, dy] = links[0]!;
+      // The tile past the cap, the two beside it and the two beside the cap.
+      for (const [back, side] of [
+        [1, 0],
+        [1, 1],
+        [1, -1],
+        [0, 1],
+        [0, -1],
+      ] as const) {
+        const x = r.x - dx * back + dy * side;
+        const y = r.y - dy * back + dx * side;
+        const k = key(x, y);
+        if (roadKind.has(k) || blocked.has(k) || inPark.has(k) || kinds.get(k) === "water")
+          continue;
+        if (terrain.water(x, y)) continue;
+        blocked.add(k);
+      }
+    }
+  }
+
+  // A planted belt between works and homes (04.4): open ground within BUFFER_REACH of
+  // both a works building and a house is planted thick with trees, on either
+  // side of the street, so a yard of tanks never stands bare against a garden.
+  const bufferDecorations: Decoration[] = [];
+  {
+    // Every tile within BUFFER_REACH of a tile of the set.
+    const around = (set: Set<number>) => {
+      const out = new Set<number>();
+      for (const k of set) {
+        const x = tileX(k);
+        const y = tileY(k);
+        for (let dx = -BUFFER_REACH; dx <= BUFFER_REACH; dx++)
+          for (let dy = -BUFFER_REACH; dy <= BUFFER_REACH; dy++) out.add(key(x + dx, y + dy));
+      }
+      return out;
+    };
+    const works = new Set<number>();
+    const homes = new Set<number>();
+    const blockOf = new Map<number, number>();
+    for (const space of used)
+      for (let dx = 0; dx < space.rect.w; dx++)
+        for (let dy = 0; dy < space.rect.h; dy++)
+          blockOf.set(key(space.rect.x + dx, space.rect.y + dy), space.index);
+    buildings.forEach((b, i) => {
+      const character = districts.get(placements[i]!.blockIndex)?.character;
+      const m = manifestById.get(b.manifestId);
+      const set = character === "works" ? works : m && hasGarden(m) ? homes : null;
+      if (!set) return;
+      for (let dx = 0; dx < b.footprint; dx++)
+        for (let dy = 0; dy < b.footprint; dy++) set.add(key(b.origin.x + dx, b.origin.y + dy));
+    });
+    const nearWorks = works.size && homes.size ? around(works) : new Set<number>();
+    const nearHomes = nearWorks.size ? around(homes) : new Set<number>();
+    if (nearWorks.size)
+      for (const [k, index] of blockOf) {
+        if (!nearWorks.has(k) || !nearHomes.has(k)) continue;
+        if (blocked.has(k) || inPark.has(k) || downtown.has(k) || patios.has(k)) continue;
+        if (kinds.has(k) && kinds.get(k) !== "lawn") continue;
+        const x = tileX(k);
+        const y = tileY(k);
+        const character = districts.get(index)?.character;
+        if (!character) continue;
+        const roll = hash53(`${owner}:buffer:${x},${y}`);
+        bufferDecorations.push({
+          x,
+          y,
+          kind: BUFFER_TREES[roll % BUFFER_TREES.length]!,
+          variant: Math.floor(roll / 8) % DECORATION_VARIANT_COUNT,
+          repoId: "yard",
+        });
+        blocked.add(k);
+      }
+  }
 
   // The countryside grows wilder away from anything built: woods close in at the
   // edge, with a shaded floor under them, and lighter meadows in the open grass.
@@ -998,6 +1188,39 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
           else delete road.h;
         }
       }
+  }
+  // Only a straight stretch of road can climb (the renderer tilts it along its
+  // length); crossings, bends, ends and bridge decks are drawn level. So two
+  // such level pieces never meet at different heights: where a bridge lands
+  // straight on a crossing or a street end, the crossing rises to the deck, and
+  // the straight streets beyond it ramp down instead (04.4 visual QA).
+  {
+    const at = new Map(roads.map((r) => [key(r.x, r.y), r]));
+    const isRoad = (x: number, y: number) => at.has(key(x, y));
+    const levelPiece = (r: RoadTile) => {
+      if (terrain.water(r.x, r.y)) return true;
+      const alongX = isRoad(r.x + 1, r.y) && isRoad(r.x - 1, r.y);
+      const alongY = isRoad(r.x, r.y + 1) && isRoad(r.x, r.y - 1);
+      const sideX = isRoad(r.x + 1, r.y) || isRoad(r.x - 1, r.y);
+      const sideY = isRoad(r.x, r.y + 1) || isRoad(r.x, r.y - 1);
+      return !((alongX && !sideY) || (alongY && !sideX));
+    };
+    const queue = roads.filter((r) => terrain.water(r.x, r.y));
+    while (queue.length) {
+      const r = queue.pop()!;
+      for (const [dx, dy] of [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ] as const) {
+        const n = at.get(key(r.x + dx, r.y + dy));
+        if (!n || !levelPiece(n) || (n.h ?? 0) >= (r.h ?? 0)) continue;
+        n.h = r.h;
+        hard[cell(n.x, n.y)] = r.h!;
+        queue.push(n);
+      }
+    }
   }
   const cutTo = envelope(
     bw,
@@ -1233,9 +1456,40 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
       kinds.set(key(t.x, t.y), "grass");
       variants.delete(key(t.x, t.y));
     }
+  // A driveway is kept only where a car could drive onto it (04.4 review): the
+  // street in front is level with the driveway, and level along that stretch,
+  // so no retaining wall or ramp stands between the asphalt and the car.
+  {
+    const roadHeight = new Map(roads.map((r) => [key(r.x, r.y), r.h ?? 0]));
+    const reachable = (d: Decoration) => {
+      const h = heightAt(d.x, d.y);
+      const [ax, ay] = d.axis === 0 ? [1, 0] : [0, 1];
+      for (const s of [1, -1]) {
+        const fx = d.x + ax * s;
+        const fy = d.y + ay * s;
+        const at = roadHeight.get(key(fx, fy));
+        if (at === undefined) continue;
+        // Along the street: both neighbours of the road tile, where they are road.
+        const along = [
+          roadHeight.get(key(fx + ay, fy + ax)),
+          roadHeight.get(key(fx - ay, fy - ax)),
+        ];
+        return at === h && along.every((a) => a === undefined || a === h);
+      }
+      return false;
+    };
+    for (let i = drivewayDecorations.length - 1; i >= 0; i--) {
+      const d = drivewayDecorations[i]!;
+      if (reachable(d)) continue;
+      driveways.delete(key(d.x, d.y));
+      drivewayDecorations.splice(i, 1);
+    }
+  }
   const decorations = [
     ...parkDecorations,
     ...medianDecorations,
+    ...drivewayDecorations,
+    ...bufferDecorations,
     ...farms.filter((f) => inMap(f.x, f.y)),
     ...decorateFree(
       owner,
@@ -1259,7 +1513,8 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
     const h = heightAt(g.x, g.y);
     if (h) g.h = h;
     const k = key(g.x, g.y);
-    if (lots.has(k) && (footprints.has(k) || g.kind === "pavement")) g.level = true;
+    if (lots.has(k) && (footprints.has(k) || g.kind === "pavement" || driveways.has(k)))
+      g.level = true;
   }
 
   return {

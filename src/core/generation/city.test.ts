@@ -52,6 +52,108 @@ describe("generateCity", () => {
     expect(summary(model)).toMatchSnapshot();
   });
 
+  it("lays each driveway between a house and its street, along the street's normal (04.4)", () => {
+    let total = 0;
+    for (const input of Object.values(FIXTURES)) {
+      const model = generateCity(input, PLACEHOLDER_CATALOG);
+      const roads = new Set(model.roads.map((r) => `${r.x},${r.y}`));
+      const built = new Set<string>();
+      for (const b of model.buildings)
+        for (let dx = 0; dx < b.footprint; dx++)
+          for (let dy = 0; dy < b.footprint; dy++)
+            built.add(`${b.origin.x + dx},${b.origin.y + dy}`);
+      for (const d of model.decorations.filter((d) => d.kind === "driveway")) {
+        total++;
+        const [ax, ay] = d.axis === 0 ? [1, 0] : [0, 1];
+        // A road at one end of the strip, and a building beside it across the axis.
+        expect(roads.has(`${d.x + ax},${d.y + ay}`) || roads.has(`${d.x - ax},${d.y - ay}`)).toBe(
+          true,
+        );
+        expect(built.has(`${d.x + ay},${d.y + ax}`) || built.has(`${d.x - ay},${d.y - ax}`)).toBe(
+          true,
+        );
+        expect(built.has(`${d.x},${d.y}`)).toBe(false);
+        // Level with the street it opens onto: no wall between car and asphalt.
+        const front = model.roads.find(
+          (r) => (r.x === d.x + ax && r.y === d.y + ay) || (r.x === d.x - ax && r.y === d.y - ay),
+        )!;
+        const at = model.ground.find((g) => g.x === d.x && g.y === d.y)!;
+        expect(front.h ?? 0).toBe(at.h ?? 0);
+        // The street is level on both sides of that tile too, so no wall face
+        // crosses the entrance.
+        for (const s of [-1, 1]) {
+          const side = model.roads.find(
+            (r) => r.x === front.x + s * ay && r.y === front.y + s * ax,
+          );
+          if (side) expect(side.h ?? 0).toBe(front.h ?? 0);
+        }
+      }
+    }
+    expect(total).toBeGreaterThan(0);
+  });
+
+  it("never sets a bridge's deck against a crossing, bend or end at another height (04.4)", () => {
+    for (const input of Object.values(FIXTURES)) {
+      const model = generateCity(input, PLACEHOLDER_CATALOG);
+      const at = new Map(model.roads.map((r) => [`${r.x},${r.y}`, r]));
+      const water = new Set(
+        model.ground.filter((g) => g.kind === "water").map((g) => `${g.x},${g.y}`),
+      );
+      const isRoad = (x: number, y: number) => at.has(`${x},${y}`);
+      const straight = (x: number, y: number) =>
+        (isRoad(x + 1, y) && isRoad(x - 1, y) && !isRoad(x, y + 1) && !isRoad(x, y - 1)) ||
+        (isRoad(x, y + 1) && isRoad(x, y - 1) && !isRoad(x + 1, y) && !isRoad(x - 1, y));
+      for (const deck of model.roads.filter((r) => water.has(`${r.x},${r.y}`)))
+        for (const [dx, dy] of [
+          [1, 0],
+          [-1, 0],
+          [0, 1],
+          [0, -1],
+        ] as const) {
+          const n = at.get(`${deck.x + dx},${deck.y + dy}`);
+          if (!n || water.has(`${n.x},${n.y}`) || straight(n.x, n.y)) continue;
+          expect(n.h ?? 0).toBe(deck.h ?? 0);
+        }
+    }
+  });
+
+  it("keeps the tile past a dead-end street clear of plants (04.4)", () => {
+    for (const input of Object.values(FIXTURES)) {
+      const model = generateCity(input, PLACEHOLDER_CATALOG);
+      const roads = new Map(model.roads.map((r) => [`${r.x},${r.y}`, r.kind ?? "street"]));
+      // Plants only: garden boundaries and driveways belong to the lots beside.
+      const decorated = new Set(
+        model.decorations
+          .filter((d) => d.edge === undefined && d.axis === undefined && d.kind !== "patio")
+          .map((d) => `${d.x},${d.y}`),
+      );
+      for (const r of model.roads) {
+        const kind = r.kind ?? "street";
+        if (kind !== "street" && kind !== "residential") continue;
+        const links = (
+          [
+            [1, 0],
+            [-1, 0],
+            [0, 1],
+            [0, -1],
+          ] as const
+        ).filter(([dx, dy]) => roads.has(`${r.x + dx},${r.y + dy}`));
+        if (links.length !== 1) continue;
+        const [dx, dy] = links[0]!;
+        for (const [back, side] of [
+          [1, 0],
+          [1, 1],
+          [1, -1],
+          [0, 1],
+          [0, -1],
+        ] as const) {
+          const t = `${r.x - dx * back + dy * side},${r.y - dy * back + dx * side}`;
+          if (!roads.has(t)) expect(decorated.has(t), t).toBe(false);
+        }
+      }
+    }
+  });
+
   it("stamps the generator and catalog versions", () => {
     const model = generateCity(FIXTURES.tiny!, PLACEHOLDER_CATALOG);
     expect(model.generatorVersion).toBe(GENERATOR_VERSION);

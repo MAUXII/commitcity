@@ -5,4 +5,4 @@
  * so that stability is only promised within a single version.
  * See docs/ARCHITECTURE.md §5.
  */
-export const GENERATOR_VERSION = 23;
+export const GENERATOR_VERSION = 24;

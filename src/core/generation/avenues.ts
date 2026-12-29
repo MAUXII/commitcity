@@ -42,6 +42,8 @@ interface Options {
   open: (x: number, y: number, main: { x: number; y: number }) => boolean;
   /** Whether the avenue's own tile may be divided (no bridge). */
   dividable: (x: number, y: number) => boolean;
+  /** Whether a tile is a bridge's deck (road over water). */
+  bridge?: (x: number, y: number) => boolean;
   bounds: { minX: number; minY: number; maxX: number; maxY: number };
 }
 
@@ -50,6 +52,7 @@ type Point = { x: number; y: number };
 /** The carriageways and median of every long straight stretch of avenue. */
 export function divideAvenues(roads: readonly RoadTile[], options: Options): DividedAvenue {
   const { open, dividable, bounds } = options;
+  const bridge = options.bridge ?? (() => false);
   const roadAt = new Map(roads.map((r) => [key(r.x, r.y), r]));
   const isRoad = (x: number, y: number) => roadAt.has(key(x, y));
   const isAvenue = (x: number, y: number) => roadAt.get(key(x, y))?.kind === "avenue";
@@ -105,6 +108,10 @@ export function divideAvenues(roads: readonly RoadTile[], options: Options): Div
         from = 1;
       if (to === run.length && !toEdge && isRoad(after.x, after.y) && !isAvenue(after.x, after.y))
         to = run.length - 1;
+      // Nor straight off a bridge: the tile on the bank stays a plain avenue,
+      // the straight that ramps up to the deck (forks are drawn level).
+      if (from === 0 && !fromEdge && bridge(before.x, before.y)) from = 1;
+      if (to === run.length && !toEdge && bridge(after.x, after.y)) to = run.length - 1;
       if (to <= from) continue;
       const tiles = run.slice(from, to);
       const state = tiles.map((t): State => {

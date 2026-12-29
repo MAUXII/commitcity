@@ -414,6 +414,13 @@ export function buildRenderList(
       pickId: b.repoId,
     })),
     ...model.decorations.map((d): ObjectEntry => {
+      if (d.axis !== undefined)
+        return {
+          id: `d:${d.x},${d.y}`,
+          footprint: rotateFootprint({ x: d.x, y: d.y, size: 1 }, orientation),
+          // A quarter turn swaps the axes on screen; variant 2k + axis.
+          textureKey: `decoration/${d.kind}/${d.variant * 2 + (d.axis ^ (orientation % 2))}`,
+        };
       if (d.edge === undefined)
         return {
           id: `d:${d.x},${d.y}`,
@@ -431,7 +438,8 @@ export function buildRenderList(
       return {
         id: `e:${d.x},${d.y},${d.edge}`,
         footprint: { ...on, size: 1 },
-        textureKey: `decoration/${d.kind}/${a.x === b.x ? 1 : 0}`,
+        // Variant 2 × look + the edge it runs along on screen.
+        textureKey: `decoration/${d.kind}/${d.variant * 2 + (a.x === b.x ? 1 : 0)}`,
       };
     }),
     ...[...structures].map(([k, s]): ObjectEntry => {

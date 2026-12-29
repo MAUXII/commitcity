@@ -34,6 +34,17 @@ export const TILE_FOLDERS: Record<TileKind, string> = {
 export const GROUND_VARIANT_COUNT = 4;
 /** Variants per decoration kind; the generator picks one per decoration. */
 export const DECORATION_VARIANT_COUNT = 3;
+/**
+ * Decorations with more drawings than that: a driveway has one per axis for
+ * each of its seven looks (04.4).
+ */
+export const DECORATION_VARIANTS: Readonly<Record<string, number>> = {
+  driveway: 14,
+  // Garden boundaries: three looks, each along either edge (04.4).
+  fence: 6,
+  "garden-hedge": 6,
+  "garden-wall": 6,
+};
 export const ROAD_SHAPE_COUNT = 16;
 /**
  * Water tiles are auto-tiled like roads, with four more bits for the diagonal
@@ -61,6 +72,8 @@ const TILE_IDS: Record<TileKind, readonly string[] | null> = {
     "garden-wall",
     // A table under a parasol behind a house (04.2.1).
     "patio",
+    // A paved strip beside a house, with or without a car (04.4).
+    "driveway",
     "reeds",
     "flowers",
     "weeds",
@@ -192,7 +205,7 @@ export function tileFiles(manifest: TileManifest): { file: string; textureKey: s
         textureKey: `water/${mask}`,
       }));
     case "vegetation":
-      return range(DECORATION_VARIANT_COUNT).map((i) => ({
+      return range(DECORATION_VARIANTS[manifest.id] ?? DECORATION_VARIANT_COUNT).map((i) => ({
         file: `variant-${i}.png`,
         textureKey: `decoration/${manifest.id}/${i}`,
       }));

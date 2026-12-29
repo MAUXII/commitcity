@@ -124,6 +124,24 @@ export function landUseOf(
   nucleus: number,
   satellites: readonly BlockPosition[] = [],
 ): LandUse | undefined {
+  const use = rawLandUse(axis, block, nucleus, satellites);
+  if (use !== "industry" && use !== "heavy") return use;
+  // Industry never borders homes, corners included: where the estate meets
+  // land left to houses (its far end, a satellite's clearance), its edge block
+  // is a buffer of shops and low offices too (04.4 visual QA).
+  for (let dy = -1; dy <= 1; dy++)
+    for (let dx = -1; dx <= 1; dx++)
+      if (rawLandUse(axis, { x: block.x + dx, y: block.y + dy }, nucleus, satellites) === undefined)
+        return "buffer";
+  return use;
+}
+
+function rawLandUse(
+  axis: { x: number; y: number } | undefined,
+  block: BlockPosition,
+  nucleus: number,
+  satellites: readonly BlockPosition[],
+): LandUse | undefined {
   if (!axis || nucleus !== 0) return undefined;
   if (
     satellites.some(
@@ -356,6 +374,12 @@ const PREFER: Record<Character, readonly Style[]> = {
   hamlet: ["cottage", "house", "villa", "civic"],
 };
 
+/** Styles people live in with a garden of their own. */
+const HOMES = new Set<Style>(["house", "villa", "cottage", "modernhouse"]);
+
+/** Misfit of industry outside the industrial estate: worse than anything else, even a retired drawing. */
+const OUT_OF_ESTATE = REJECTED + 1;
+
 /**
  * How badly a drawing fits a neighbourhood: 0 for its first style, a little
  * more for each later one, a lot for a style it does not list or for heavy
@@ -366,11 +390,18 @@ export function styleMisfit(
   character: Character,
   manifest: BuildingManifest,
   heavy = false,
+  buffer = false,
 ): number {
   const style = styleOf(manifest);
   if (style === "retired") return REJECTED;
+  // No house in the buffer that lines the industrial estate: another storey
+  // count of a shop or flats first (chooseManifest relaxes the level).
+  if (buffer && HOMES.has(style)) return REJECTED;
   // Heavy plant only deep in the industrial estate, far from homes.
   if (style === "heavy" && !heavy) return 1000;
+  // Outside the industrial estate, a factory is the last thing to fall back on
+  // when nothing of the neighbourhood's styles fits: after any other look.
+  if ((style === "works" || style === "heavy") && character !== "works") return OUT_OF_ESTATE;
   const i = PREFER[character].indexOf(style);
   return i === -1 ? 1000 : i * 2;
 }

@@ -127,6 +127,11 @@ export interface Decoration {
    * divides has it on its + side, with the variant for that edge.
    */
   edge?: 0 | 1;
+  /**
+   * For a piece that runs along one axis of the map (a driveway, 04.4): 0 along
+   * x, 1 along y. The view picks the drawing for the axis as it appears on screen.
+   */
+  axis?: 0 | 1;
 }
 
 export interface Aggregate {

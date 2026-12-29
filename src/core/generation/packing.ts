@@ -132,7 +132,7 @@ export class BlockSpace {
     const { x, y } = spot;
     if (side === 1) this.claim(x + f, y, 1, f, true);
     else if (side === 0) this.claim(x, y - 1, f, 1, true);
-    else if (side === 3) this.claim(x - 1, y, 1, f, true);
+    else if (side === 3) this.claim(x + f, y, 1, f, true);
     else this.claim(x, y + f, f, 1, true);
   }
 }
