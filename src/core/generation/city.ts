@@ -58,6 +58,8 @@ import {
   downtownRadius,
   fillGround,
   tileKey,
+  TileMap,
+  TileSet,
   tileX,
   tileY,
   inGrove,
@@ -564,10 +566,9 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
   pieces.push(...within);
   edges.push(...within);
   // Streets climb as little as they can and bridge water only where they must.
-  const climb = (t: { x: number; y: number }) =>
-    levels.street(t.x, t.y) ?? terrain.height(t.x, t.y);
-  const stepCost = (a: { x: number; y: number }, b: { x: number; y: number }) =>
-    1 + Math.abs(climb(b) - climb(a)) / LEVEL + (terrain.water(b.x, b.y) ? 6 : 0);
+  const climb = (x: number, y: number) => levels.street(x, y) ?? terrain.height(x, y);
+  const stepCost = (ax: number, ay: number, bx: number, by: number) =>
+    1 + Math.abs(climb(bx, by) - climb(ax, ay)) / LEVEL + (terrain.water(bx, by) ? 6 : 0);
   const streets = connectRoads(pieces, edges, stepCost);
   {
     const ends = new Set(streets.map((t) => key(t.x, t.y)));
@@ -802,13 +803,13 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
   }
 
   // Ground kinds and the tiles nothing stands on.
-  const kinds = new Map<number, GroundKind>();
-  const blocked = new Set<number>();
+  const kinds = new TileMap<GroundKind>(bounds);
+  const blocked = new TileSet(bounds);
   for (const r of roads) blocked.add(key(r.x, r.y));
   for (const b of buildings)
     for (let dx = 0; dx < b.footprint; dx++)
       for (let dy = 0; dy < b.footprint; dy++) blocked.add(key(b.origin.x + dx, b.origin.y + dy));
-  const variants = new Map<number, number>();
+  const variants = new TileMap<number>(bounds);
   for (const p of parks) {
     for (const t of p.layout.water) {
       kinds.set(key(t.x, t.y), "water");
@@ -832,19 +833,22 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
     const planted = medianPlanting(owner, t);
     if (planted) medianDecorations.push(planted);
   }
-  const inPark = new Set<number>();
+  const inPark = new TileSet(bounds);
   for (const p of parks)
     for (let dx = 0; dx < p.rect.w; dx++)
       for (let dy = 0; dy < p.rect.h; dy++) inPark.add(key(p.rect.x + dx, p.rect.y + dy));
-  const gardens = new Set(used.flatMap((b) => b.gardens.map((t) => key(t.x, t.y))));
-  const inBlock = new Set<number>();
+  const gardens = new TileSet(
+    bounds,
+    used.flatMap((b) => b.gardens.map((t) => key(t.x, t.y))),
+  );
+  const inBlock = new TileSet(bounds);
   for (const b of used)
     for (let dx = 0; dx < b.rect.w; dx++)
       for (let dy = 0; dy < b.rect.h; dy++) inBlock.add(key(b.rect.x + dx, b.rect.y + dy));
   // Downtown: around the buildings of the blocks nearest the center the ground is
   // paved, like the dense core of a city builder, while the suburbs keep their
   // gardens and groves. A block still filling up keeps its empty part green.
-  const downtown = new Set<number>();
+  const downtown = new TileSet(bounds);
   const manifestById = new Map(catalog.buildings.map((m) => [m.id, m]));
   buildings.forEach((b, i) => {
     const space = byIndex.get(placements[i]!.blockIndex)!;
@@ -869,10 +873,10 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
 
   // Back gardens (04.2.1): each house owns the land behind it toward the middle
   // of its block, divided from its neighbours by fences, hedges and low walls.
-  const yards = new Set<number>();
+  const yards = new TileSet(bounds);
   const dividers: Decoration[] = [];
-  const lawns = new Set<number>();
-  const patios = new Set<number>();
+  const lawns = new TileSet(bounds);
+  const patios = new TileSet(bounds);
   const housesIn = new Map<number, YardHouse[]>();
   buildings.forEach((b, i) => {
     const m = manifestById.get(b.manifestId);
@@ -979,7 +983,7 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
   // a city grows past stays as it was; lots set below take precedence.
   for (const t of highways.tiles)
     if (inBox(t.x, t.y) && Number.isNaN(hard[cell(t.x, t.y)]!)) hard[cell(t.x, t.y)] = t.h;
-  const lots = new Set<number>();
+  const lots = new TileSet(bounds);
   // A road out of town through a block still filling up runs at the block's level.
   const roadTile = new Map(roads.map((r) => [key(r.x, r.y), r]));
   for (const rect of [...used.map((u) => u.rect), ...parks.map((p) => p.rect)]) {
@@ -1168,15 +1172,18 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
   // built depends on the terrain alone, so the map and the land beyond it agree.
   // A farm with a road at its gate needs none; where the town has taken the
   // land, the town wins.
-  const roadKeySet = new Set(roads.map((r) => key(r.x, r.y)));
+  const roadKeySet = new TileSet(
+    bounds,
+    roads.map((r) => key(r.x, r.y)),
+  );
   const atGate = (farm: Decoration) => {
     const size = farm.size ?? 1;
     for (let i = -1; i <= size; i++)
       for (let j = -1; j <= size; j++) if (roadKeySet.has(key(farm.x + i, farm.y + j))) return true;
     return false;
   };
-  const laneKeys = new Set<number>();
-  const aprons = new Set<number>();
+  const laneKeys = new TileSet(bounds);
+  const aprons = new TileSet(bounds);
   const cost = laneCost(terrain);
   const laneBlocked = (k: number) =>
     blocked.has(k) ||
@@ -1242,7 +1249,7 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
   // A lot is level where something stands on it or it is paved; its lawns and
   // gardens may slope, so the terrace meets the street and its neighbours with
   // a grass bank rather than a wall.
-  const footprints = new Set<number>();
+  const footprints = new TileSet(bounds);
   for (const b of buildings)
     for (let dx = 0; dx < b.footprint; dx++)
       for (let dy = 0; dy < b.footprint; dy++)
@@ -1268,6 +1275,21 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
 }
 
 /** The road tiles connected to the first one (the town's), in their order. */
+/** The four neighbours of a tile, in the order the searches visit them. */
+const NEIGHBOURS = [
+  [1, 0],
+  [-1, 0],
+  [0, 1],
+  [0, -1],
+] as const;
+/** The four diagonal neighbours of a tile. */
+const DIAGONALS = [
+  [1, 1],
+  [1, -1],
+  [-1, 1],
+  [-1, -1],
+] as const;
+
 function mainNetwork<T extends { x: number; y: number }>(tiles: readonly T[]): T[] {
   if (!tiles.length) return [];
   const keys = new Map(tiles.map((t) => [tileKey(t.x, t.y), t]));
@@ -1276,12 +1298,7 @@ function mainNetwork<T extends { x: number; y: number }>(tiles: readonly T[]): T
   const queue = [tiles[0]!];
   for (let i = 0; i < queue.length; i++) {
     const { x, y } = queue[i]!;
-    for (const [dx, dy] of [
-      [1, 0],
-      [-1, 0],
-      [0, 1],
-      [0, -1],
-    ] as const) {
+    for (const [dx, dy] of NEIGHBOURS) {
       const k = tileKey(x + dx, y + dy);
       const n = keys.get(k);
       if (n && !seen.has(k)) {
@@ -1345,12 +1362,7 @@ function thinParallels<T extends { x: number; y: number }>(
   const at = new Map(tiles.map((t) => [tileKey(t.x, t.y), t]));
   const has = (x: number, y: number) => at.has(tileKey(x, y));
   const inSquare = (x: number, y: number) =>
-    [
-      [1, 1],
-      [1, -1],
-      [-1, 1],
-      [-1, -1],
-    ].some(([dx, dy]) => has(x + dx!, y) && has(x, y + dy!) && has(x + dx!, y + dy!));
+    DIAGONALS.some(([dx, dy]) => has(x + dx, y) && has(x, y + dy) && has(x + dx, y + dy));
   // Whether the road tiles beside (x, y) still reach each other within `reach`
   // tiles of it once it is gone: then the network stays in one piece.
   const steps = [
