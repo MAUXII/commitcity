@@ -140,5 +140,34 @@ describe("planLife on a divided avenue", () => {
         expect(f.lane === 1 || f.row === 2).toBe(true);
       }
     expect(forks).toBeGreaterThan(0);
+
+    // Through the widening a car follows its carriageway's drawn centre line
+    // (road-forks.ts), in its lane: never out on the median's grass.
+    const ease = (s: number) => {
+      const t = Math.min(1, Math.max(0, s / 3));
+      return t * t * (3 - 2 * t);
+    };
+    const step = [
+      [1, 0],
+      [0, 1],
+      [-1, 0],
+      [0, -1],
+    ] as const;
+    let passes = 0;
+    for (const r of p.cars)
+      for (const pass of r.forks ?? []) {
+        passes++;
+        const [dx, dy] = step[pass.side]!;
+        const [qx, qy] = step[(pass.side + 1) % 4]!;
+        for (let t = 0; t < 3000; t += 0.5) {
+          const q = poseAt(r, t, 0.9, 0.16);
+          const s = (q.x - pass.x) * dx + (q.y - pass.y) * dy;
+          if (s < 0 || s > 3) continue;
+          const across = (q.x - pass.x) * qx + (q.y - pass.y) * qy;
+          const inside = Math.min(Math.abs(across - ease(s)), Math.abs(across + ease(s)));
+          expect(inside).toBeLessThanOrEqual(0.17);
+        }
+      }
+    expect(passes).toBeGreaterThan(0);
   });
 });

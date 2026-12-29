@@ -45,7 +45,35 @@ export interface Route {
   clock?: number[];
   /** Cars only: how far into a tile the car stops to wait (near the junction, or a car's length back). */
   stop?: number;
+  /** Cars only: where the loop goes through a fork, so the car follows the drawn carriageway's curve. */
+  forks?: ForkPass[];
 }
+
+/**
+ * Four tiles of a route through a fork: up the road's line over its three rows
+ * and across onto a carriageway on the last one (`out`), or the same backwards.
+ * Over them the car follows the carriageway's centre line as the fork's drawings
+ * have it (scripts/import/road-forks.ts), never the tiles' own centres.
+ */
+export interface ForkPass {
+  /** Index of the pass's first tile in the route. */
+  start: number;
+  /** World point on the road's line where the fork starts. */
+  x: number;
+  y: number;
+  /** The side the fork opens toward. */
+  side: Side;
+  /** Which carriageway: +1 a quarter turn on from `side`, -1 the other. */
+  sign: 1 | -1;
+  /** Away from the single road (true) or toward it. */
+  out: boolean;
+}
+
+/** How far a carriageway's centre line is from the road's line, s tiles into a fork (road-forks.ts). */
+const forkOffset = (s: number) => {
+  const t = Math.min(1, Math.max(0, s / FORK_ROWS));
+  return t * t * (3 - 2 * t);
+};
 
 export interface LifePlan {
   cars: Route[];
@@ -108,6 +136,8 @@ interface Network {
   has(k: string): boolean;
   /** Sides one may leave `t` toward, having come in heading `heading` (undefined at a start). */
   exits(t: TilePoint, heading: Side | undefined): Side[];
+  /** The fork piece a tile is, if any. */
+  fork(k: string): { side: Side; row: number; lane: number } | undefined;
 }
 
 /** The first tile on the road's line of the fork a piece belongs to. */
@@ -195,6 +225,7 @@ function roadNetwork(
   const memo = new Map<number, Side[]>();
   return {
     has: (k) => tiles.has(k) && !closed(k),
+    fork: (k) => forks.get(k),
     exits(t, heading) {
       const m = state(t, heading ?? 4);
       const known = memo.get(m);
@@ -344,6 +375,8 @@ export function planLife(roads: readonly RoadTile[], options: PlanOptions): Life
       clock[n] = trip;
       const stop = routes.length % 2 ? STOP_BEHIND : STOP_AT;
       const route: Route = { tiles, phase: 0, look, waits, clock, stop };
+      const passes = forkPasses(tiles, net);
+      if (passes.length) route.forks = passes;
       const { at, head } = trace(route);
       const half = trip * 2;
       // Half steps from the start of the trip to try, spread round it.
@@ -384,6 +417,54 @@ export function planLife(roads: readonly RoadTile[], options: PlanOptions): Life
 }
 
 /** A closed loop from `start`: a random drive, then the shortest way back. */
+/** Where a loop goes through a fork's widening (see ForkPass). */
+function forkPasses(tiles: readonly TilePoint[], net: Network): ForkPass[] {
+  const n = tiles.length;
+  const piece = (i: number) => {
+    const t = tiles[((i % n) + n) % n]!;
+    return net.fork(key(t.x, t.y));
+  };
+  const passes: ForkPass[] = [];
+  if (n < 4) return passes;
+  for (let i = 0; i < n; i++) {
+    const a = [0, 1, 2, 3].map((j) => piece(i + j));
+    if (a.some((p) => !p)) continue;
+    const [p0, p1, p2, p3] = a as { side: Side; row: number; lane: number }[];
+    if (![p1!, p2!, p3!].every((p) => p.side === p0!.side)) continue;
+    const line = (p: { row: number; lane: number }, row: number) => p.lane === 1 && p.row === row;
+    const last = FORK_ROWS - 1;
+    let out: boolean;
+    let road: TilePoint;
+    let lane: number;
+    if (line(p0!, 0) && line(p1!, 1) && line(p2!, last) && p3!.row === last && p3!.lane !== 1) {
+      out = true;
+      road = tiles[i]!;
+      lane = p3!.lane;
+    } else if (
+      p0!.row === last &&
+      p0!.lane !== 1 &&
+      line(p1!, last) &&
+      line(p2!, 1) &&
+      line(p3!, 0)
+    ) {
+      out = false;
+      road = tiles[(i + 3) % n]!;
+      lane = p0!.lane;
+    } else continue;
+    const side = p0!.side;
+    const d = STEP[side]!;
+    passes.push({
+      start: i,
+      x: road.x + 0.5 - d.x * 0.5,
+      y: road.y + 0.5 - d.y * 0.5,
+      side,
+      sign: lane === 2 ? 1 : -1,
+      out,
+    });
+  }
+  return passes;
+}
+
 function loop(start: TilePoint, net: Network, random: ReturnType<typeof createRandom>) {
   const first = net.exits(start, undefined);
   if (first.length === 0) return [start];
@@ -562,5 +643,21 @@ export function poseAt(route: Route, t: number, speed: number, lane: number): Ag
       heading = hout;
     }
   }
+  if (route.forks)
+    for (const pass of route.forks) {
+      const into = (i - pass.start + n) % n;
+      if (into > 3) continue;
+      // Along the pass (four tiles of route) onto the fork's three rows.
+      const along = ((into + f) * FORK_ROWS) / 4;
+      const fs = pass.out ? along : FORK_ROWS - along;
+      const d = STEP[pass.side]!;
+      const q = STEP[(pass.side + 1) % 4]!;
+      const c = pass.sign * forkOffset(fs);
+      heading = (pass.out ? pass.side : (pass.side + 2) % 4) as Side;
+      const r = right(heading);
+      x = pass.x + d.x * fs + q.x * c + r.x * lane;
+      y = pass.y + d.y * fs + q.y * c + r.y * lane;
+      break;
+    }
   return { x, y, heading, tile: at };
 }
