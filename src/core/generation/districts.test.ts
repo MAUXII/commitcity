@@ -6,6 +6,7 @@ import {
   industryAxis,
   landUseOf,
   levelCap,
+  lookalikeOf,
   modelName,
   styleMisfit,
   styleOf,
@@ -176,5 +177,28 @@ describe("neighbourhoods", () => {
     for (let roll = 0; roll < 10; roll++)
       for (const family of ["brick", "civic", "modern", "residential"] as const)
         expect(districtLook({ ...traits, family }, "works", 3, roll).family).toBe("industrial");
+  });
+
+  it("gives each 1 × 1 house shape its own style and look-alike family (06.0)", () => {
+    const style = (id: string) =>
+      styleOf({ id, family: id.split("-")[0] as "residential" | "brick" | "industrial" });
+    expect(style("residential-hdcrossgablea-l1")).toBe("house");
+    expect(style("residential-hdcapecottageb-l2")).toBe("cottage");
+    expect(style("residential-hdshedhousec-l1")).toBe("modernhouse");
+    expect(style("brick-hdpuba-l1")).toBe("shop");
+    expect(style("brick-hdgableterracea-l2")).toBe("terrace");
+    expect(style("industrial-hdstoreshedb-l1")).toBe("works");
+    // Colour variants of one shape are one family; different shapes are not.
+    expect(lookalikeOf("residential-hdcrossgablea-l1")).toBe(
+      lookalikeOf("residential-hdcrossgablec-l2"),
+    );
+    expect(lookalikeOf("residential-hdcrossgablea-l1")).not.toBe(
+      lookalikeOf("residential-hdgablehousea-l1"),
+    );
+    expect(lookalikeOf("industrial-hdworkshopa-l1")).not.toBe(
+      lookalikeOf("industrial-hdworkshopb-l1"),
+    );
+    expect(lookalikeOf("brick-hdshophousea-l1")).toBe(lookalikeOf("brick-hdshophouseb-l1"));
+    expect(lookalikeOf("brick-hdshophoused-l1")).not.toBe(lookalikeOf("brick-hdshophousea-l1"));
   });
 });

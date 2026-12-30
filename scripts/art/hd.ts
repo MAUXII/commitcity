@@ -307,6 +307,63 @@ export function hhip(
   return { kind: "convex", planes };
 }
 
+/**
+ * A gable roof whose ridge runs along `axis` at fraction `t` across the span
+ * (0.5 is `hgable`; 0 or 1 is a mono-pitch shed roof, high along that edge).
+ */
+export function hgableAt(
+  u0: number,
+  v0: number,
+  u1: number,
+  v1: number,
+  z0: number,
+  rise: number,
+  axis: "u" | "v",
+  t: number,
+): HdSolid {
+  const planes = [
+    ...(hbox(u0, v0, z0, u1, v1, z0 + rise) as { planes: { n: Vec; d: number }[] }).planes,
+  ];
+  const [a0, a1] = axis === "u" ? [v0, v1] : [u0, u1];
+  const ridge = a0 + (a1 - a0) * t;
+  const at = (r: number): Vec => (axis === "u" ? [u0, r, z0 + rise] : [r, v0, z0 + rise]);
+  const n = (k: number): Vec => (axis === "u" ? [0, k, 1] : [k, 0, 1]);
+  if (ridge - a0 > 1e-6) planes.push(plane(n(-rise / (ridge - a0)), at(ridge)));
+  if (a1 - ridge > 1e-6) planes.push(plane(n(rise / (a1 - ridge)), at(ridge)));
+  return { kind: "convex", planes };
+}
+
+/**
+ * The two pieces of a gambrel (barn) roof over the box: steep lower slopes up
+ * to `knee`, then a shallow gable rising `rise` more. The ridge runs along `axis`.
+ */
+export function hgambrel(
+  u0: number,
+  v0: number,
+  u1: number,
+  v1: number,
+  z0: number,
+  knee: number,
+  rise: number,
+  axis: "u" | "v",
+): [HdSolid, HdSolid] {
+  // Lower slopes come in 28% of the half-span over the knee height.
+  const inset = (axis === "u" ? v1 - v0 : u1 - u0) * 0.14;
+  const steep = hgable(u0, v0, u1, v1, z0, knee * (0.5 / 0.14), axis) as {
+    kind: "convex";
+    planes: { n: Vec; d: number }[];
+  };
+  const lower: HdSolid = {
+    kind: "convex",
+    planes: [...steep.planes, { n: [0, 0, 1], d: z0 + knee }],
+  };
+  const upper =
+    axis === "u"
+      ? hgable(u0, v0 + inset, u1, v1 - inset, z0 + knee, rise, axis)
+      : hgable(u0 + inset, v0, u1 - inset, v1, z0 + knee, rise, axis);
+  return [lower, upper];
+}
+
 /** Plane through `at` with normal `n` (normalised), as n·p ≤ d. */
 function plane(n: Vec, at: Vec) {
   const m = norm(n);
