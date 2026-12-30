@@ -29,6 +29,8 @@ import type { LoadedAssets } from "./loadAssets";
 import { buildBackdrop } from "./backdrop";
 import { shading } from "./shading";
 import { SHORE_DENSITY, shorePainter } from "./shores";
+import { SECONDS_PER_HOUR, activityAt, skyAt } from "@/core/life";
+import { CityLife } from "./life";
 import { CityTextures } from "./textures";
 
 export interface CityScene {
@@ -47,6 +49,8 @@ const HOVER_COLOR: Rgb = [255, 255, 255];
 const CHUNK_WIDTH = 512;
 const CHUNK_HEIGHT = 256;
 const SELECTED_COLOR: Rgb = [255, 214, 64];
+/** Moving cars and people are placed again at most this often (ms): about 30 fps. */
+const LIFE_FRAME_MS = 33;
 
 /**
  * Draws a generated city from its render list (ARCHITECTURE.md §7.1) and reports
@@ -61,6 +65,18 @@ export class CityRenderer {
   private shoreTextures: Texture[] = [];
   private hovered: string | null = null;
   private selected: string | null = null;
+  private readonly life = new CityLife();
+  /** Seconds of city life shown; it runs on unless frozen. */
+  private lifeTime = 0;
+  private lifeFrozen = false;
+  private lifeEnabled = true;
+  private sinceLife = 0;
+  /** The hour shown, or null when the day runs by itself with city life. */
+  private hour: number | null = 12;
+  /** Lit windows and lamp heads, drawn untinted among the objects. */
+  /** Night lights in the object layer, each with the strength of night at which it comes on. */
+  private lights = new Map<Container, number>();
+  private skyKey = "";
 
   /** The repository under the mouse changed (null when none). */
   onHoverChange: (repoId: string | null) => void = () => {};
@@ -84,7 +100,86 @@ export class CityRenderer {
       this.drawOverlay();
       this.onHoverChange(repoId);
     };
+    this.stage.onFrame = (deltaMS) => this.stepLife(deltaMS);
     return this.stage.init(parent);
+  }
+
+  /**
+   * Freezes city life at `seconds` (the same street scene every time, for
+   * screenshots), or lets it run on from where it is (null).
+   */
+  setLifeTime(seconds: number | null) {
+    this.lifeFrozen = seconds !== null;
+    if (seconds !== null) this.lifeTime = seconds;
+    this.placeLife();
+  }
+
+  /** Shows or hides the cars and people. */
+  setLifeEnabled(enabled: boolean) {
+    this.lifeEnabled = enabled;
+    this.placeLife();
+  }
+
+  /** Shows the city at an hour of the day (0–24), or lets the day run (null). */
+  setHour(hour: number | null) {
+    this.hour = hour;
+    this.applySky();
+    // Fewer cars and people at night: who is out changes with the hour.
+    this.placeLife();
+  }
+
+  private currentHour() {
+    return this.hour ?? (8 + this.lifeTime / SECONDS_PER_HOUR) % 24;
+  }
+
+  /** Tints the city for the hour and turns its lights up or down. */
+  private applySky() {
+    const hour = this.currentHour();
+    const sky = skyAt(hour);
+    const busy = activityAt(hour);
+    const q = (v: number) => Math.round(v * 255);
+    const key = `${sky.tint.map(q).join(",")}|${Math.round(sky.lights * 50)}|${Math.round(busy.cars * 40)},${Math.round(busy.people * 40)}`;
+    if (key === this.skyKey) return;
+    this.skyKey = key;
+    const hex = (c: readonly number[]) => (q(c[0]!) << 16) | (q(c[1]!) << 8) | q(c[2]!);
+    const tint = hex(sky.tint);
+    // Cars and people are lit by the street lamps, a little brighter than the rest.
+    const lifeTint = hex(sky.tint.map((c) => c + (1 - c) * 0.3 * sky.lights));
+    // The ground keeps closer to neutral than the buildings, so asphalt and
+    // grass don't turn brown or purple at dusk.
+    this.stage.groundLayer.tint = hex(
+      sky.tint.map((c) => c + ((sky.tint[0]! + sky.tint[1]! + sky.tint[2]!) / 3 - c) * 0.35),
+    );
+    this.stage.roadLayer.visible = sky.lights > 0;
+    this.stage.roadLayer.alpha = sky.lights;
+    for (const child of this.stage.objectLayer.children) {
+      const on = this.lights.get(child);
+      if (on !== undefined) {
+        // Windows come on one building after another as the evening falls.
+        child.visible = sky.lights > on;
+        child.alpha = Math.min(1, 0.35 + (sky.lights - on) * 2);
+      } else if (!this.life.isSlot(child)) child.tint = tint;
+    }
+    this.life.setSky(lifeTint, sky.lights, busy);
+    this.stage.requestRender();
+  }
+
+  private stepLife(deltaMS: number) {
+    if (this.lifeFrozen || !this.lifeEnabled || this.life.count === 0) return;
+    this.sinceLife += deltaMS;
+    if (this.sinceLife < LIFE_FRAME_MS) return;
+    // A long pause (a hidden tab) does not make everyone jump far ahead.
+    this.lifeTime += Math.min(this.sinceLife, 250) / 1000;
+    this.sinceLife = 0;
+    this.placeLife();
+  }
+
+  private placeLife() {
+    if (!this.textures) return;
+    if (this.hour === null) this.applySky();
+    this.life.setVisible(this.lifeEnabled);
+    if (this.lifeEnabled) this.life.update(this.lifeTime, this.textures);
+    this.stage.requestRender();
   }
 
   get fps(): number {
@@ -156,6 +251,7 @@ export class CityRenderer {
     const previous = this.scene;
     this.scene = scene;
     // Sprites go first: they reference the textures that may be replaced below.
+    this.life.destroy();
     this.stage.clear();
     for (const texture of this.shoreTextures) texture.destroy(true);
     this.shoreTextures = [];
@@ -398,6 +494,7 @@ export class CityRenderer {
     for (const chunk of chunks.values()) this.stage.groundLayer.addChild(chunk);
     this.stage.groundLayer.addChild(trees);
     this.stage.tileCount = list.ground.length + list.roads.length;
+    const objectSprites: Container[] = [];
     for (const item of list.objects) {
       if (item.cap) {
         // Raised ground drawn again in front of a lower building (renderList.ts).
@@ -412,6 +509,7 @@ export class CityRenderer {
         if (item.cap.walls.length) cap.addChild(drawWalls(item.cap.walls));
         cap.cullable = true;
         this.stage.objectLayer.addChild(cap);
+        objectSprites.push(cap);
         continue;
       }
       const sprite = new Sprite(textures.texture(item.textureKey));
@@ -427,8 +525,24 @@ export class CityRenderer {
       sprite.position.set(origin.x, origin.y);
       sprite.cullable = true;
       this.stage.objectLayer.addChild(sprite);
+      objectSprites.push(sprite);
     }
     this.objects = list.objects;
+    const { bounds } = scene.model;
+    this.life.build(
+      this.stage.objectLayer,
+      scene.model,
+      [...scene.model.roads, ...(scene.surroundings?.roads ?? [])],
+      list,
+      scene.orientation,
+      tile,
+      textures,
+      `${bounds.minX},${bounds.minY},${bounds.maxX},${bounds.maxY}:${scene.model.roads.length}`,
+    );
+    this.addLights(list.objects, objectSprites, textures, tile, list.roads);
+    this.skyKey = "";
+    this.applySky();
+    this.placeLife();
     this.drawOverlay();
 
     const { minX, minY, maxX, maxY } = scene.model.bounds;
@@ -446,6 +560,102 @@ export class CityRenderer {
       this.drawOverlay();
       this.onHoverChange(null);
     }
+  }
+
+  /**
+   * Night lights: each building's lit windows right after it in the draw order
+   * (so what stands in front hides them too), a lamp's head after the lamp, and
+   * the pool of light each lamp throws on the ground, under all the objects.
+   */
+  private addLights(
+    items: readonly RenderItem[],
+    sprites: readonly Container[],
+    textures: CityTextures,
+    tile: TileSize,
+    roads: readonly RenderItem[],
+  ) {
+    this.lights.clear();
+    const after = new Map<Container, [Container, number]>();
+    const pools = new Graphics();
+    items.forEach((item, i) => {
+      const sprite = sprites[i]!;
+      if (item.pickId !== undefined) {
+        // An abandoned building stays dark.
+        if (item.textureKey.includes("abandoned")) return;
+        // Which windows are lit, by building, so neighbours of one design differ.
+        let h = 0;
+        for (const ch of item.pickId) h = (Math.imul(h, 31) + ch.charCodeAt(0)) | 0;
+        h >>>= 0;
+        const texture = textures.lights(item.textureKey, h % 4);
+        if (!texture) return;
+        const light = new Sprite(texture);
+        light.scale.copyFrom((sprite as Sprite).scale);
+        light.position.copyFrom(sprite.position);
+        light.cullable = true;
+        after.set(sprite, [light, 0.05 + ((h >>> 3) % 12) * 0.05]);
+      } else if (item.textureKey.startsWith("decoration/lamp/")) {
+        const mask = textures.mask(item.textureKey);
+        const origin = spriteOrigin(item, mask.width, mask.height);
+        // The lamp's head: the middle of its topmost opaque row.
+        let top = 0;
+        let left = -1;
+        let right = -1;
+        for (; top < mask.height && left < 0; top++)
+          for (let x = 0; x < mask.width; x++)
+            if (mask.opaque[top * mask.width + x]) {
+              if (left < 0) left = x;
+              right = x;
+            }
+        if (left < 0) return;
+        const head = new Graphics()
+          .rect(origin.x + left, origin.y + top, right - left + 1, 2)
+          .fill(0xfff0b0);
+        after.set(sprite, [head, 0.1]);
+        // The lamp's pool, brightest under it and fading in steps.
+        for (let k = 0; k < 4; k++) {
+          const r = 0.5 - k * 0.1;
+          pools
+            .ellipse(item.screenX, item.screenY - tile.height / 2, tile.width * r, tile.height * r)
+            .fill({ color: 0xffd890, alpha: 0.07 });
+        }
+      }
+    });
+    // Street light, a first pass: a pool at each town junction and every third
+    // tile along an avenue, as if from a lamp at the corner.
+    for (const road of roads) {
+      const m = /^road\/(street|avenue|residential)\/(\d+)$/.exec(road.textureKey);
+      if (!m) continue;
+      const mask = Number(m[2]);
+      const ways = (mask & 1) + ((mask >> 1) & 1) + ((mask >> 2) & 1) + ((mask >> 3) & 1);
+      const at = screenToWorld({ x: road.screenX, y: road.screenY }, tile);
+      const along = m[1] === "avenue" && Math.round(at.x + at.y) % 3 === 0;
+      if (ways < 3 && !along) continue;
+      const c = road.corners;
+      const h = c ? (c[0] + c[1] + c[2] + c[3]) / 4 : 0;
+      // From a lamp on the near corner: a soft glow in faint steps, off the
+      // middle of the junction, so it doesn't read as a mark on the road.
+      const y = road.screenY + tile.height * 0.8 - h;
+      for (let k = 0; k < 5; k++) {
+        const r = 0.5 - k * 0.08;
+        pools
+          .ellipse(road.screenX, y, tile.width * r, tile.height * r)
+          .fill({ color: 0xffd890, alpha: 0.035 });
+      }
+    }
+    const layer = this.stage.objectLayer;
+    const order: Container[] = [];
+    for (const child of layer.children) {
+      order.push(child);
+      const light = after.get(child);
+      if (light) {
+        order.push(light[0]);
+        this.lights.set(light[0], light[1]);
+      }
+    }
+    layer.removeChildren();
+    for (const child of order) layer.addChild(child);
+    pools.blendMode = "add";
+    this.stage.roadLayer.addChild(pools);
   }
 
   /** Redraws the hover and selection outlines; the selection wins when both apply. */
@@ -474,6 +684,7 @@ export class CityRenderer {
   }
 
   destroy() {
+    this.life.destroy();
     this.stage.destroy();
     for (const texture of this.shoreTextures) texture.destroy(true);
     this.textures?.destroy();

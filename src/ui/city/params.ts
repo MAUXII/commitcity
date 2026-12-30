@@ -17,7 +17,18 @@ export interface CityParams {
   repos?: number | null;
   /** Dev only: the tile to center the camera on ("x,y"). */
   at?: { x: number; y: number } | null;
+  /** Dev only: city life frozen at this many seconds ("t"). */
+  lifeTime?: number | null;
+  /** Dev only: the hour to show ("time": day, dusk, night, cycle or a number of hours). */
+  hour?: number | "cycle" | null;
 }
+
+const NAMED_HOURS: Record<string, number | "cycle"> = {
+  day: 12,
+  dusk: 19.5,
+  night: 23,
+  cycle: "cycle",
+};
 
 /** Reads the initial settings from the query string, so screenshots are reproducible. */
 export function parseCityParams(query: Record<string, string | string[] | undefined>): CityParams {
@@ -30,6 +41,9 @@ export function parseCityParams(query: Record<string, string | string[] | undefi
   const zoom = Number(get("zoom"));
   const repos = Number(get("repos"));
   const at = (get("at") ?? "").split(",").map(Number);
+  const t = Number(get("t"));
+  const time = get("time") ?? "";
+  const hours = Number(time);
   return {
     fixture: FIXTURES.includes(fixture as FixtureName) ? (fixture as FixtureName) : "medium",
     orientation: (ORIENTATIONS.includes(o as Orientation) ? o : 0) as Orientation,
@@ -38,6 +52,10 @@ export function parseCityParams(query: Record<string, string | string[] | undefi
     owner: get("owner") || null,
     repos: Number.isInteger(repos) && repos > 0 && repos <= 2000 ? repos : null,
     at: at.length === 2 && at.every(Number.isInteger) ? { x: at[0]!, y: at[1]! } : null,
+    lifeTime: get("t") !== undefined && Number.isFinite(t) && t >= 0 ? t : null,
+    hour:
+      NAMED_HOURS[time] ??
+      (time !== "" && Number.isFinite(hours) ? ((hours % 24) + 24) % 24 : null),
   };
 }
 

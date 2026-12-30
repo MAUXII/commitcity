@@ -1,5 +1,5 @@
 import { Rectangle, Texture } from "pixi.js";
-import { frameKey, resolveView } from "@/core/assets";
+import { findPanes, frameKey, resolveView } from "@/core/assets";
 import { type HitMask, parseBuildingKey } from "@/core/view";
 import type { LoadedAssets } from "./loadAssets";
 
@@ -10,6 +10,7 @@ export class AtlasTextures {
   private readonly textures = new Map<string, Texture>();
   private readonly masks = new Map<string, HitMask>();
   private readonly patterns = new Map<string, { texture: Texture; density: number }>();
+  private readonly lit = new Map<string, Texture | null>();
 
   constructor(private readonly assets: LoadedAssets) {
     this.manifests = new Map(assets.packed.buildings.map((m) => [m.id, m]));
@@ -126,6 +127,53 @@ export class AtlasTextures {
   }
 
   /**
+   * The lit windows of a building at night: a texture the size of its sprite
+   * with only the panes that have a light on, in warm lamplight or a cooler
+   * white. `pattern` (0–3) picks which panes, so a street of one design is not
+   * lit alike; higher patterns light more of them. Null when it has no windows.
+   */
+  lights(textureKey: string, pattern: number): Texture | null {
+    const frame = this.frame(textureKey);
+    const atlas = frame && this.assets.atlases[frame.page ?? 0];
+    if (!frame || !atlas) return null;
+    const cacheKey = `${frame.key}|${pattern}`;
+    const hit = this.lit.get(cacheKey);
+    if (hit !== undefined) return hit;
+    const { x, y, width, height } = frame;
+    const pixels = new ImageData(width, height);
+    for (let row = 0; row < height; row++)
+      pixels.data.set(
+        atlas.data.subarray(
+          ((y + row) * atlas.width + x) * 4,
+          ((y + row) * atlas.width + x + width) * 4,
+        ),
+        row * width * 4,
+      );
+    const panes = findPanes(pixels);
+    let made: Texture | null = null;
+    if (panes.length) {
+      const out = new ImageData(width, height);
+      const share = [40, 55, 70, 85][pattern] ?? 55;
+      panes.forEach((pane, i) => {
+        const roll = (Math.imul(i + 1, 2654435761) + Math.imul(pattern + 7, 40503)) >>> 0;
+        if (roll % 100 >= share) return;
+        // Most rooms in lamplight, some in a cooler white, a few dim.
+        const tone = (roll >>> 8) % 10;
+        const color = tone < 6 ? [255, 210, 120] : tone < 8 ? [236, 232, 206] : [214, 160, 92];
+        for (const p of pane) out.data.set([color[0]!, color[1]!, color[2]!, 255], p * 4);
+      });
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      canvas.getContext("2d")!.putImageData(out, 0, 0);
+      made = Texture.from(canvas);
+      made.source.scaleMode = "nearest";
+    }
+    this.lit.set(cacheKey, made);
+    return made;
+  }
+
+  /**
    * High-detail pages are sampled smoothly when zoomed out below one screen pixel
    * per sprite pixel, so their fine detail averages instead of flickering.
    */
@@ -141,6 +189,8 @@ export class AtlasTextures {
   }
 
   destroy() {
+    for (const texture of this.lit.values()) texture?.destroy(true);
+    this.lit.clear();
     for (const texture of this.textures.values()) texture.destroy();
     this.textures.clear();
     for (const { texture } of this.patterns.values()) texture.destroy(true);

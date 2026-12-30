@@ -34,6 +34,11 @@ export class CityTextures {
     return this.atlas?.pattern(textureKey);
   }
 
+  /** A building's lit windows at night (see AtlasTextures.lights), or null. */
+  lights(textureKey: string, pattern: number): Texture | null {
+    return this.atlas?.lights(textureKey, pattern) ?? null;
+  }
+
   /** Tells high-detail art the current screen pixels per world pixel. */
   setZoom(zoom: number) {
     this.atlas?.setScreenPixelsPerWorldPixel(zoom);

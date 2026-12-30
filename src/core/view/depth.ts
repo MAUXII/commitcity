@@ -118,3 +118,51 @@ function smallestRemaining(done: boolean[], compare: (a: number, b: number) => n
   }
   return best;
 }
+
+/** Where something moving on one tile goes among the sorted objects. */
+export interface DepthSlot {
+  /** How many objects are drawn before it. */
+  index: number;
+  /** Objects in front of the tile that come before `index` anyway (should be 0). */
+  conflicts: number;
+}
+
+/**
+ * For things that move among the objects (cars, people): given the sorted
+ * objects' footprints (view space; undefined for items with none), returns a
+ * lookup from a view tile to the place in that order where something standing
+ * on the tile is drawn: after every object behind the tile, before every object
+ * in front of it. Objects on the tile itself (a bridge's parapet) come after it.
+ */
+export function depthSlots(
+  footprints: readonly (Footprint | undefined)[],
+): (x: number, y: number) => DepthSlot {
+  // Objects by the unit columns of screen width they cover (half-tile units).
+  const columns = new Map<number, number[]>();
+  footprints.forEach((f, i) => {
+    if (!f) return;
+    for (let k = f.x - f.y - f.size; k < f.x - f.y + f.size; k++) {
+      let list = columns.get(k);
+      if (!list) columns.set(k, (list = []));
+      list.push(i);
+    }
+  });
+  const cache = new Map<string, DepthSlot>();
+  return (x, y) => {
+    const k = `${x},${y}`;
+    const hit = cache.get(k);
+    if (hit) return hit;
+    const t: Footprint = { x, y, size: 1 };
+    let behind = -1;
+    const front: number[] = [];
+    for (const c of [x - y - 1, x - y])
+      for (const i of columns.get(c) ?? []) {
+        const f = footprints[i]!;
+        if (isBehind(f, t)) behind = Math.max(behind, i);
+        else if (isBehind(t, f)) front.push(i);
+      }
+    const slot = { index: behind + 1, conflicts: front.filter((i) => i <= behind).length };
+    cache.set(k, slot);
+    return slot;
+  };
+}
