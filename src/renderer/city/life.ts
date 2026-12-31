@@ -13,17 +13,19 @@ import {
 } from "@/core/view";
 import type { CityTextures } from "./textures";
 
-/** Drawings per kind of agent (scripts/art/terrain.ts). */
-const CAR_LOOKS = 8;
-const WALKER_LOOKS = 6;
+/** Drawings per kind of agent (scripts/import/citycars.ts, scripts/art/walkers.ts). */
+const CAR_LOOKS = 16;
+const WALKER_LOOKS = 10;
+/** Frames of a walker's step: contact, passing, the other contact, passing. */
+const WALKER_FRAMES = 4;
 /** Tiles a second: a car a little under one, a walker at a stroll. */
 const CAR_SPEED = 0.9;
 const WALKER_SPEED = 0.3;
 /** Distance right of the road's centre line, in tiles: a car's lane, a pavement. */
 const CAR_LANE = 0.16;
 const WALKER_LANE = 0.41;
-/** Steps a second of a walker's two-frame walk (ART_DIRECTION.md §11: 4–8 fps). */
-const STEP_RATE = 4;
+/** Frames a second of a walker's step (ART_DIRECTION.md §11: 4–8 fps). */
+const STEP_RATE = 6;
 /** World pixels from the top of a walker's sprite to the ground under its feet. */
 const WALKER_FEET = 8;
 /** Tiles from a car's centre to its nose (and tail), and from its middle to each lamp. */
@@ -277,7 +279,7 @@ export class CityLife {
       const look = agent.route.look;
       const key = car
         ? `decoration/car/${look * 4 + heading}`
-        : `decoration/walker/${(look * 4 + heading) * 2 + (Math.floor(t * STEP_RATE + look) % 2)}`;
+        : `decoration/walker/${(look * 4 + heading) * WALKER_FRAMES + (Math.floor(t * STEP_RATE + look) % WALKER_FRAMES)}`;
       const texture = textures.texture(key);
       if (sprite.texture !== texture) sprite.texture = texture;
       const density = textures.density(key);

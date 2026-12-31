@@ -51,10 +51,11 @@ export const DECORATION_VARIANTS: Readonly<Record<string, number>> = {
   "yard-fence": 4,
   // Front steps up a terrace wall: four looks against each side (04.5).
   "front-steps": 16,
-  // City life (not placed by the generator): a car toward each side in eight
-  // looks, a walker toward each side in six looks and two frames of a step.
-  car: 32,
-  walker: 48,
+  // City life (not placed by the generator): a car toward each side in sixteen
+  // looks (pak128 city cars, 06.2), a walker toward each side in ten looks and
+  // four frames of a step.
+  car: 64,
+  walker: 160,
 };
 export const ROAD_SHAPE_COUNT = 16;
 /**
