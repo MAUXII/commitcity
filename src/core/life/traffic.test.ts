@@ -4,7 +4,18 @@ import { PLACEHOLDER_CATALOG } from "@/core/assets";
 import { generateCity } from "@/core/generation/city";
 import { parseCityInput } from "@/core/model";
 import { buildRenderList, depthSlots, TILE_32 } from "@/core/view";
-import { CAR_ROADS, TRAFFIC_PERIOD, WALK_ROADS, octantOf, planLife, poseAt } from "./traffic";
+import {
+  CAR_LANE,
+  CAR_ROADS,
+  CAR_SPEED,
+  TRAFFIC_PERIOD,
+  WALKER_LANE,
+  WALKER_SPEED,
+  WALK_ROADS,
+  octantOf,
+  planLife,
+  poseAt,
+} from "./traffic";
 
 const model = generateCity(parseCityInput(medium), PLACEHOLDER_CATALOG);
 const options = { seed: "medium", bounds: model.bounds, carLooks: 8, walkerLooks: 6 };
@@ -116,6 +127,72 @@ describe("poseAt", () => {
     }
     // East, then round to the left (north is −y) and back west: 0, 7, 6, 5, 4.
     expect(facings).toEqual([0, 7, 6, 5, 4]);
+  });
+});
+
+describe("people crossing the road (06.4)", () => {
+  it("never puts anyone in front of or under a moving car", () => {
+    let near = 0;
+    let crossings = 0;
+    for (let t = 0; t < 400; t += 0.25) {
+      const cars = plan.cars.map((r) => poseAt(r, t, CAR_SPEED, CAR_LANE));
+      for (const w of plan.walkers) {
+        const p = poseAt(w, t, WALKER_SPEED, WALKER_LANE);
+        const lx = p.x - p.tile.x - 0.5;
+        const ly = p.y - p.tile.y - 0.5;
+        if (
+          Math.max(Math.abs(lx), Math.abs(ly)) < 0.45 &&
+          Math.min(Math.abs(lx), Math.abs(ly)) < 0.3
+        )
+          crossings++;
+        for (const c of cars) {
+          const ex = p.x - c.x;
+          const ey = p.y - c.y;
+          // A car's body (06.2 sizes) and a person's width.
+          if (Math.abs(ex * c.dx + ey * c.dy) < 0.33 && Math.abs(ey * c.dx - ex * c.dy) < 0.18)
+            near++;
+        }
+      }
+    }
+    expect(crossings).toBeGreaterThan(0);
+    expect(near).toBe(0);
+  });
+
+  it("walks round a junction's far corner square to the roads, not across it on the slant", () => {
+    // East into tile (0, 0), then north (−y) out of it: a left turn on foot.
+    const route = {
+      tiles: [
+        { x: -1, y: 0 },
+        { x: 0, y: 0 },
+        { x: 0, y: -1 },
+      ],
+      phase: 0,
+      look: 0,
+      foot: true,
+    };
+    const headings = new Set<number>();
+    for (let t = 1.01; t < 1 + 1 + 2 * WALKER_LANE - 0.01; t += 0.01) {
+      const p = poseAt(route, t, 1, WALKER_LANE);
+      if (p.tile.x !== 0 || p.tile.y !== 0) continue;
+      // Always on one of the two lines along the pavements' edges.
+      const onFirst = Math.abs(p.y - (0.5 + WALKER_LANE)) < 1e-6;
+      const onSecond = Math.abs(p.x - (0.5 + WALKER_LANE)) < 1e-6;
+      expect(onFirst || onSecond).toBe(true);
+      headings.add(p.heading);
+    }
+    expect([...headings].sort()).toEqual([0, 3]);
+  });
+
+  it("keeps the walkers on the traffic's period", () => {
+    for (const route of plan.walkers) {
+      if (!route.clock) continue;
+      const n = route.tiles.length;
+      expect(((TRAFFIC_PERIOD * WALKER_SPEED) / CAR_SPEED) % route.clock[n]!).toBeCloseTo(0, 6);
+      const a = poseAt(route, 50, WALKER_SPEED, WALKER_LANE);
+      const b = poseAt(route, 50 + TRAFFIC_PERIOD / CAR_SPEED, WALKER_SPEED, WALKER_LANE);
+      expect(b.x).toBeCloseTo(a.x, 3);
+      expect(b.y).toBeCloseTo(a.y, 3);
+    }
   });
 });
 
