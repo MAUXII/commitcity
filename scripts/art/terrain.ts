@@ -1,5 +1,7 @@
 // Ground, road and vegetation art (ART_DIRECTION.md §10). Run: pnpm art
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { readPng } from "../import/image";
 import {
   DECORATION_VARIANT_COUNT,
   GROUND_VARIANT_COUNT,
@@ -612,6 +614,8 @@ function patio(variant: number): Canvas {
  * along v); k = 0 empty, 1 to 6 a car (three shapes, six colours). Flat, so it never hides the
  * house beside it.
  */
+/** City car looks parked on driveways: everyday saloons, hatchbacks, an estate and an SUV. */
+const DRIVEWAY_CARS = [2, 3, 0, 10, 8, 6] as const;
 function driveway(variant: number): Canvas {
   const axis = variant % 2;
   const style = Math.floor(variant / 2);
@@ -634,45 +638,30 @@ function driveway(variant: number): Canvas {
     { solid: box(0, 4, 0, 16, 4.4, 0.5), paint: () => [150, 146, 136], noShadow: true },
     { solid: box(0, 11.6, 0, 16, 12, 0.5), paint: () => [150, 146, 136], noShadow: true },
   ];
-  if (style > 0) {
-    // Six cars: a colour and one of three shapes (saloon, estate, small hatch).
-    const CARS: readonly { body: Rgb; shape: "saloon" | "estate" | "hatch" }[] = [
-      { body: [160, 56, 48], shape: "saloon" },
-      { body: [58, 90, 146], shape: "hatch" },
-      { body: [178, 182, 186], shape: "estate" },
-      { body: [226, 224, 218], shape: "saloon" },
-      { body: [64, 66, 72], shape: "hatch" },
-      { body: [52, 92, 64], shape: "estate" },
-    ];
-    const { body, shape } = CARS[(style - 1) % CARS.length]!;
-    const dark: Rgb = [34, 34, 38];
-    const glass: Rgb = [96, 124, 146];
-    const trim: Rgb = scale(body, 0.72);
-    // Nose toward the street (+a); length and cabin by shape.
-    const [rear, nose] =
-      shape === "hatch" ? [5, 11.6] : shape === "estate" ? [3.4, 12.6] : [3.6, 12.4];
-    const [cab0, cab1] =
-      shape === "hatch" ? [5.4, 9.8] : shape === "estate" ? [3.8, 10.2] : [5.4, 10.2];
-    parts.push(
-      // Shade under the car where it meets the slabs.
-      {
-        solid: box(rear + 0.4, 5.9, 0.3, nose - 0.4, 10.1, 0.7),
-        paint: () => dark,
-        noShadow: true,
-      },
-      { solid: box(rear, 5.6, 0.7, nose, 10.4, 2.5), paint: () => body },
-      { solid: box(rear, 5.55, 1.4, nose, 10.45, 1.7), paint: () => trim },
-      { solid: box(cab0, 6, 2.5, cab1, 10, 4.1), paint: () => glass },
-      { solid: box(cab0 + 0.3, 6.2, 4.1, cab1 - 0.3, 9.8, 4.5), paint: () => body },
-      // Pillars between the windows.
-      { solid: box(cab1 - 0.5, 5.95, 2.5, cab1, 10.05, 4.1), paint: () => body },
-      { solid: box(cab0, 5.95, 2.5, cab0 + 0.4, 10.05, 4.1), paint: () => body },
-    );
-    for (const a0 of [rear + 0.9, nose - 2.5])
-      for (const b0 of [5.25, 10.35])
-        parts.push({ solid: box(a0, b0, 0.3, a0 + 1.6, b0 + 0.4, 1.7), paint: () => dark });
-  }
-  return trimmed(renderHd(parts, { tiles: 1, density: D, samples: 2, height: 8 }));
+  const slabs = trimmed(renderHd(parts, { tiles: 1, density: D, samples: 2, height: 8 }));
+  if (style === 0) return slabs;
+  // A parked car from the city cars (pnpm import-assets writes them first), its
+  // nose toward the street (+a), standing on the slabs' middle.
+  const car = readPng(
+    readFileSync(
+      join(
+        root,
+        "vegetation",
+        "car",
+        `variant-${DRIVEWAY_CARS[(style - 1) % DRIVEWAY_CARS.length]! * 4 + axis}.png`,
+      ),
+    ),
+  );
+  const out = new Canvas(64, Math.max(slabs.height, car.height));
+  out.data.set(slabs.data, (out.height - slabs.height) * 64 * 4);
+  const top = out.height - car.height;
+  for (let y = 0; y < car.height; y++)
+    for (let x = 0; x < 64; x++) {
+      const i = (y * 64 + x) * 4;
+      if (car.data[i + 3] === 0) continue;
+      out.data.set(car.data.subarray(i, i + 4), ((top + y) * 64 + x) * 4);
+    }
+  return out;
 }
 
 /**
@@ -1256,9 +1245,22 @@ for (const kind of [
 {
   const files: Record<string, Canvas> = {};
   for (let v = 0; v < 14; v++) files[`variant-${v}.png`] = driveway(v);
+  // The parked cars are third-party art (pak128 city cars): the folder carries
+  // their licence and source, with our slabs' authors beside theirs.
+  const cars = JSON.parse(
+    readFileSync(join(root, "vegetation", "car", "manifest.json"), "utf8"),
+  ) as { authors: string[]; license: string; source: string };
   writeFolder({
     dir: join(root, "vegetation", "driveway"),
-    manifest: { id: "driveway", kind: "vegetation", ...CREDITS, density: D },
+    manifest: {
+      id: "driveway",
+      kind: "vegetation",
+      authors: [...CREDITS.authors, ...cars.authors],
+      license: cars.license,
+      aiAssisted: true,
+      source: cars.source,
+      density: D,
+    },
     files,
   });
 }
