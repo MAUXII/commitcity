@@ -1,5 +1,7 @@
 // Ground, road and vegetation art (ART_DIRECTION.md §10). Run: pnpm art
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { readPng } from "../import/image";
 import {
   DECORATION_VARIANT_COUNT,
   GROUND_VARIANT_COUNT,
@@ -8,6 +10,7 @@ import {
 import { COLORS, CREDITS, Canvas, type Hex, eachDiamondPixel, noise, writeFolder } from "./kit";
 import { type HdPart, hbox, hcyl, hpyramid, hsphere, renderHd } from "./hd";
 import { type Material, box, cylinder, dome, render } from "./solids";
+import { WALKER_FRAMES, WALKER_LOOKS, walker } from "./walkers";
 
 const W = 32;
 const H = 16;
@@ -611,6 +614,8 @@ function patio(variant: number): Canvas {
  * along v); k = 0 empty, 1 to 6 a car (three shapes, six colours). Flat, so it never hides the
  * house beside it.
  */
+/** City car looks parked on driveways: everyday saloons, hatchbacks, an estate and an SUV. */
+const DRIVEWAY_CARS = [2, 3, 0, 10, 8, 6] as const;
 function driveway(variant: number): Canvas {
   const axis = variant % 2;
   const style = Math.floor(variant / 2);
@@ -633,45 +638,30 @@ function driveway(variant: number): Canvas {
     { solid: box(0, 4, 0, 16, 4.4, 0.5), paint: () => [150, 146, 136], noShadow: true },
     { solid: box(0, 11.6, 0, 16, 12, 0.5), paint: () => [150, 146, 136], noShadow: true },
   ];
-  if (style > 0) {
-    // Six cars: a colour and one of three shapes (saloon, estate, small hatch).
-    const CARS: readonly { body: Rgb; shape: "saloon" | "estate" | "hatch" }[] = [
-      { body: [160, 56, 48], shape: "saloon" },
-      { body: [58, 90, 146], shape: "hatch" },
-      { body: [178, 182, 186], shape: "estate" },
-      { body: [226, 224, 218], shape: "saloon" },
-      { body: [64, 66, 72], shape: "hatch" },
-      { body: [52, 92, 64], shape: "estate" },
-    ];
-    const { body, shape } = CARS[(style - 1) % CARS.length]!;
-    const dark: Rgb = [34, 34, 38];
-    const glass: Rgb = [96, 124, 146];
-    const trim: Rgb = scale(body, 0.72);
-    // Nose toward the street (+a); length and cabin by shape.
-    const [rear, nose] =
-      shape === "hatch" ? [5, 11.6] : shape === "estate" ? [3.4, 12.6] : [3.6, 12.4];
-    const [cab0, cab1] =
-      shape === "hatch" ? [5.4, 9.8] : shape === "estate" ? [3.8, 10.2] : [5.4, 10.2];
-    parts.push(
-      // Shade under the car where it meets the slabs.
-      {
-        solid: box(rear + 0.4, 5.9, 0.3, nose - 0.4, 10.1, 0.7),
-        paint: () => dark,
-        noShadow: true,
-      },
-      { solid: box(rear, 5.6, 0.7, nose, 10.4, 2.5), paint: () => body },
-      { solid: box(rear, 5.55, 1.4, nose, 10.45, 1.7), paint: () => trim },
-      { solid: box(cab0, 6, 2.5, cab1, 10, 4.1), paint: () => glass },
-      { solid: box(cab0 + 0.3, 6.2, 4.1, cab1 - 0.3, 9.8, 4.5), paint: () => body },
-      // Pillars between the windows.
-      { solid: box(cab1 - 0.5, 5.95, 2.5, cab1, 10.05, 4.1), paint: () => body },
-      { solid: box(cab0, 5.95, 2.5, cab0 + 0.4, 10.05, 4.1), paint: () => body },
-    );
-    for (const a0 of [rear + 0.9, nose - 2.5])
-      for (const b0 of [5.25, 10.35])
-        parts.push({ solid: box(a0, b0, 0.3, a0 + 1.6, b0 + 0.4, 1.7), paint: () => dark });
-  }
-  return trimmed(renderHd(parts, { tiles: 1, density: D, samples: 2, height: 8 }));
+  const slabs = trimmed(renderHd(parts, { tiles: 1, density: D, samples: 2, height: 8 }));
+  if (style === 0) return slabs;
+  // A parked car from the city cars (pnpm import-assets writes them first), its
+  // nose toward the street (+a), standing on the slabs' middle.
+  const car = readPng(
+    readFileSync(
+      join(
+        root,
+        "vegetation",
+        "car",
+        `variant-${DRIVEWAY_CARS[(style - 1) % DRIVEWAY_CARS.length]! * 4 + axis}.png`,
+      ),
+    ),
+  );
+  const out = new Canvas(64, Math.max(slabs.height, car.height));
+  out.data.set(slabs.data, (out.height - slabs.height) * 64 * 4);
+  const top = out.height - car.height;
+  for (let y = 0; y < car.height; y++)
+    for (let x = 0; x < 64; x++) {
+      const i = (y * 64 + x) * 4;
+      if (car.data[i + 3] === 0) continue;
+      out.data.set(car.data.subarray(i, i + 4), ((top + y) * 64 + x) * 4);
+    }
+  return out;
 }
 
 /**
@@ -733,164 +723,6 @@ function frontSteps(variant: number): Canvas {
       paint: () => iron,
     });
   return trimmed(renderHd(parts, { tiles: 1, density: D, samples: 2, height: 16 }));
-}
-
-/**
- * A car on the move (city life), in variant 4 × look + heading (as a side: 0
- * +x, 1 +y, 2 −x, 3 −y in view space, its nose that way). Drawn round the
- * tile's centre; the renderer moves it along its lane. Looks: the driveway's
- * six cars, a taxi and a small white van.
- */
-const CAR_LOOKS = 8;
-function movingCar(variant: number): Canvas {
-  const side = variant % 4;
-  const look = Math.floor(variant / 4);
-  // a along the car (rear 0 to nose 16), b across, both round the centre 8.
-  const uv = (a: number, b: number): [number, number] =>
-    side === 0 ? [a, b] : side === 1 ? [16 - b, a] : side === 2 ? [16 - a, 16 - b] : [b, 16 - a];
-  const box = (a0: number, b0: number, z0: number, a1: number, b1: number, z1: number) => {
-    const [u0, v0] = uv(a0, b0);
-    const [u1, v1] = uv(a1, b1);
-    return hbox(Math.min(u0, u1), Math.min(v0, v1), z0, Math.max(u0, u1), Math.max(v0, v1), z1);
-  };
-  const LOOKS: readonly { body: Rgb; shape: "saloon" | "estate" | "hatch" | "van" }[] = [
-    { body: [160, 56, 48], shape: "saloon" },
-    { body: [58, 90, 146], shape: "hatch" },
-    { body: [178, 182, 186], shape: "estate" },
-    { body: [226, 224, 218], shape: "saloon" },
-    { body: [64, 66, 72], shape: "hatch" },
-    { body: [52, 92, 64], shape: "estate" },
-    { body: [222, 178, 48], shape: "saloon" },
-    { body: [214, 214, 208], shape: "van" },
-  ];
-  const { body, shape } = LOOKS[look % LOOKS.length]!;
-  const dark: Rgb = [34, 34, 38];
-  const glass: Rgb = [96, 124, 146];
-  const trim: Rgb = scale(body, 0.72);
-  // Narrower than a parked car, so two pass in a street: 3.6 wide.
-  const b0 = 6.2;
-  const b1 = 9.8;
-  const [rear, nose] = shape === "hatch" ? [5, 11] : shape === "van" ? [4.4, 11.8] : [4.4, 11.6];
-  const [cab0, cab1] =
-    shape === "hatch"
-      ? [5.3, 9.4]
-      : shape === "estate"
-        ? [4.6, 9.8]
-        : shape === "van"
-          ? [4.6, 10.2]
-          : [6, 9.8];
-  const parts: HdPart[] = [
-    // Shade under the car on the asphalt.
-    {
-      solid: box(rear + 0.3, b0 + 0.2, 0, nose - 0.3, b1 + 0.2, 0.5),
-      paint: () => dark,
-      noShadow: true,
-    },
-    { solid: box(rear, b0, 0.5, nose, b1, 2.3), paint: () => body },
-    { solid: box(rear, b0 - 0.05, 1.2, nose, b1 + 0.05, 1.5), paint: () => trim },
-  ];
-  if (shape === "van") {
-    // A tall box body behind a short bonnet.
-    parts.push(
-      { solid: box(rear, b0, 2.3, 10.2, b1, 5.4), paint: () => body },
-      { solid: box(9.4, b0 + 0.2, 2.6, 10.25, b1 - 0.2, 4.4), paint: () => glass },
-    );
-  } else {
-    parts.push(
-      { solid: box(cab0, b0 + 0.3, 2.3, cab1, b1 - 0.3, 3.8), paint: () => glass },
-      { solid: box(cab0 + 0.3, b0 + 0.45, 3.8, cab1 - 0.3, b1 - 0.45, 4.2), paint: () => body },
-      { solid: box(cab1 - 0.5, b0 + 0.25, 2.3, cab1, b1 - 0.25, 3.8), paint: () => body },
-      { solid: box(cab0, b0 + 0.25, 2.3, cab0 + 0.4, b1 - 0.25, 3.8), paint: () => body },
-    );
-    // The taxi's roof sign.
-    if (look === 6)
-      parts.push({ solid: box(7.2, 7.4, 4.2, 8.4, 8.6, 4.9), paint: () => [240, 236, 220] });
-  }
-  // Lamps: pale at the nose, red at the tail.
-  for (const [c0, c1] of [
-    [b0 + 0.2, b0 + 0.9],
-    [b1 - 0.9, b1 - 0.2],
-  ] as const) {
-    parts.push({
-      solid: box(nose - 0.1, c0, 1.6, nose + 0.05, c1, 2.1),
-      paint: () => [236, 230, 196],
-    });
-    parts.push({
-      solid: box(rear - 0.05, c0, 1.6, rear + 0.1, c1, 2.1),
-      paint: () => [186, 46, 40],
-    });
-  }
-  for (const a0 of [rear + 0.8, nose - 2.3])
-    for (const w of [b0 - 0.3, b1 - 0.1])
-      parts.push({ solid: box(a0, w, 0, a0 + 1.5, w + 0.4, 1.4), paint: () => dark });
-  return trimmed(renderHd(parts, { tiles: 1, density: D, samples: 2, height: 8 }));
-}
-
-/**
- * A person walking (city life): variant 2 × (4 × look + heading) + frame, the
- * heading a side in view space as for cars, two frames of a step. Drawn by hand
- * at double detail, 11 pixels tall, the feet 8 world pixels below the top of
- * the canvas; the renderer moves them along the pavement.
- */
-const WALKER_LOOKS = 6;
-function walker(variant: number): Canvas {
-  const frame = variant % 2;
-  const heading = Math.floor(variant / 2) % 4;
-  const look = Math.floor(variant / 8);
-  const LOOKS: readonly { shirt: Hex; legs: Hex; skin: Hex; hair: Hex }[] = [
-    { shirt: "b8443a", legs: "3a3e4c", skin: "e0b48e", hair: "4a3222" },
-    { shirt: "3e6a9e", legs: "5a5044", skin: "c48a62", hair: "2a2220" },
-    { shirt: "e4e0d4", legs: "2e3440", skin: "f0c8a4", hair: "c89a52" },
-    { shirt: "5a8a4e", legs: "3c3a38", skin: "8a5a3c", hair: "1e1a18" },
-    { shirt: "d8a838", legs: "4c5a72", skin: "e0b48e", hair: "6a4a2e" },
-    { shirt: "7a4a7e", legs: "2a2c30", skin: "b07a52", hair: "3a2a22" },
-  ];
-  const { shirt, legs, skin, hair } = LOOKS[look % LOOKS.length]!;
-  const shade = (c: Hex, k: number) => hex(scale(unhex(c), k));
-  // The least canvas a sprite may have; the feet stand on row 16 (8 world
-  // pixels down), where the renderer puts the point on the pavement.
-  const c = new Canvas(W2, H2 + 8);
-  const cx = W2 / 2;
-  const feet = 16;
-  const facing = heading === 0 || heading === 1;
-  // Legs and shoes.
-  const shoe = "2a2624";
-  if (frame === 0) {
-    for (const dx of [-1, 1]) {
-      c.set(cx + dx, feet, shoe);
-      c.set(cx + dx, feet - 1, legs);
-    }
-    c.set(cx, feet - 1, legs);
-  } else {
-    c.set(cx - 1, feet, shoe);
-    c.set(cx, feet, shoe);
-    c.set(cx - 1, feet - 1, legs);
-    c.set(cx, feet - 1, shade(legs, 0.8));
-  }
-  for (const dx of [-1, 0, 1]) {
-    c.set(cx + dx, feet - 2, dx === 1 ? shade(legs, 0.8) : legs);
-    c.set(cx + dx, feet - 3, dx === 1 ? shade(legs, 0.8) : legs);
-  }
-  // Body, lit from the upper left; arms swing with the step.
-  for (let r = 4; r <= 7; r++)
-    for (const dx of [-1, 0, 1])
-      c.set(
-        cx + dx,
-        feet - r,
-        dx === -1 ? shade(shirt, 1.12) : dx === 1 ? shade(shirt, 0.78) : shirt,
-      );
-  const arm = frame === 0 ? 5 : 4;
-  c.set(cx - 2, feet - arm, shade(shirt, 1.0));
-  c.set(cx + 2, feet - (frame === 0 ? 4 : 5), shade(shirt, 0.7));
-  // Head: a face toward the camera, hair from behind.
-  for (let r = 8; r <= 10; r++)
-    for (const dx of [-1, 0, 1]) {
-      const top = r === 10;
-      const lit = dx === 1 ? 0.84 : 1;
-      c.set(cx + dx, feet - r, top || !facing ? shade(hair, lit) : shade(skin, lit));
-    }
-  if (!facing) c.set(cx, feet - 8, shade(skin, 0.9));
-  return c;
 }
 
 /** Concrete of the industrial yards (04.5), for shadows cast on it. */
@@ -1413,9 +1245,22 @@ for (const kind of [
 {
   const files: Record<string, Canvas> = {};
   for (let v = 0; v < 14; v++) files[`variant-${v}.png`] = driveway(v);
+  // The parked cars are third-party art (pak128 city cars): the folder carries
+  // their licence and source, with our slabs' authors beside theirs.
+  const cars = JSON.parse(
+    readFileSync(join(root, "vegetation", "car", "manifest.json"), "utf8"),
+  ) as { authors: string[]; license: string; source: string };
   writeFolder({
     dir: join(root, "vegetation", "driveway"),
-    manifest: { id: "driveway", kind: "vegetation", ...CREDITS, density: D },
+    manifest: {
+      id: "driveway",
+      kind: "vegetation",
+      authors: [...CREDITS.authors, ...cars.authors],
+      license: cars.license,
+      aiAssisted: true,
+      source: cars.source,
+      density: D,
+    },
     files,
   });
 }
@@ -1424,8 +1269,7 @@ for (const [kind, count, draw] of [
   ["lorry", 4 * LORRY_LOOKS, lorry],
   ["yard-fence", 4, meshFence],
   ["front-steps", 16, frontSteps],
-  ["car", 4 * CAR_LOOKS, movingCar],
-  ["walker", 8 * WALKER_LOOKS, walker],
+  ["walker", 4 * WALKER_FRAMES * WALKER_LOOKS, walker],
 ] as const) {
   const files: Record<string, Canvas> = {};
   for (let v = 0; v < count; v++) files[`variant-${v}.png`] = draw(v);

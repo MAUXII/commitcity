@@ -34,6 +34,13 @@ made by fading their colours.
 - Licence: Artistic-2.0 (https://opensource.org/license/artistic-2-0)
 - Assets: `vegetation/farmstead`, `vegetation/farmhouse`
 
+## Simutrans pak128 city cars
+
+- Source: https://github.com/simutrans/pak128
+- Authors: MHz, Patrick, Propermike
+- Licence: Artistic-2.0 (https://opensource.org/license/artistic-2-0)
+- Assets: `vegetation/car`, `vegetation/driveway`
+
 ## Simutrans pak128 bridges
 
 - Source: https://github.com/simutrans/pak128
@@ -46,4 +53,4 @@ made by fading their colours.
 - Source: https://github.com/simutrans/pak128
 - Authors: Fabio Gonella
 - Licence: Artistic-2.0 (https://opensource.org/license/artistic-2-0)
-- Assets: `roads/street`, `roads/residential`, `roads/rural`, `roads/avenue`, `roads/track`
+- Assets: `roads/street`, `roads/residential`, `roads/rural`, `roads/avenue`, `roads/track`, `roads/lane`

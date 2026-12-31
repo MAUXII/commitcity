@@ -115,7 +115,7 @@ export const TRAFFIC_PERIOD = PERIOD;
 /** How far into the tile before a junction a waiting car stops. */
 const STOP_AT = 0.65;
 /** Where every other car waits instead: a car's length further back, so two waiting cars queue. */
-const STOP_BEHIND = 0.15;
+const STOP_BEHIND = 0.05;
 const PHASE_TRIES = 32;
 /** Trip lengths a car may take: the divisors of PERIOD. */
 const TRIPS: readonly number[] = Array.from({ length: PERIOD }, (_, i) => i + 1).filter(

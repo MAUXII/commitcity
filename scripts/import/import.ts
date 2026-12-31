@@ -41,6 +41,7 @@ import {
   squareJunctions,
 } from "./infrastructure";
 import { PAK128 } from "./pak128";
+import { CITY_CARS, PAK128_CARS, carView } from "./citycars";
 import { lotCanvas, lotColour, lotGround, place } from "./lots";
 import { clearSimutransKey, composeObject, parseDat } from "./simutrans";
 import { hash53 } from "../../src/core/random";
@@ -492,6 +493,43 @@ for (const source of SOURCES) {
     authors: [...authors].sort(),
     license: PAK128_FARMS.license,
     ids,
+  });
+}
+
+// City cars (citycars.ts): the four views along the road axes of each car.
+{
+  const out = join(ROOT, "vegetation", "car");
+  rmSync(out, { recursive: true, force: true });
+  mkdirSync(out, { recursive: true });
+  const authors = new Set<string>();
+  CITY_CARS.forEach((name, look) => {
+    const dat = download(`${PAK128_CARS.url}${name}.dat`, "").toString("latin1");
+    const sheet = readPng(download(`${PAK128_CARS.url}${name}.png`, ""));
+    authors.add(/^copyright\s*=\s*(.+?)\s*$/im.exec(dat)?.[1] ?? "Simutrans pak128 team");
+    for (let side = 0; side < 4; side++)
+      writeFileSync(
+        join(out, `variant-${look * 4 + side}.png`),
+        writePng(carView(sheet, dat, side)),
+      );
+  });
+  const manifest = {
+    id: "car",
+    kind: "vegetation",
+    authors: [...authors].sort(),
+    license: PAK128_CARS.license,
+    aiAssisted: false,
+    source: PAK128_CARS.page,
+    density: 2,
+  };
+  writeFileSync(join(out, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
+  console.log("  vegetation/car");
+  imported.push({
+    source: PAK128_CARS.title,
+    page: PAK128_CARS.page,
+    authors: [...authors].sort(),
+    license: PAK128_CARS.license,
+    // terrain.ts (pnpm art) parks these cars on the driveways.
+    ids: ["vegetation/car", "vegetation/driveway"],
   });
 }
 
