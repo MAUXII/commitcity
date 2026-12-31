@@ -15,6 +15,8 @@ import {
   hbox,
   hcyl,
   hgable,
+  hgableAt,
+  hgambrel,
   hhip,
   hpyramid,
   hsphere,
@@ -1603,6 +1605,1150 @@ const flats: Model = {
   },
 };
 
+// More house shapes (06.0, building variety): each one a different silhouette
+// at a glance, not a recolour, so a street of 1 × 1 houses stops repeating.
+// All face the street on their left wall (+v) when drawn unturned.
+
+/** A small porch roof on two posts in front of a door on the +v wall. */
+function porch(u: number, v: number, w: number, depth: number, z: number, roof: RGB, seed: string) {
+  return [
+    {
+      solid: hgable(u - w / 2, v, u + w / 2, v + depth, z, 1.2, "v"),
+      paint: roofPaint(roof, seed),
+    },
+    { solid: hcyl(u - w / 2 + 0.4, v + depth - 0.4, 0.22, 0, z), paint: () => FRAME },
+    { solid: hcyl(u + w / 2 - 0.4, v + depth - 0.4, 0.22, 0, z), paint: () => FRAME },
+  ] satisfies HdPart[];
+}
+
+/** A white picket fence along v from u0 to u1, with a gap for a path. */
+function picketFence(u0: number, u1: number, v: number, gap: [number, number]): HdPart[] {
+  const parts: HdPart[] = [];
+  const white = rgb("ece9e0");
+  for (const [a, b] of [
+    [u0, gap[0]],
+    [gap[1], u1],
+  ] as const) {
+    if (b - a < 0.5) continue;
+    parts.push({ solid: hbox(a, v, 1.1, b, v + 0.25, 1.4), paint: () => white });
+    for (let u = a + 0.2; u < b; u += 1)
+      parts.push({ solid: hbox(u, v, 0, u + 0.35, v + 0.3, 1.8), paint: () => white });
+  }
+  return parts;
+}
+
+/** A low stone garden wall. */
+const stoneWall = (u0: number, v0: number, u1: number, v1: number, seed: string): HdPart => ({
+  solid: hbox(u0, v0, 0, u1, v1, 1.3),
+  paint: (s) => wallColor(WALLS.stone, s, seed),
+});
+
+/** A front-gabled wing on a T-plan house: gable end towards the street. */
+const crossGable: Model = {
+  front: () => 1,
+  name: "crossgable",
+  family: "residential",
+  levels: [1, 2],
+  variants: ["a", "b", "c"],
+  parts: ({ level, seed, variant }) => {
+    const wall = pick(`${seed}w`, [
+      WALLS.white,
+      WALLS.yellowSiding,
+      WALLS.redBrick,
+      WALLS.sage,
+      WALLS.whiteSiding,
+    ]);
+    const roof = pick(`${seed}r`, [ROOFS.slate, ROOFS.brown, ROOFS.terracotta, ROOFS.anthracite]);
+    const storeys = level;
+    const z1 = storeys * STOREY;
+    const flip = variant === "c";
+    const main = { u0: 2.5, v0: 3, u1: 13.5, v1: 9, z0: 0, z1 };
+    const wing = flip
+      ? { u0: 2.5, v0: 9, u1: 7.5, v1: 13.5, z0: 0, z1 }
+      : { u0: 8.5, v0: 9, u1: 13.5, v1: 13.5, z0: 0, z1 };
+    const door = flip ? 10.5 : 5;
+    const win = { width: 2, height: 3.4, sill: 1.8, period: 3.6 };
+    const parts: HdPart[] = [
+      lawnLot(seed),
+      {
+        solid: hbox(main.u0, main.v0, 0, main.u1, main.v1, z1),
+        paint: facade({
+          wall,
+          seed,
+          bounds: main,
+          storeys,
+          storey: STOREY,
+          windows: win,
+          ground: "door",
+          door: { side: "left", at: (door - main.u0) / (main.u1 - main.u0) },
+        }),
+      },
+      {
+        solid: hgable(main.u0 - 0.5, main.v0 - 0.5, main.u1 + 0.5, main.v1 + 0.3, z1, 3.8, "u"),
+        paint: roofPaint(roof, seed, roof === ROOFS.slate ? "slate" : "tiles"),
+      },
+      {
+        solid: hbox(wing.u0, wing.v0, 0, wing.u1, wing.v1, z1),
+        paint: facade({
+          wall,
+          seed: seed + "w",
+          bounds: wing,
+          storeys,
+          storey: STOREY,
+          windows: { ...win, width: 2.4, period: 5 },
+        }),
+      },
+      {
+        solid: hgable(wing.u0 - 0.5, wing.v0 - 1, wing.u1 + 0.5, wing.v1 + 0.6, z1, 3.8, "v"),
+        paint: roofPaint(roof, seed, roof === ROOFS.slate ? "slate" : "tiles"),
+      },
+      ...chimney(flip ? 11 : 3.5, 4.5, z1 + 1.5, 3.5, WALLS.brownBrick, seed),
+      ...porch(door, main.v1, 3, 1.8, 3.8, roof, seed),
+      path(door - 1, main.v1, door + 1, T, seed),
+      hedge(flip ? 9 : 0.3, T - 1.2, flip ? T - 0.3 : 3.8, T - 0.3, 1, seed),
+    ];
+    if (variant === "b") parts.push(bush(flip ? 3 : 13.8, 2.2, 1.4, seed + "b"));
+    // A round window high in the street gable.
+    return parts;
+  },
+};
+
+/** A storey-and-a-half cottage: steep roof, two dormers, shutters, picket fence. */
+const capeCottage: Model = {
+  front: () => 1,
+  name: "capecottage",
+  family: "residential",
+  levels: [1, 2],
+  variants: ["a", "b", "c"],
+  parts: ({ level, seed, variant }) => {
+    const wall = pick(`${seed}w`, [
+      WALLS.whiteSiding,
+      WALLS.blueGrey,
+      WALLS.yellowSiding,
+      WALLS.cream,
+      WALLS.sage,
+    ]);
+    const roof = pick(`${seed}r`, [ROOFS.slate, ROOFS.anthracite, ROOFS.brown, ROOFS.green]);
+    const h = 5.4;
+    const b = { u0: 2.5, v0: 4, u1: 13.5, v1: 11, z0: 0, z1: h };
+    const rise = level === 2 ? 6.8 : 5.6;
+    const shutters = pick(`${seed}s`, [rgb("2f4a3a"), rgb("3a3f5a"), rgb("6a2e2a"), rgb("2f2f33")]);
+    const parts: HdPart[] = [
+      lawnLot(seed),
+      {
+        solid: hbox(b.u0, b.v0, 0, b.u1, b.v1, h),
+        paint: facade({
+          wall,
+          seed,
+          bounds: b,
+          storeys: 1,
+          storey: h,
+          windows: { width: 1.8, height: 2.8, sill: 1.2, period: 3.6, shutters },
+          ground: "door",
+          door: { side: "left", at: 0.5 },
+        }),
+      },
+      {
+        solid: hgable(b.u0 - 0.4, b.v0 - 0.6, b.u1 + 0.4, b.v1 + 0.6, h, rise, "u"),
+        paint: roofPaint(roof, seed, "slate"),
+      },
+      ...chimney(variant === "b" ? 7.3 : b.u1 - 2.4, 6.8, h + 2, rise - 0.5, WALLS.redBrick, seed),
+    ];
+    // Dormers on the street slope.
+    const dormers = level === 2 ? [5, 8, 11] : [5.2, 10.8];
+    for (const du of dormers) {
+      const dv = b.v1 - 1.6;
+      const zb = h + 1.2;
+      parts.push(
+        {
+          solid: hbox(du - 1.1, dv - 1.6, zb, du + 1.1, dv + 0.4, zb + 2.6),
+          paint: (s) =>
+            s.n[1] > 0.9 && Math.abs(s.p[0] - du) < 0.6 && s.p[2] > zb + 0.5 && s.p[2] < zb + 2.1
+              ? glassAt(seed + du, s.p[0] - du + 0.6, s.p[2] - zb, 1.2, 2)
+              : wallColor(WALLS.whiteSiding, s, seed),
+        },
+        {
+          solid: hgable(du - 1.4, dv - 1.6, du + 1.4, dv + 0.7, zb + 2.6, 1.2, "v"),
+          paint: roofPaint(roof, seed, "slate"),
+        },
+      );
+    }
+    parts.push(path(7, b.v1, 9, T, seed));
+    parts.push({
+      solid: hbox(6.8, b.v1, 0, 9.2, b.v1 + 1, 0.6),
+      paint: (s) => wallColor(WALLS.stone, s, seed),
+    });
+    parts.push(...picketFence(0.4, T - 0.4, T - 0.8, [6.8, 9.2]));
+    parts.push(bush(variant === "c" ? 13.5 : 2.5, 2.4, 1.5, seed + "b"));
+    if (variant !== "a")
+      parts.push(bush(4, b.v1 + 1.8, 1, seed + "c"), bush(12, b.v1 + 1.8, 1, seed + "d"));
+    return parts;
+  },
+};
+
+/** A square house with a pyramid roof, a front dormer and a porch across its front. */
+const foursquare: Model = {
+  front: () => 1,
+  name: "foursquare",
+  family: "residential",
+  levels: [1, 2],
+  variants: ["a", "b", "c"],
+  parts: ({ level, seed, variant }) => {
+    const wall = pick(`${seed}w`, [
+      WALLS.yellowSiding,
+      WALLS.whiteSiding,
+      WALLS.blueGrey,
+      WALLS.brownBrick,
+      WALLS.cream,
+    ]);
+    const roof = pick(`${seed}r`, [ROOFS.anthracite, ROOFS.slate, ROOFS.brown, ROOFS.red]);
+    const storeys = level === 2 ? 2 : 1;
+    const z1 = storeys * STOREY + 0.3;
+    const b = { u0: 3, v0: 2.5, u1: 13, v1: 11.5, z0: 0, z1 };
+    const parts: HdPart[] = [
+      lawnLot(seed),
+      {
+        solid: hbox(b.u0, b.v0, 0, b.u1, b.v1, z1),
+        paint: facade({
+          wall,
+          seed,
+          bounds: b,
+          storeys,
+          storey: STOREY,
+          windows: { width: 2.2, height: 3.6, sill: 1.6, period: 4 },
+          ground: "door",
+          door: { side: "left", at: variant === "c" ? 0.3 : 0.5 },
+        }),
+      },
+      {
+        solid: hhip(b.u0 - 0.8, b.v0 - 0.8, b.u1 + 0.8, b.v1 + 0.8, z1, 4.6),
+        paint: roofPaint(roof, seed, "slate"),
+      },
+    ];
+    // Dormer on the street slope.
+    const dz = z1 + 1.2;
+    parts.push(
+      {
+        solid: hbox(6.6, b.v1 - 2.4, dz, 9.4, b.v1 - 0.4, dz + 2.4),
+        paint: (s) =>
+          s.n[1] > 0.9 && Math.abs(s.p[0] - 8) < 0.9 && s.p[2] > dz + 0.5 && s.p[2] < dz + 2
+            ? glassAt(seed + "d", s.p[0] - 7.1, s.p[2] - dz, 1.8, 1.8)
+            : wallColor(wall, s, seed),
+      },
+      {
+        solid: hhip(6.3, b.v1 - 2.6, 9.7, b.v1 + 0, dz + 2.4, 1.1),
+        paint: roofPaint(roof, seed, "slate"),
+      },
+    );
+    // Porch across the front: a deck, posts and a low hip roof.
+    const pz = 4.4;
+    parts.push(
+      { solid: hbox(b.u0, b.v1, 0, b.u1, b.v1 + 2.4, 0.6), paint: flat(rgb("b8b0a0"), seed) },
+      {
+        solid: hhip(b.u0 - 0.4, b.v1 - 0.2, b.u1 + 0.4, b.v1 + 2.8, pz, 1.1),
+        paint: roofPaint(roof, seed),
+      },
+    );
+    for (const u of [b.u0 + 0.3, 6.4, 9.6, b.u1 - 0.3])
+      parts.push({ solid: hcyl(u, b.v1 + 2.1, 0.25, 0.6, pz), paint: () => FRAME });
+    const du = variant === "c" ? 6 : 8;
+    parts.push(path(du - 1, b.v1 + 2.4, du + 1, T, seed));
+    parts.push(
+      hedge(0.3, T - 1.2, du - 1.6, T - 0.3, 0.9, seed),
+      hedge(du + 1.6, T - 1.2, T - 0.3, T - 0.3, 0.9, seed + "h"),
+    );
+    if (variant === "b") parts.push(...tree(14.3, 3, 4.5, 1.8, seed + "t"));
+    return parts;
+  },
+};
+
+/** A Dutch-colonial house: a barn-like gambrel roof with dormers, gable end to the side. */
+const gambrelHouse: Model = {
+  front: () => 1,
+  name: "gambrelhouse",
+  family: "residential",
+  levels: [1, 2],
+  variants: ["a", "b", "c"],
+  parts: ({ level, seed, variant }) => {
+    const wall = pick(`${seed}w`, [
+      WALLS.whiteSiding,
+      WALLS.cream,
+      WALLS.redBrick,
+      WALLS.yellowSiding,
+      WALLS.stone,
+    ]);
+    const roof = pick(`${seed}r`, [ROOFS.slate, ROOFS.brown, ROOFS.green, ROOFS.anthracite]);
+    const h = level === 2 ? STOREY + 0.5 : STOREY - 1;
+    const b = { u0: 2.5, v0: 3.5, u1: 13.5, v1: 11.5, z0: 0, z1: h };
+    const [lower, upper] = hgambrel(
+      b.u0 - 0.4,
+      b.v0 - 0.6,
+      b.u1 + 0.4,
+      b.v1 + 0.6,
+      h,
+      4.6,
+      1.8,
+      "u",
+    );
+    const parts: HdPart[] = [
+      lawnLot(seed),
+      {
+        solid: hbox(b.u0, b.v0, 0, b.u1, b.v1, h),
+        paint: facade({
+          wall,
+          seed,
+          bounds: b,
+          storeys: 1,
+          storey: h,
+          windows: { width: 2, height: 3.2, sill: 1.6, period: 3.8 },
+          ground: "door",
+          door: { side: "left", at: 0.5 },
+        }),
+      },
+      { solid: lower, paint: roofPaint(roof, seed, "slate") },
+      { solid: upper, paint: roofPaint(roof, seed, "slate") },
+      // The gable end: siding up into the barn roof, with a small window.
+      {
+        solid: hbox(b.u1 - 0.1, b.v0 + 0.6, h, b.u1 + 0.1, b.v1 - 0.6, h + 4.4),
+        paint: (s) =>
+          Math.abs(s.p[1] - (b.v0 + b.v1) / 2) < 1 && s.p[2] > h + 1.2 && s.p[2] < h + 3.4
+            ? glassAt(seed + "g", s.p[1] - 6.5, s.p[2] - h - 1.2, 2, 2.2)
+            : wallColor(WALLS.whiteSiding, s, seed),
+      },
+      ...chimney(4, 6.8, h + 3, 4.6, WALLS.redBrick, seed),
+    ];
+    // A long shed dormer on the street slope.
+    const dz = h + 1.6;
+    parts.push(
+      {
+        solid: hbox(4.5, b.v1 - 1.6, dz, 11.5, b.v1 - 0.2, dz + 2.6),
+        paint: (s) =>
+          s.n[1] > 0.9 &&
+          (s.p[0] - 4.5) % 3.5 > 1 &&
+          (s.p[0] - 4.5) % 3.5 < 2.8 &&
+          s.p[2] > dz + 0.5 &&
+          s.p[2] < dz + 2.2
+            ? glassAt(seed + Math.floor(s.p[0] / 3.5), (s.p[0] - 4.5) % 3.5, s.p[2] - dz, 3.5, 2)
+            : wallColor(WALLS.whiteSiding, s, seed),
+      },
+      {
+        solid: hgableAt(4.2, b.v1 - 3.2, 11.8, b.v1 + 0.3, dz + 2.6, 0.8, "u", 0),
+        paint: roofPaint(roof, seed, "slate"),
+      },
+    );
+    parts.push(...porch(8, b.v1, 3.4, 1.6, 3.6, roof, seed));
+    parts.push(path(7, b.v1, 9, T, seed));
+    if (variant !== "c")
+      parts.push(
+        hedge(0.3, T - 1.2, 6.4, T - 0.3, 1.1, seed),
+        hedge(9.6, T - 1.2, T - 0.3, T - 0.3, 1.1, seed + "h"),
+      );
+    else parts.push(...picketFence(0.4, T - 0.4, T - 0.8, [6.8, 9.2]));
+    if (variant === "b") parts.push(bush(14, 2.4, 1.4, seed + "b"));
+    return parts;
+  },
+};
+
+/** A long farmhouse with a veranda along its front and a lower kitchen wing. */
+const farmhouse: Model = {
+  front: () => 1,
+  name: "farmhouse",
+  family: "residential",
+  levels: [1, 2],
+  variants: ["a", "b", "c"],
+  parts: ({ level, seed, variant }) => {
+    const wall = pick(`${seed}w`, [
+      WALLS.whiteSiding,
+      WALLS.cream,
+      WALLS.yellowSiding,
+      WALLS.stone,
+      WALLS.salmon,
+    ]);
+    const roof = pick(`${seed}r`, [ROOFS.red, ROOFS.slate, ROOFS.brown, ROOFS.terracotta]);
+    const storeys = level;
+    const z1 = storeys * STOREY;
+    const b = { u0: 1.5, v0: 3.5, u1: 11.5, v1: 9.5, z0: 0, z1 };
+    const k = { u0: 11.5, v0: 4.5, u1: 14.8, v1: 9.5, z0: 0, z1: STOREY - 1.5 };
+    const parts: HdPart[] = [
+      lawnLot(seed),
+      {
+        solid: hbox(b.u0, b.v0, 0, b.u1, b.v1, z1),
+        paint: facade({
+          wall,
+          seed,
+          bounds: b,
+          storeys,
+          storey: STOREY,
+          windows: { width: 1.8, height: 3.4, sill: 1.6, period: 3.3 },
+          ground: "door",
+          door: { side: "left", at: 0.45 },
+        }),
+      },
+      {
+        solid: hgable(b.u0 - 0.5, b.v0 - 0.5, b.u1 + 0.5, b.v1 + 0.5, z1, 4.2, "u"),
+        paint: roofPaint(roof, seed, "tiles"),
+      },
+      {
+        solid: hbox(k.u0, k.v0, 0, k.u1, k.v1, k.z1),
+        paint: facade({
+          wall,
+          seed: seed + "k",
+          bounds: k,
+          storeys: 1,
+          storey: k.z1,
+          windows: { width: 1.6, height: 2.6, sill: 1.6, period: 3 },
+        }),
+      },
+      // The kitchen wing's lean-to roof falls away from the house.
+      {
+        solid: hgableAt(k.u0, k.v0 - 0.4, k.u1 + 0.5, k.v1 + 0.4, k.z1, 2.4, "v", 0),
+        paint: roofPaint(roof, seed, "tiles"),
+      },
+      ...chimney(b.u0 + 1, 6, z1 + 1.8, 3.5, WALLS.stone, seed),
+      ...chimney(b.u1 - 2.4, 6, z1 + 1.8, 3.5, WALLS.stone, seed + "c"),
+    ];
+    // Veranda: a deck and a shed roof on posts along the whole front.
+    const vz = 4.3;
+    parts.push(
+      { solid: hbox(b.u0, b.v1, 0, b.u1, b.v1 + 2.6, 0.5), paint: flat(rgb("9a8a74"), seed) },
+      {
+        solid: hgableAt(b.u0 - 0.3, b.v1 - 0.1, b.u1 + 0.3, b.v1 + 3, vz - 0.8, 0.8, "u", 0),
+        paint: roofPaint(roof, seed, "metal"),
+      },
+    );
+    for (let u = b.u0 + 0.3; u <= b.u1; u += 3.3)
+      parts.push({ solid: hcyl(u, b.v1 + 2.3, 0.22, 0.5, vz - 0.8), paint: () => FRAME });
+    parts.push(path(5, b.v1 + 2.6, 7, T, seed));
+    if (variant === "a") parts.push(...picketFence(0.4, T - 0.4, T - 0.8, [4.8, 7.2]));
+    if (variant === "b") parts.push(...tree(14, 13, 4.2, 2, seed + "t"));
+    if (variant === "c")
+      parts.push(
+        stoneWall(0.3, T - 1, 4.6, T - 0.3, seed),
+        stoneWall(7.4, T - 1, T - 0.3, T - 0.3, seed),
+      );
+    return parts;
+  },
+};
+
+/** A pair of semi-detached houses under one roof, each half in its own colour. */
+const semiDetached: Model = {
+  front: () => 1,
+  name: "semidetached",
+  family: "residential",
+  levels: [1, 2],
+  variants: ["a", "b", "c"],
+  parts: ({ level, seed, variant }) => {
+    const walls = [
+      pick(`${seed}w0`, [WALLS.cream, WALLS.white, WALLS.redBrick, WALLS.salmon]),
+      pick(`${seed}w1`, [WALLS.sage, WALLS.ochre, WALLS.brownBrick, WALLS.blueGrey]),
+    ];
+    const roof = pick(`${seed}r`, [ROOFS.terracotta, ROOFS.slate, ROOFS.brown]);
+    const storeys = level === 2 ? 2 : 1;
+    const z1 = storeys * STOREY;
+    const mid = 8;
+    const parts: HdPart[] = [lawnLot(seed)];
+    [
+      { u0: 1.5, u1: mid, door: 0.25 },
+      { u0: mid, u1: 14.5, door: 0.75 },
+    ].forEach(({ u0, u1, door }, i) => {
+      const b = { u0, v0: 3.5, u1, v1: 10.5, z0: 0, z1 };
+      parts.push({
+        solid: hbox(u0, b.v0, 0, u1, b.v1, z1),
+        paint: facade({
+          wall: walls[i]!,
+          seed: seed + i,
+          bounds: b,
+          storeys,
+          storey: STOREY,
+          windows: { width: 2, height: 3.4, sill: 1.6, period: 3.2 },
+          ground: "door",
+          door: { side: "left", at: door },
+        }),
+      });
+      const du = u0 + (u1 - u0) * door;
+      parts.push(path(du - 0.9, b.v1, du + 0.9, T, seed + i));
+      parts.push({
+        solid: hbox(du - 1.6, b.v1, 3.8, du + 1.6, b.v1 + 1.4, 4.2),
+        paint: flat(roof, seed),
+      });
+    });
+    if (variant === "c")
+      parts.push({
+        solid: hgable(1, 3, 15, 11, z1, 4, "u"),
+        paint: roofPaint(roof, seed, "tiles"),
+      });
+    else parts.push({ solid: hhip(1, 3, 15, 11, z1, 4), paint: roofPaint(roof, seed, "tiles") });
+    parts.push(...chimney(mid - 0.7, 6.3, z1 + 2, 3.6, WALLS.brownBrick, seed));
+    // Bay windows on the ground floor, one per half.
+    if (variant !== "b")
+      for (const u of [4.5, 11.5]) {
+        parts.push(
+          {
+            solid: hbox(u - 1.6, 10.5, 0, u + 1.6, 11.8, STOREY - 1.5),
+            paint: (s) =>
+              s.n[1] > 0.9 && s.p[2] > 1.4 && s.p[2] < STOREY - 2.4 && Math.abs(s.p[0] - u) < 1.3
+                ? glassAt(seed + u, s.p[0] - u + 1.3, s.p[2] - 1.4, 2.6, 3)
+                : mul(FRAME, 0.94),
+          },
+          {
+            solid: hhip(u - 1.8, 10.3, u + 1.8, 12, STOREY - 1.5, 0.9),
+            paint: roofPaint(roof, seed),
+          },
+        );
+      }
+    // A hedge between the two front gardens.
+    parts.push(hedge(mid - 0.4, 10.5, mid + 0.4, T - 0.3, 1.1, seed));
+    return parts;
+  },
+};
+
+/** A modern house: a mono-pitch roof, timber and dark cladding, big glazing. */
+const shedHouse: Model = {
+  front: () => 1,
+  name: "shedhouse",
+  family: "residential",
+  levels: [1, 2],
+  variants: ["a", "b", "c"],
+  parts: ({ level, seed, variant }) => {
+    const clad = pick(`${seed}w`, [WALLS.timber, WALLS.white, WALLS.whiteSiding, WALLS.cream]);
+    const h = level === 2 ? 2 * STOREY - 1 : STOREY;
+    const b = { u0: 2.5, v0: 3, u1: 10.5, v1: 12, z0: 0, z1: h };
+    const glassy: Paint = (s) => {
+      if (!s.wall) return wallColor(clad, s, seed);
+      const zf = s.p[2] % STOREY;
+      // Tall glazing on the street wall, slit windows on the side.
+      if (
+        s.wall.side === "left" &&
+        s.wall.s > b.u0 + 2 &&
+        s.wall.s < b.u1 - 1 &&
+        zf > 0.5 &&
+        zf < STOREY - 1.2
+      )
+        return (s.wall.s - b.u0) % 2.4 < 0.25
+          ? DARK_FRAME
+          : glassAt(
+              seed + Math.floor(s.wall.s / 2.4),
+              (s.wall.s - b.u0) % 2.4,
+              zf,
+              2.4,
+              STOREY,
+              0.25,
+            );
+      if (
+        s.wall.side === "right" &&
+        (s.wall.s - b.v0) % 3 > 1.2 &&
+        (s.wall.s - b.v0) % 3 < 1.9 &&
+        zf > 1.2 &&
+        zf < STOREY - 1.5
+      )
+        return glassAt(seed + "s" + Math.floor(s.wall.s / 3), 0.3, zf, 0.7, STOREY);
+      return wallColor(clad, s, seed);
+    };
+    const side = variant === "b" ? WALLS.white : clad === WALLS.timber ? WALLS.grey : WALLS.timber;
+    const parts: HdPart[] = [
+      lawnLot(seed),
+      { solid: hbox(b.u0, b.v0, 0, b.u1, b.v1, h), paint: glassy },
+      // The roof rises towards the street.
+      {
+        solid: hgableAt(b.u0 - 0.4, b.v0 - 0.5, b.u1 + 0.4, b.v1 + 0.8, h, 2.2, "u", 1),
+        paint: roofPaint(mul(METAL, 0.8), seed, "metal"),
+      },
+      // A flat-roofed side block: garage or studio.
+      {
+        solid: hbox(b.u1, 6, 0, 14.5, 12, STOREY - 1),
+        paint: (s) =>
+          s.wall?.side === "left" && s.p[0] > b.u1 + 0.6 && s.p[0] < 14 && s.p[2] < 4.4
+            ? mul(rgb("4a4c50"), s.p[2] % 0.7 < 0.12 ? 0.85 : 1)
+            : s.n[2] > 0.9
+              ? GRAVEL
+              : wallColor(side, s, seed),
+      },
+      {
+        solid: hbox(b.u1 + 0.4, 12, -1, 14.2, T, 0.05),
+        noShadow: true,
+        paint: flat(rgb("9a9890"), seed),
+      },
+      path(5, b.v1, 6.6, T, seed),
+    ];
+    if (variant === "c")
+      parts.push(
+        { solid: hbox(2.2, 12.5, 0, 4.2, 15.5, 0.9), paint: flat(rgb("8a8a86"), seed) },
+        bush(3.2, 14, 0.9, seed + "p"),
+      );
+    parts.push(
+      ...(variant === "a"
+        ? tree(1.6, 2, 4.5, 1.6, seed + "t")
+        : [bush(1.6, 13.8, 1.2, seed + "b")]),
+    );
+    return parts;
+  },
+};
+
+/** A one-storey stone cottage with a big end chimney and a walled garden. */
+const stoneCottage: Model = {
+  front: () => 1,
+  name: "stonecottage",
+  family: "residential",
+  levels: [1, 2],
+  variants: ["a", "b", "c"],
+  parts: ({ level, seed, variant }) => {
+    const wall = variant === "b" ? WALLS.white : variant === "c" ? WALLS.yellowBrick : WALLS.stone;
+    const roof = pick(`${seed}r`, [ROOFS.slate, ROOFS.brown, ROOFS.terracotta]);
+    const h = level === 2 ? STOREY : 5;
+    const b = { u0: 3.5, v0: 4.5, u1: 12, v1: 10.5, z0: 0, z1: h };
+    const parts: HdPart[] = [
+      lawnLot(seed),
+      {
+        solid: hbox(b.u0, b.v0, 0, b.u1, b.v1, h),
+        paint: facade({
+          wall,
+          seed,
+          bounds: b,
+          storeys: 1,
+          storey: h,
+          windows: { width: 1.6, height: 2.2, sill: 1.4, period: 3.2, frame: rgb("d8d2c4") },
+          ground: "door",
+          door: { side: "left", at: 0.4 },
+        }),
+      },
+      {
+        solid: hgable(b.u0 - 0.5, b.v0 - 0.6, b.u1 + 0.3, b.v1 + 0.6, h, 5.6, "u"),
+        paint: roofPaint(roof, seed, roof === ROOFS.slate ? "slate" : "tiles"),
+      },
+      // The big chimney stack on the gable end.
+      {
+        solid: hbox(b.u1, 6.4, 0, b.u1 + 1.4, 8.6, h + 6.6),
+        paint: (s) => wallColor(WALLS.stone, s, seed + "c"),
+      },
+      {
+        solid: hbox(b.u1 + 0.1, 6.8, h + 6.6, b.u1 + 1.1, 7.5, h + 7.4),
+        paint: () => rgb("7a5a48"),
+      },
+      // A lean-to porch.
+      {
+        solid: hgableAt(5.6, b.v1, 8.6, b.v1 + 1.6, 3.8, 0.8, "u", 0),
+        paint: roofPaint(roof, seed),
+      },
+      path(6.2, b.v1, 8, T, seed),
+      stoneWall(0.3, T - 1, 5.8, T - 0.3, seed),
+      stoneWall(8.4, T - 1, T - 0.3, T - 0.3, seed),
+      stoneWall(0.3, 0.3, 1.1, T - 1, seed),
+    ];
+    // Vegetable rows behind the wall.
+    for (let u = 9; u < 14.5; u += 1.4)
+      parts.push({ solid: hbox(u, 11.8, 0, u + 0.7, 14.2, 0.5), paint: foliage(seed + u) });
+    if (variant !== "c") parts.push(bush(2.4, 2.6, 1.6, seed + "b"));
+    return parts;
+  },
+};
+
+/** A corner shop: shopfronts and awnings on both streets, a corner turret, flats above. */
+const cornerShop: Model = {
+  front: () => 1,
+  name: "cornershop",
+  family: "brick",
+  levels: [1, 2, 3],
+  variants: ["a", "b", "c"],
+  parts: ({ level, seed, variant }) => {
+    const wall = pick(`${seed}w`, [
+      WALLS.redBrick,
+      WALLS.cream,
+      WALLS.yellowBrick,
+      WALLS.white,
+      WALLS.brownBrick,
+    ]);
+    const awning = pick(`${seed}a`, [rgb("2f6a4a"), rgb("8a2f2a"), rgb("2f4a7a"), rgb("6a4a2a")]);
+    const storeys = level + 1;
+    const z1 = storeys * STOREY;
+    const b = { u0: 2, v0: 2, u1: 13.5, v1: 13.5, z0: 0, z1 };
+    const parts: HdPart[] = [
+      pavedLot(seed),
+      {
+        solid: hbox(b.u0, b.v0, 0, b.u1, b.v1, z1),
+        paint: facade({
+          wall,
+          seed,
+          bounds: b,
+          storeys,
+          storey: STOREY,
+          windows: { width: 2, height: 3.6, sill: 1.6, period: 3.4 },
+          ground: "shop",
+          door: { side: "left", at: 0.4 },
+          plinth: WALLS.darkConcrete,
+          shop: awning,
+          bands: mul(wall.color, 1.15),
+          lit: 0.25,
+        }),
+      },
+      // Cornice and flat roof.
+      {
+        solid: hbox(b.u0 - 0.3, b.v0 - 0.3, z1, b.u1 + 0.3, b.v1 + 0.3, z1 + 0.9),
+        paint: (s) => (s.n[2] > 0.9 ? rgb("77736c") : mul(wall.color, 1.18)),
+      },
+      acUnit(4, 4, z1 + 0.9),
+      // Awnings on both streets.
+      {
+        solid: hbox(b.u0 + 0.6, b.v1, STOREY - 2.2, b.u1 - 2.8, b.v1 + 1.8, STOREY - 1.7),
+        paint: (s) => (Math.floor(s.p[0] / 1.2) % 2 ? awning : rgb("ece6d8")),
+      },
+      {
+        solid: hbox(b.u1, b.v0 + 0.6, STOREY - 2.2, b.u1 + 1.8, b.v1 - 2.8, STOREY - 1.7),
+        paint: (s) => (Math.floor(s.p[1] / 1.2) % 2 ? awning : rgb("ece6d8")),
+      },
+    ];
+    // The corner turret, rising above the cornice under a pointed roof.
+    const t = { u0: b.u1 - 3.2, v0: b.v1 - 3.2, u1: b.u1 + 0.4, v1: b.v1 + 0.4 };
+    if (variant !== "c") {
+      parts.push(
+        {
+          solid: hbox(t.u0, t.v0, STOREY, t.u1, t.v1, z1 + 2.5),
+          paint: facade({
+            wall,
+            seed: seed + "t",
+            bounds: { ...t, z0: STOREY, z1: z1 + 2.5 },
+            storeys: storeys - 1,
+            storey: STOREY,
+            base: 0,
+            windows: { width: 1.6, height: 3.6, sill: 1.6, period: 3.6 },
+          }),
+        },
+        {
+          solid: hpyramid(
+            t.u0 - 0.3,
+            t.v0 - 0.3,
+            t.u1 + 0.3,
+            t.v1 + 0.3,
+            z1 + 2.5,
+            variant === "a" ? 4.5 : 2.5,
+          ),
+          paint: roofPaint(variant === "a" ? ROOFS.green : ROOFS.slate, seed, "slate"),
+        },
+      );
+    } else {
+      // A sign board above the corner instead.
+      parts.push({
+        solid: hbox(b.u1 - 6, b.v1 + 0.3, z1 + 0.9, b.u1 - 1, b.v1 + 0.6, z1 + 2.6),
+        paint: (s) => (s.p[2] % 0.9 < 0.4 ? rgb("e8dcb8") : awning),
+      });
+    }
+    // Crates of fruit out front.
+    for (const u of [4, 5.6])
+      parts.push({
+        solid: hbox(u, b.v1 + 0.3, 0, u + 1.2, b.v1 + 1.3, 0.9),
+        paint: (s) =>
+          s.n[2] > 0.9
+            ? pick(`${seed}${u}`, [rgb("c84a2a"), rgb("e0b030"), rgb("6a9a3a")])
+            : rgb("8a6a48"),
+      });
+    return parts;
+  },
+};
+
+/** A pub or inn: brick below, a jettied timber-framed storey, a steep gable to the street. */
+const pub: Model = {
+  front: () => 1,
+  name: "pub",
+  family: "brick",
+  levels: [1, 2],
+  variants: ["a", "b", "c"],
+  parts: ({ level, seed, variant }) => {
+    const brick = pick(`${seed}w`, [WALLS.redBrick, WALLS.brownBrick, WALLS.stone]);
+    const infill = pick(`${seed}i`, [WALLS.cream, WALLS.white, WALLS.ochre]);
+    const beam = rgb("3e2c22");
+    const roof = pick(`${seed}r`, [ROOFS.brown, ROOFS.slate, ROOFS.red]);
+    const b = { u0: 3, v0: 2.5, u1: 13, v1: 12, z0: 0, z1: STOREY };
+    const upperStoreys = level;
+    const j = 0.6;
+    const u = {
+      u0: b.u0 - j,
+      v0: b.v0 - j,
+      u1: b.u1 + j,
+      v1: b.v1 + j,
+      z0: STOREY,
+      z1: STOREY * (1 + upperStoreys),
+    };
+    const timber: Paint = (s) => {
+      if (!s.wall) return wallColor(infill, s, seed);
+      const zf = (s.p[2] - STOREY) % STOREY;
+      const along = s.wall.side === "left" ? s.p[0] - u.u0 : s.p[1] - u.v0;
+      const len = s.wall.side === "left" ? u.u1 - u.u0 : u.v1 - u.v0;
+      // Windows in every second bay.
+      const bay = Math.floor(along / 2.2);
+      const x = along % 2.2;
+      if (zf < 0.5 || zf > STOREY - 0.5 || x < 0.4) return beam;
+      if (bay % 2 === 1 && bay * 2.2 + 2.2 < len && zf > 1.8 && zf < 5.4)
+        return x > 0.7 && x < 2 ? glassAt(seed + bay + zf, x, zf, 2.2, 3.6, 0.3) : beam;
+      // Diagonal braces in the other bays.
+      if (bay % 2 === 0 && Math.abs(x - 0.4 - (zf / STOREY) * 1.8) < 0.3) return beam;
+      return wallColor(infill, s, seed);
+    };
+    const parts: HdPart[] = [
+      pavedLot(seed, rgb("aaa294")),
+      {
+        solid: hbox(b.u0, b.v0, 0, b.u1, b.v1, STOREY),
+        paint: facade({
+          wall: brick,
+          seed,
+          bounds: b,
+          storeys: 1,
+          storey: STOREY,
+          windows: { width: 2.8, height: 3.4, sill: 1.4, period: 4, frame: rgb("2e4a38") },
+          ground: "door",
+          door: { side: "left", at: 0.5 },
+        }),
+      },
+      { solid: hbox(u.u0, u.v0, u.z0, u.u1, u.v1, u.z1), paint: timber },
+      // The gable faces the street the door is on.
+      {
+        solid: hgable(u.u0 - 0.4, u.v0 - 0.5, u.u1 + 0.4, u.v1 + 0.7, u.z1, 6.4, "v"),
+        paint: roofPaint(roof, seed, roof === ROOFS.slate ? "slate" : "tiles"),
+      },
+      ...chimney(4.5, 4, u.z1 + 2, 4.5, brick, seed),
+      // Hanging sign on a bracket by the door.
+      { solid: hbox(10.4, b.v1, 5.2, 10.6, b.v1 + 2, 5.4), paint: () => beam },
+      {
+        solid: hbox(10.4, b.v1 + 1, 2.8, 10.55, b.v1 + 2.2, 5.2),
+        paint: (s) =>
+          s.p[2] > 4.8 || s.p[2] < 3.2
+            ? rgb("c8a040")
+            : pick(`${seed}sg`, [rgb("7a2a24"), rgb("2a4a6a"), rgb("2e5a36")]),
+      },
+    ];
+    // Benches and barrels out front.
+    for (const [x, kind] of [
+      [4.5, "table"],
+      [7, "barrel"],
+      [11.5, "table"],
+    ] as const) {
+      if (variant === "c" && kind === "barrel") continue;
+      if (kind === "barrel")
+        parts.push({
+          solid: hcyl(x, b.v1 + 1.6, 0.7, 0, 1.6),
+          paint: (s) => (s.p[2] % 0.6 < 0.15 ? DARK_FRAME : rgb("7a5232")),
+        });
+      else
+        parts.push(
+          {
+            solid: hbox(x - 1, b.v1 + 1.2, 1.4, x + 1, b.v1 + 2.6, 1.7),
+            paint: () => rgb("8a6440"),
+          },
+          {
+            solid: hbox(x - 0.2, b.v1 + 1.7, 0, x + 0.2, b.v1 + 2.1, 1.4),
+            paint: () => rgb("5a4030"),
+          },
+        );
+    }
+    if (variant === "b") parts.push(bush(14, 3, 1.3, seed + "b"), bush(14, 6, 1.1, seed + "c"));
+    return parts;
+  },
+};
+
+/** Three narrow terraced houses, each with its own gable to the street. */
+const gableTerrace: Model = {
+  front: () => 1,
+  name: "gableterrace",
+  family: "brick",
+  levels: [1, 2, 3],
+  variants: ["a", "b", "c"],
+  parts: ({ level, seed, variant }) => {
+    const storeys = level + 1;
+    const z1 = storeys * STOREY;
+    const roof = pick(`${seed}r`, [ROOFS.slate, ROOFS.terracotta, ROOFS.anthracite]);
+    const parts: HdPart[] = [pavedLot(seed)];
+    const width = 13.2 / 3;
+    for (let i = 0; i < 3; i++) {
+      const u0 = 1.4 + i * width;
+      const u1 = u0 + width;
+      const wall = pick(`${seed}w${i}`, [
+        WALLS.redBrick,
+        WALLS.white,
+        WALLS.ochre,
+        WALLS.brownBrick,
+        WALLS.cream,
+        WALLS.salmon,
+      ]);
+      // Variant b steps the houses down a little from one end to the other.
+      const top = z1 + (variant === "b" ? (2 - i) * 1.2 : 0);
+      const b = { u0, v0: 2.5, u1, v1: 11.5, z0: 0, z1: top };
+      parts.push(
+        {
+          solid: hbox(u0, b.v0, 0, u1, b.v1, top),
+          paint: facade({
+            wall,
+            seed: seed + i,
+            bounds: b,
+            storeys,
+            storey: STOREY,
+            base: 0.8,
+            windows: { width: 1.6, height: 3.6, sill: 1.6, period: 2.6, arch: variant === "c" },
+            ground: "door",
+            door: { side: "left", at: 0.3 },
+            bands: variant === "a" ? mul(wall.color, 1.2) : undefined,
+          }),
+        },
+        {
+          solid: hgable(u0 - 0.05, b.v0 - 0.4, u1 + 0.05, b.v1 + 0.3, top, 3.4, "v"),
+          paint: roofPaint(roof, seed + i, "slate"),
+        },
+        // A stoop to each door.
+        {
+          solid: hbox(u0 + 0.4, b.v1, 0, u0 + 2.2, b.v1 + 1.4, 0.8),
+          paint: (s) => wallColor(WALLS.stone, s, seed),
+        },
+      );
+      // A round window in each gable.
+      parts.push({
+        solid: hbox(
+          u0 + width / 2 - 0.6,
+          b.v1 + 0.25,
+          top + 0.6,
+          u0 + width / 2 + 0.6,
+          b.v1 + 0.35,
+          top + 1.8,
+        ),
+        paint: (s) => glassAt(seed + "o" + i, s.p[0] - u0, s.p[2] - top, 1.2, 1.2),
+      });
+    }
+    // Railings in front.
+    parts.push({
+      solid: hbox(1.4, 14.5, 0, 14.6, 14.7, 1.2),
+      paint: (s) => (s.p[0] % 0.6 < 0.2 || s.p[2] > 1 ? DARK_FRAME : rgb("a3a19b")),
+    });
+    return parts;
+  },
+};
+
+/** A long, low ranch house under a shallow hip roof, its garage stepped forward. */
+const ranchHouse: Model = {
+  front: () => 1,
+  name: "ranchhouse",
+  family: "residential",
+  levels: [1, 2],
+  variants: ["a", "b", "c"],
+  parts: ({ level, seed, variant }) => {
+    const wall = pick(`${seed}w`, [
+      WALLS.cream,
+      WALLS.whiteSiding,
+      WALLS.yellowBrick,
+      WALLS.blueGrey,
+      WALLS.grey,
+    ]);
+    const roof = pick(`${seed}r`, [ROOFS.brown, ROOFS.anthracite, ROOFS.slate]);
+    const h = STOREY - 1.5 + (level - 1) * 1.2;
+    const b = { u0: 1.5, v0: 3, u1: 10.5, v1: 10, z0: 0, z1: h };
+    const g = { u0: 10.5, v0: 4, u1: 15, v1: 12.5, z0: 0, z1: h - 0.6 };
+    const parts: HdPart[] = [
+      lawnLot(seed),
+      {
+        solid: hbox(b.u0, b.v0, 0, b.u1, b.v1, h),
+        paint: facade({
+          wall,
+          seed,
+          bounds: b,
+          storeys: 1,
+          storey: h,
+          windows: { width: 3.2, height: 2.6, sill: 1.6, period: 4.4 },
+          ground: "door",
+          door: { side: "left", at: 0.62 },
+        }),
+      },
+      {
+        solid: hhip(b.u0 - 0.8, b.v0 - 0.8, b.u1 + 0.4, b.v1 + 0.9, h, 2.4),
+        paint: roofPaint(roof, seed, "slate"),
+      },
+      {
+        solid: hbox(g.u0, g.v0, 0, g.u1, g.v1, g.z1),
+        paint: facade({
+          wall: variant === "c" ? WALLS.stone : wall,
+          seed: seed + "g",
+          bounds: g,
+          storeys: 1,
+          storey: g.z1,
+          windows: { width: 2, height: 2, sill: 2, period: 4 },
+          ground: "garage",
+          door: { side: "left", at: 0.5 },
+        }),
+      },
+      {
+        solid: hhip(g.u0 - 0.2, g.v0 - 0.6, g.u1 + 0.5, g.v1 + 0.6, g.z1, 2),
+        paint: roofPaint(roof, seed, "slate"),
+      },
+      {
+        solid: hbox(g.u0 + 0.6, g.v1, -1, g.u1 - 0.4, T, 0.05),
+        noShadow: true,
+        paint: flat(rgb("8e8c86"), seed),
+      },
+      path(6, b.v1, 7.6, T, seed),
+      ...chimney(3.4, 5.4, h + 1, 2.8, variant === "a" ? WALLS.stone : WALLS.brownBrick, seed),
+    ];
+    // Planting along the front wall.
+    for (let u = 2; u < 5.8; u += 1.3) parts.push(bush(u, b.v1 + 0.9, 0.7, seed + u));
+    if (variant === "b") parts.push(...tree(3, 13.5, 4, 1.8, seed + "t"));
+    else parts.push(bush(2.6, 13.6, 1.2, seed + "b"));
+    return parts;
+  },
+};
+
+/** A walk-up block of small flats: stair tower with glass, balconies stacked on the street side. */
+const walkup: Model = {
+  front: () => 1,
+  name: "walkup",
+  family: "brick",
+  levels: [1, 2, 3],
+  variants: ["a", "b", "c"],
+  parts: ({ level, seed, variant }) => {
+    const wall = pick(`${seed}w`, [
+      WALLS.yellowBrick,
+      WALLS.redBrick,
+      WALLS.white,
+      WALLS.salmon,
+      WALLS.grey,
+    ]);
+    const rail = pick(`${seed}r`, [rgb("e8e6de"), rgb("3f5f7f"), rgb("4a4a4a")]);
+    const storeys = level + 1;
+    const z1 = storeys * STOREY;
+    const b = { u0: 2.5, v0: 2.5, u1: 13.5, v1: 11.5, z0: 0, z1 };
+    const parts: HdPart[] = [
+      lawnLot(seed),
+      {
+        solid: hbox(b.u0, b.v0, 0, b.u1, b.v1, z1),
+        paint: facade({
+          wall,
+          seed,
+          bounds: b,
+          storeys,
+          storey: STOREY,
+          windows: { width: 2.4, height: 3.4, sill: 1.6, period: 3.6 },
+          ground: "windows",
+        }),
+      },
+      // Low-pitched roof, or a flat roof behind a parapet (c).
+      variant === "c"
+        ? {
+            solid: hbox(b.u0 - 0.2, b.v0 - 0.2, z1, b.u1 + 0.2, b.v1 + 0.2, z1 + 0.7),
+            paint: (s) => (s.n[2] > 0.9 ? GRAVEL : mul(wall.color, 0.9)),
+          }
+        : {
+            solid: hhip(b.u0 - 0.6, b.v0 - 0.6, b.u1 + 0.6, b.v1 + 0.6, z1, 2.6),
+            paint: roofPaint(variant === "a" ? ROOFS.terracotta : ROOFS.slate, seed),
+          },
+      // Stair tower on the street side: a glazed slot from the door up.
+      {
+        solid: hbox(6.8, b.v1, 0, 9.2, b.v1 + 1.2, z1 + 1),
+        paint: (s) =>
+          s.n[1] > 0.9 && Math.abs(s.p[0] - 8) < 0.7 && s.p[2] > (s.p[2] < 4.6 ? 0 : 1)
+            ? s.p[2] < 4.6
+              ? DOOR
+              : glassAt(
+                  seed + Math.floor(s.p[2] / STOREY),
+                  s.p[0] - 7.3,
+                  s.p[2] % STOREY,
+                  1.4,
+                  STOREY,
+                  0.3,
+                )
+            : wallColor(variant === "b" ? WALLS.white : wall, s, seed + "s"),
+      },
+    ];
+    // Balconies either side of the stair, one per upper storey.
+    for (let k = 1; k < storeys; k++) {
+      const z = k * STOREY;
+      for (const [u0, u1] of [
+        [3, 6.4],
+        [9.6, 13],
+      ] as const)
+        parts.push(
+          { solid: hbox(u0, b.v1, z - 0.2, u1, b.v1 + 1.4, z + 0.2), paint: () => mul(FRAME, 0.9) },
+          {
+            solid: hbox(u0, b.v1 + 1.2, z + 0.2, u1, b.v1 + 1.4, z + 1.7),
+            paint: (s) => (s.p[0] % 0.7 < 0.25 || s.p[2] > z + 1.5 ? rail : mul(rail, 0.75)),
+          },
+        );
+    }
+    parts.push(path(7.2, b.v1 + 1.2, 8.8, T, seed));
+    parts.push(
+      hedge(0.3, T - 1.1, 6.6, T - 0.3, 0.9, seed),
+      hedge(9.4, T - 1.1, T - 0.3, T - 0.3, 0.9, seed + "h"),
+    );
+    return parts;
+  },
+};
+
+/** A storage shed and yard: metal shed with a sliding door, pallets and a fence. */
+const storeShed: Model = {
+  front: () => 1,
+  name: "storeshed",
+  family: "industrial",
+  levels: [1, 2],
+  variants: ["a", "b", "c"],
+  parts: ({ level, seed, variant }) => {
+    const clad = pick(`${seed}w`, [rgb("8e969c"), rgb("a8a28e"), rgb("7a8a7e"), rgb("9a8a7a")]);
+    const h = 5 + level * 1.5;
+    const b = { u0: 1.5, v0: 1.5, u1: 10, v1: 10.5 };
+    const metal: Paint = (s) =>
+      mul(
+        clad,
+        ((s.wall?.s ?? s.p[0]) % 0.8 < 0.15 ? 0.84 : 1) *
+          (0.96 + noise(seed, Math.floor(s.p[2])) * 0.08),
+      );
+    const parts: HdPart[] = [
+      pavedLot(seed, rgb("8c8a84")),
+      { solid: hbox(b.u0, b.v0, 0, b.u1, b.v1, h), paint: metal },
+      {
+        solid: hgable(
+          b.u0 - 0.4,
+          b.v0 - 0.4,
+          b.u1 + 0.4,
+          b.v1 + 0.4,
+          h,
+          2.2,
+          variant === "b" ? "u" : "v",
+        ),
+        paint: roofPaint(mul(clad, 0.85), seed, "metal"),
+      },
+      // Sliding door on the street wall.
+      {
+        solid: hbox(3, b.v1, 0, 8, b.v1 + 0.25, h - 1.5),
+        paint: (s) => mul(rgb("5a6066"), s.p[0] % 1.2 < 0.15 ? 0.8 : 1),
+      },
+      // A lean-to canopy over stacked goods on the side.
+      {
+        solid: hgableAt(b.u1, 2, 14.5, 9.5, h - 2.4, 0.9, "v", 0),
+        paint: roofPaint(mul(clad, 0.8), seed, "metal"),
+      },
+      { solid: hcyl(14, 2.5, 0.2, 0, h - 2.4), paint: () => DARK_FRAME },
+      { solid: hcyl(14, 9, 0.2, 0, h - 2.4), paint: () => DARK_FRAME },
+    ];
+    // Pallets of goods in the yard.
+    for (const [u, v] of [
+      [11, 3],
+      [11, 6],
+      [12, 12.2],
+      [9.6, 12.6],
+    ] as const)
+      parts.push(
+        { solid: hbox(u, v, 0, u + 2, v + 2, 0.4), paint: () => rgb("9a7a52") },
+        {
+          solid: hbox(u + 0.2, v + 0.2, 0.4, u + 1.8, v + 1.8, variant === "c" ? 1.4 : 2),
+          paint: (s) =>
+            s.n[2] > 0.9
+              ? rgb("c8b48a")
+              : pick(`${seed}${u}${v}`, [rgb("b89a6a"), rgb("6a7a8a"), rgb("a85a3a")]),
+        },
+      );
+    // A chain-link fence along the street.
+    parts.push({
+      solid: hbox(0.3, T - 0.7, 0, 2.6, T - 0.5, 2.4),
+      paint: (s) => ((s.p[0] + s.p[2]) % 0.6 < 0.15 ? DARK_FRAME : rgb("9a9ea2")),
+    });
+    parts.push({
+      solid: hbox(8.6, T - 0.7, 0, T - 0.3, T - 0.5, 2.4),
+      paint: (s) => ((s.p[0] + s.p[2]) % 0.6 < 0.15 ? DARK_FRAME : rgb("9a9ea2")),
+    });
+    return parts;
+  },
+};
+
 export const HD_MODELS: Model[] = [
   gableHouse,
   villa,
@@ -1620,6 +2766,20 @@ export const HD_MODELS: Model[] = [
   tanks,
   chapel,
   clockTower,
+  crossGable,
+  capeCottage,
+  foursquare,
+  gambrelHouse,
+  farmhouse,
+  semiDetached,
+  shedHouse,
+  stoneCottage,
+  cornerShop,
+  pub,
+  gableTerrace,
+  ranchHouse,
+  walkup,
+  storeShed,
 ];
 
 // Writing -----------------------------------------------------------------------

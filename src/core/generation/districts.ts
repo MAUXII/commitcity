@@ -289,10 +289,19 @@ const LOOKALIKES: readonly (readonly string[])[] = [
 ]; // prettier-ignore
 const LOOKALIKE = new Map(LOOKALIKES.flatMap((g) => g.map((m) => [m, g[0]!] as const)));
 
+/**
+ * Code-drawn models whose variants are different shapes, not recolours: the
+ * workshop's four roofs (sawtooth, gable, flat, monitor), the flat-roofed shophouse.
+ */
+const DISTINCT_VARIANTS = /^hd(workshop[a-d]|shophoused)$/;
+
 /** The family of look-alike drawings a drawing belongs to. */
 export function lookalikeOf(manifestId: string): string {
   const model = modelName(manifestId);
-  return LOOKALIKE.get(model) ?? (model.startsWith("hd") ? model.replace(/[a-d]$/, "") : model);
+  return (
+    LOOKALIKE.get(model) ??
+    (model.startsWith("hd") && !DISTINCT_VARIANTS.test(model) ? model.replace(/[a-d]$/, "") : model)
+  );
 }
 
 /** "civic-pkstpeterx3-l23" → "pkstpeter": a drawing and its larger lot are one model. */
@@ -319,6 +328,21 @@ const HD_STYLES: readonly [prefix: string, style: Style][] = [
   ["hdoffice", "office"],
   ["hdglasstower", "office"],
   ["hdworkshop", "works"],
+  // 06.0: more house, shop and terrace shapes.
+  ["hdcrossgable", "house"],
+  ["hdfoursquare", "house"],
+  ["hdgambrelhouse", "house"],
+  ["hdsemidetached", "house"],
+  ["hdcapecottage", "cottage"],
+  ["hdstonecottage", "cottage"],
+  ["hdfarmhouse", "cottage"],
+  ["hdshedhouse", "modernhouse"],
+  ["hdcornershop", "shop"],
+  ["hdpub", "shop"],
+  ["hdgableterrace", "terrace"],
+  ["hdranchhouse", "modernhouse"],
+  ["hdwalkup", "flats"],
+  ["hdstoreshed", "works"],
   ["hdtankyard", "works"],
 ];
 
