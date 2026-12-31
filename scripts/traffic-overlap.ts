@@ -56,20 +56,47 @@ for (const spec of specs.length ? specs : ["typical", "medium", "large", "medium
             p.tile.y <= bounds.maxY,
         )
         .map((p) => {
-          const along = p.heading % 2 === 0;
-          const hx = (along ? length : width) / 2;
-          const hy = (along ? width : length) / 2;
-          return [p.x - hx, p.y - hy, p.x + hx, p.y + hy, p.heading] as const;
+          // The car's footprint as a rectangle turned with it (06.3: through
+          // a bend it faces a diagonal): its centre, its axes and half sizes.
+          // Poses without a direction (before 06.3) face their heading.
+          const step = [
+            [1, 0],
+            [0, 1],
+            [-1, 0],
+            [0, -1],
+          ][p.heading]!;
+          const ux = "dx" in p ? (p as { dx: number }).dx : step[0]!;
+          const uy = "dy" in p ? (p as { dy: number }).dy : step[1]!;
+          return { x: p.x, y: p.y, ux, uy, heading: p.heading };
         });
+      const overlaps = (a: (typeof boxes)[number], b: (typeof boxes)[number]) => {
+        // Separating axes: the two axes of each rectangle.
+        for (const [ax, ay] of [
+          [a.ux, a.uy],
+          [-a.uy, a.ux],
+          [b.ux, b.uy],
+          [-b.uy, b.ux],
+        ] as const) {
+          const extent = (r: typeof a) =>
+            (Math.abs(ax * r.ux + ay * r.uy) * length) / 2 +
+            (Math.abs(ax * -r.uy + ay * r.ux) * width) / 2;
+          const gap = Math.abs((b.x - a.x) * ax + (b.y - a.y) * ay);
+          if (gap >= extent(a) + extent(b)) return false;
+        }
+        return true;
+      };
       samples += boxes.length;
       for (let i = 0; i < boxes.length; i++) {
         const a = boxes[i]!;
-        const hit = boxes.find(
-          (b, j) => j !== i && a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3],
-        );
+        const hit = boxes.find((b, j) => j !== i && overlaps(a, b));
         if (!hit) continue;
         overlapping++;
-        const kind = hit[4] === a[4] ? "same" : (hit[4] + 2) % 4 === a[4] ? "opposite" : "crossing";
+        const kind =
+          hit.heading === a.heading
+            ? "same"
+            : (hit.heading + 2) % 4 === a.heading
+              ? "opposite"
+              : "crossing";
         kinds[kind] = (kinds[kind] ?? 0) + 1;
       }
     }

@@ -4,7 +4,7 @@ import { PLACEHOLDER_CATALOG } from "@/core/assets";
 import { generateCity } from "@/core/generation/city";
 import { parseCityInput } from "@/core/model";
 import { buildRenderList, depthSlots, TILE_32 } from "@/core/view";
-import { CAR_ROADS, TRAFFIC_PERIOD, WALK_ROADS, planLife, poseAt } from "./traffic";
+import { CAR_ROADS, TRAFFIC_PERIOD, WALK_ROADS, octantOf, planLife, poseAt } from "./traffic";
 
 const model = generateCity(parseCityInput(medium), PLACEHOLDER_CATALOG);
 const options = { seed: "medium", bounds: model.bounds, carLooks: 8, walkerLooks: 6 };
@@ -74,6 +74,58 @@ describe("poseAt", () => {
     expect(p.heading).toBe(0);
     expect(p.x).toBeCloseTo(0.5);
     expect(p.y).toBeCloseTo(0.66);
+  });
+
+  it("swings through a bend on the diagonal (06.3)", () => {
+    // East into tile (0, 0), then south (+y) out of it: a right turn.
+    const route = {
+      tiles: [
+        { x: -1, y: 0 },
+        { x: 0, y: 0 },
+        { x: 0, y: 1 },
+      ],
+      phase: 0,
+      look: 0,
+    };
+    const facings: number[] = [];
+    let last = poseAt(route, 1, 1, 0.16);
+    for (let t = 1; t < 2; t += 0.01) {
+      const p = poseAt(route, t, 1, 0.16);
+      expect(Math.hypot(p.x - last.x, p.y - last.y)).toBeLessThan(0.02);
+      expect(Math.hypot(p.dx, p.dy)).toBeCloseTo(1);
+      if (facings.at(-1) !== p.facing) facings.push(p.facing);
+      last = p;
+    }
+    // Straight, diagonal (+x+y), then straight down the new road; never back.
+    expect(facings).toEqual([0, 1, 2]);
+  });
+
+  it("turns round through both diagonals at a dead end", () => {
+    const route = {
+      tiles: [
+        { x: 0, y: 0 },
+        { x: 1, y: 0 },
+      ],
+      phase: 0,
+      look: 0,
+    };
+    const facings: number[] = [];
+    for (let t = 1; t < 2; t += 0.01) {
+      const p = poseAt(route, t, 1, 0.16);
+      if (facings.at(-1) !== p.facing) facings.push(p.facing);
+    }
+    // East, then round to the left (north is −y) and back west: 0, 7, 6, 5, 4.
+    expect(facings).toEqual([0, 7, 6, 5, 4]);
+  });
+});
+
+describe("octantOf", () => {
+  it("keeps the straight drawing for a fork's gentle swing", () => {
+    expect(octantOf(1, 0.5)).toBe(0);
+    expect(octantOf(-0.5, -1)).toBe(6);
+    expect(octantOf(1, 1)).toBe(1);
+    expect(octantOf(-1, 1)).toBe(3);
+    expect(octantOf(1, -1)).toBe(7);
   });
 });
 

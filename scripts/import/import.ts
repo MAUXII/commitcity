@@ -496,7 +496,9 @@ for (const source of SOURCES) {
   });
 }
 
-// City cars (citycars.ts): the four views along the road axes of each car.
+// City cars (citycars.ts): the four views along the road axes of each car, then
+// the four diagonal ones (06.3) after all of those, so the axis views keep
+// their numbers: variant look × 4 + side, and 64 + look × 4 + n for octant 2n + 1.
 {
   const out = join(ROOT, "vegetation", "car");
   rmSync(out, { recursive: true, force: true });
@@ -506,10 +508,13 @@ for (const source of SOURCES) {
     const dat = download(`${PAK128_CARS.url}${name}.dat`, "").toString("latin1");
     const sheet = readPng(download(`${PAK128_CARS.url}${name}.png`, ""));
     authors.add(/^copyright\s*=\s*(.+?)\s*$/im.exec(dat)?.[1] ?? "Simutrans pak128 team");
-    for (let side = 0; side < 4; side++)
+    for (let octant = 0; octant < 8; octant++)
       writeFileSync(
-        join(out, `variant-${look * 4 + side}.png`),
-        writePng(carView(sheet, dat, side)),
+        join(
+          out,
+          `variant-${(octant % 2) * CITY_CARS.length * 4 + look * 4 + Math.floor(octant / 2)}.png`,
+        ),
+        writePng(carView(sheet, dat, octant)),
       );
   });
   const manifest = {

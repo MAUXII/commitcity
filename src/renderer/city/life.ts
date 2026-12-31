@@ -15,6 +15,18 @@ import type { CityTextures } from "./textures";
 
 /** Drawings per kind of agent (scripts/import/citycars.ts, scripts/art/walkers.ts). */
 const CAR_LOOKS = 16;
+/**
+ * The car drawing for a look facing view octant `octant` (0 = +x, 1 = +x+y, …,
+ * 7 = +x−y): the four along the axes first, look × 4 + side, then the four
+ * diagonals after all of those (scripts/import/import.ts).
+ */
+const carVariant = (look: number, octant: number) =>
+  (octant % 2) * CAR_LOOKS * 4 + look * 4 + (octant >> 1);
+/** A unit step toward each view octant, in tiles. */
+const OCTANT_STEP: readonly (readonly [number, number])[] = Array.from({ length: 8 }, (_, o) => {
+  const a = (o * Math.PI) / 4;
+  return [Math.round(Math.cos(a) * 1e6) / 1e6, Math.round(Math.sin(a) * 1e6) / 1e6] as const;
+});
 const WALKER_LOOKS = 20;
 /** Frames of a walker's step: contact, passing, the other contact, passing. */
 const WALKER_FRAMES = 4;
@@ -90,10 +102,10 @@ export class CityLife {
   private tile: TileSize = { width: 32, height: 16 };
   private bounds = { minX: 0, minY: 0, maxX: 0, maxY: 0 };
   private plan: LifePlan | null = null;
-  /** Headlight pools toward each view side, shared by every car. */
+  /** Headlight pools toward each view octant, shared by every car. */
   private beams = new Map<number, GraphicsContext>();
   private lampShapes = new Map<number, GraphicsContext>();
-  /** Shadows under a car facing each view side, and under a person. */
+  /** Shadows under a car facing each view octant, and under a person. */
   private shadowShapes = new Map<number, GraphicsContext>();
   private night = 0;
   /** The shares of cars and of people out at this hour (`activityAt`). */
@@ -156,7 +168,8 @@ export class CityLife {
       this.slotSet.add(slot);
     }
     const make = (route: Route, kind: Agent["kind"]) => {
-      const key = kind === "car" ? `decoration/car/${route.look * 4}` : `decoration/walker/0`;
+      const key =
+        kind === "car" ? `decoration/car/${carVariant(route.look, 0)}` : `decoration/walker/0`;
       const sprite = new Sprite(textures.texture(key));
       sprite.scale.set(1 / textures.density(key));
       sprite.cullable = true;
@@ -170,7 +183,7 @@ export class CityLife {
         beam.visible = false;
         lamps.visible = false;
       }
-      const shadow = new Graphics(this.shadowContext(kind === "car" ? 0 : 4, route.look));
+      const shadow = new Graphics(this.shadowContext(kind === "car" ? 0 : -1, route.look));
       shadow.cullable = true;
       const rank = (this.agents.length * 0.6180339887) % 1;
       this.agents.push({ route, sprite, beam, lamps, shadow, kind, slot: null, rank });
@@ -180,12 +193,12 @@ export class CityLife {
   }
 
   /**
-   * Headlight beams on the road ahead of a car facing view `side`, round the
+   * Headlight beams on the road ahead of a car facing view octant `side`, round the
    * car's centre (0, 0): three nested wedges from the nose, each a little wider
    * and fainter, so the light falls off in steps and the asphalt still shows.
    */
   private beamContext(side: number, look: number): GraphicsContext {
-    const key = look * 4 + side;
+    const key = look * 8 + side;
     let c = this.beams.get(key);
     if (!c) {
       c = new GraphicsContext();
@@ -206,23 +219,33 @@ export class CityLife {
   }
 
   /**
-   * The lamps a camera sees on a car facing view `side`: two warm headlamps on
-   * the nose of a car coming toward the viewer, two red tail lamps on one
-   * driving away.
+   * The lamps a camera sees on a car facing view octant `side`: two warm
+   * headlamps on the nose of a car coming toward the viewer, two red tail
+   * lamps on one driving away, and on a car crossing the screen side-on (a
+   * diagonal across it) one of each, on the side facing the camera.
    */
   private lampContext(side: number, look: number): GraphicsContext {
-    const key = look * 4 + side;
+    const key = look * 8 + side;
     let c = this.lampShapes.get(key);
     if (!c) {
       c = new GraphicsContext();
-      const front = side < 2;
+      const [fx, fy] = OCTANT_STEP[side]!;
+      const toward = fx + fy;
       const nose = carNose(look) - LAMP_INSET;
-      const along = front ? nose : -nose;
-      for (const across of [-LAMP_SPREAD, LAMP_SPREAD]) {
+      const lamp = (along: number, across: number, color: number) => {
         const [x, y] = this.offset(side, along, across);
-        c.rect(Math.round(x) - 0.5, Math.round(y) - LAMP_RISE, 1, 1).fill(
-          front ? 0xfff6d8 : 0xe0302a,
-        );
+        c!.rect(Math.round(x) - 0.5, Math.round(y) - LAMP_RISE, 1, 1).fill(color);
+      };
+      if (Math.abs(toward) > 1e-3) {
+        const front = toward > 0;
+        for (const across of [-LAMP_SPREAD, LAMP_SPREAD])
+          lamp(front ? nose : -nose, across, front ? 0xfff6d8 : 0xe0302a);
+      } else {
+        // The near side is the one further down the screen: right of the
+        // heading (−fy, fx) when that points toward the camera.
+        const near = -fy + fx > 0 ? LAMP_SPREAD : -LAMP_SPREAD;
+        lamp(nose, near, 0xfff6d8);
+        lamp(-nose, near, 0xe0302a);
       }
       this.lampShapes.set(key, c);
     }
@@ -230,15 +253,15 @@ export class CityLife {
   }
 
   /**
-   * The soft shadow under a car facing view `side` (0–3): its footprint on the
-   * road, round its centre. Side 4: the small oval under a person's feet.
+   * The soft shadow under a car facing view octant `side` (0–7): its footprint
+   * on the road, round its centre. Side −1: the small oval under a person's feet.
    */
   private shadowContext(side: number, look = 0): GraphicsContext {
-    const key = side === 4 ? -1 : look * 4 + side;
+    const key = side < 0 ? -1 : look * 8 + side;
     let c = this.shadowShapes.get(key);
     if (!c) {
       c = new GraphicsContext();
-      if (side === 4) {
+      if (side < 0) {
         c.ellipse(0, 0, 3, 1).fill({ color: 0x000000, alpha: SHADOW_ALPHA });
       } else {
         const a = carNose(look);
@@ -257,10 +280,9 @@ export class CityLife {
     return c;
   }
 
-  /** Screen offset of a point `along` tiles ahead of a car facing view `side` and `across` to its right. */
+  /** Screen offset of a point `along` tiles ahead of a car facing view octant `side` and `across` to its right. */
   private offset(side: number, along: number, across: number): [number, number] {
-    const fx = side === 0 ? 1 : side === 2 ? -1 : 0;
-    const fy = side === 1 ? 1 : side === 3 ? -1 : 0;
+    const [fx, fy] = OCTANT_STEP[side]!;
     // Right of a heading is the next side round: (fx, fy) → (−fy, fx).
     const dx = fx * along - fy * across;
     const dy = fy * along + fx * across;
@@ -327,9 +349,11 @@ export class CityLife {
           c[0] * (1 - fx) * (1 - fy) + c[1] * fx * (1 - fy) + c[2] * fx * fy + c[3] * (1 - fx) * fy;
       }
       const heading = rotateSide(pose.heading, orientation);
+      // Cars face one of eight ways in view space: a turn of the view is two eighths.
+      const octant = (pose.facing + orientation * 2) % 8;
       const look = agent.route.look;
       const key = car
-        ? `decoration/car/${look * 4 + heading}`
+        ? `decoration/car/${carVariant(look, octant)}`
         : `decoration/walker/${(look * 4 + heading) * WALKER_FRAMES + (Math.floor(t * STEP_RATE + look) % WALKER_FRAMES)}`;
       const texture = textures.texture(key);
       if (sprite.texture !== texture) sprite.texture = texture;
@@ -346,10 +370,7 @@ export class CityLife {
       // Into the slot of the front-most tile the sprite covers: its own, or the
       // one its nose has reached.
       const nose = rotatePoint(
-        {
-          x: pose.x + (pose.heading === 0 ? 0.3 : pose.heading === 2 ? -0.3 : 0),
-          y: pose.y + (pose.heading === 1 ? 0.3 : pose.heading === 3 ? -0.3 : 0),
-        },
+        { x: pose.x + pose.dx * 0.3, y: pose.y + pose.dy * 0.3 },
         orientation,
       );
       const nx = Math.floor(nose.x);
@@ -367,18 +388,19 @@ export class CityLife {
         agent.slot = slot;
       }
       sprite.zIndex = view.x + view.y;
-      if (car) agent.shadow.context = this.shadowContext(heading, look);
+      if (car) agent.shadow.context = this.shadowContext(octant, look);
       agent.shadow.position.set(Math.round(p.x), Math.round(p.y - h));
       agent.shadow.zIndex = view.x + view.y - 0.005;
       if (agent.beam) {
-        agent.beam.context = this.beamContext(heading, look);
+        agent.beam.context = this.beamContext(octant, look);
         agent.beam.position.set(Math.round(p.x), Math.round(p.y - h));
         // Under the car when it drives away from the camera, over the road ahead otherwise.
-        agent.beam.zIndex = view.x + view.y + (heading < 2 ? 0.01 : -0.01);
+        const [fx, fy] = OCTANT_STEP[octant]!;
+        agent.beam.zIndex = view.x + view.y + (fx + fy >= 0 ? 0.01 : -0.01);
         agent.beam.visible = this.night > 0.05;
       }
       if (agent.lamps) {
-        agent.lamps.context = this.lampContext(heading, look);
+        agent.lamps.context = this.lampContext(octant, look);
         agent.lamps.position.set(Math.round(p.x), Math.round(p.y - h));
         agent.lamps.zIndex = view.x + view.y + 0.02;
         agent.lamps.visible = this.night > 0.05;

@@ -117,6 +117,13 @@ const STOP_AT = 0.65;
 /** Where every other car waits instead: a car's length further back, so two waiting cars queue. */
 const STOP_BEHIND = 0.05;
 const PHASE_TRIES = 32;
+/**
+ * Loops tried for a car whose best phase still shares tiles with the cars
+ * before it for more than CLEAR half steps a period (06.3: the longer pak128
+ * cars overlapped more often in busy towns).
+ */
+const LOOP_TRIES = 4;
+const CLEAR = 8;
 /** Trip lengths a car may take: the divisors of PERIOD. */
 const TRIPS: readonly number[] = Array.from({ length: PERIOD }, (_, i) => i + 1).filter(
   (d) => PERIOD % d === 0,
@@ -328,34 +335,41 @@ export function planLife(roads: readonly RoadTile[], options: PlanOptions): Life
     const size = ids.size;
     const taken = walkers ? new Uint8Array(0) : new Uint8Array(steps * size);
     // One trip at half-step resolution, from phase 0: the tile id (or -1
-    // outside the map) and heading bit at each half step. A phase that is a
-    // whole number of half steps just starts this sequence further on.
+    // outside the map), heading bits and the headings it may share the tile
+    // with at each half step. A phase that is a whole number of half steps
+    // just starts this sequence further on. A car going straight or turning
+    // right keeps to its lane, beside oncoming cars; one turning left or
+    // round crosses the oncoming lane (06.3: it swings through on an arc), so
+    // it holds both its headings and shares the tile with no one.
     const trace = (route: Route) => {
       const { tiles, clock } = route;
       const n = tiles.length;
       const half = clock![n]! * 2;
       const at = new Int32Array(half);
       const head = new Uint8Array(half);
+      const allow = new Uint8Array(half);
       let i = 0;
       for (let k = 0; k < half; k++) {
         while (clock![i + 1]! <= k / 2) i++;
         const t = tiles[i]!;
         at[k] = ids.get(key(t.x, t.y)) ?? -1;
-        head[k] = 1 << sideOf(t, tiles[(i + 1) % n]!);
+        const hin = sideOf(tiles[(i - 1 + n) % n]!, t);
+        const hout = sideOf(t, tiles[(i + 1) % n]!);
+        const crosses = hout === (hin + 3) % 4 || hout === (hin + 2) % 4;
+        head[k] = crosses ? (1 << hin) | (1 << hout) : 1 << hout;
+        allow[k] = crosses ? 0 : 1 << ((hout + 2) % 4);
       }
-      return { at, head };
+      return { at, head, allow };
     };
-    for (let i = 0; i < count; i++) {
-      const random = createRandom(`${options.seed}:life:${salt}:${i}`);
+    // One car's loop from a random start, its waits and the phase that meets
+    // the cars before it least: the meetings (half steps sharing a tile).
+    const attempt = (random: ReturnType<typeof createRandom>, look: number, odd: boolean) => {
       const start = starts[Math.floor(random.next() * starts.length)]!;
       const tiles = loop(start, net, random);
-      if (tiles.length < 2) continue;
+      if (tiles.length < 2) return null;
       const phase = random.next() * tiles.length;
-      const look = hash53(`${options.seed}:${salt}-look:${i}`) % looks;
-      if (walkers || tiles.length > PERIOD) {
-        routes.push({ tiles, phase, look });
-        continue;
-      }
+      if (walkers || tiles.length > PERIOD)
+        return { route: { tiles, phase, look } as Route, fewest: 0, trace: null };
       // Waits at junctions to round the trip up to a divisor of the period.
       const n = tiles.length;
       const trip = TRIPS.find((d) => d >= n)!;
@@ -373,11 +387,12 @@ export function planLife(roads: readonly RoadTile[], options: PlanOptions): Life
       const clock = [0];
       for (let j = 0; j < n; j++) clock.push(clock[j]! + waits[j]! + 1);
       clock[n] = trip;
-      const stop = routes.length % 2 ? STOP_BEHIND : STOP_AT;
+      const stop = odd ? STOP_BEHIND : STOP_AT;
       const route: Route = { tiles, phase: 0, look, waits, clock, stop };
       const passes = forkPasses(tiles, net);
       if (passes.length) route.forks = passes;
-      const { at, head } = trace(route);
+      const traced = trace(route);
+      const { at, allow } = traced;
       const half = trip * 2;
       // Half steps from the start of the trip to try, spread round it.
       const first = Math.floor((phase / n) * half);
@@ -388,11 +403,7 @@ export function planLife(roads: readonly RoadTile[], options: PlanOptions): Life
         let meets = 0;
         for (let k = 0, q = off; k < steps && meets < fewest; k++) {
           const id = at[q]!;
-          if (id >= 0) {
-            const h = head[q]!;
-            // Opposite headings are bits h and h rotated by two.
-            if (taken[k * size + id]! & ~(((h << 2) | (h >> 2)) & 15)) meets++;
-          }
+          if (id >= 0 && taken[k * size + id]! & ~allow[q]!) meets++;
           if (++q === half) q = 0;
         }
         if (meets < fewest) {
@@ -401,10 +412,32 @@ export function planLife(roads: readonly RoadTile[], options: PlanOptions): Life
         }
       }
       route.phase = best / 2;
-      for (let k = 0, q = best; k < steps; k++) {
-        const id = at[q]!;
-        if (id >= 0) taken[k * size + id] = taken[k * size + id]! | head[q]!;
-        if (++q === half) q = 0;
+      return { route, fewest, trace: traced };
+    };
+    for (let i = 0; i < count; i++) {
+      const look = hash53(`${options.seed}:${salt}-look:${i}`) % looks;
+      const odd = routes.length % 2 === 1;
+      // A car whose best phase still meets others takes another loop, up to
+      // LOOP_TRIES in all, and drives the one meeting them least (06.3).
+      let chosen: ReturnType<typeof attempt> = null;
+      for (let a = 0; a < (walkers ? 1 : LOOP_TRIES); a++) {
+        const seed = a
+          ? `${options.seed}:life:${salt}:${i}:${a}`
+          : `${options.seed}:life:${salt}:${i}`;
+        const got = attempt(createRandom(seed), look, odd);
+        if (got && (!chosen || got.fewest < chosen.fewest)) chosen = got;
+        if (chosen && chosen.fewest <= CLEAR) break;
+      }
+      if (!chosen) continue;
+      const { route, trace: traced } = chosen;
+      if (traced) {
+        const { at, head } = traced;
+        const half = route.clock![route.tiles.length]! * 2;
+        for (let k = 0, q = route.phase * 2; k < steps; k++) {
+          const id = at[q]!;
+          if (id >= 0) taken[k * size + id] = taken[k * size + id]! | head[q]!;
+          if (++q === half) q = 0;
+        }
       }
       routes.push(route);
     }
@@ -542,8 +575,36 @@ export interface AgentPose {
   y: number;
   /** World side it moves toward (0 = +x, 1 = +y, 2 = -x, 3 = -y). */
   heading: Side;
+  /**
+   * Which way it faces to an eighth of a turn, for cars turning a corner (06.3):
+   * 0 = +x, 1 = +x+y, 2 = +y, 3 = −x+y, 4 = −x, 5 = −x−y, 6 = −y, 7 = +x−y.
+   * Even values are `heading` × 2 except in the middle of a bend.
+   */
+  facing: number;
+  /** The direction it moves in, a unit vector in world tiles. */
+  dx: number;
+  dy: number;
   /** The tile it is in, the front-most of the two it straddles. */
   tile: TilePoint;
+}
+
+/**
+ * Degrees off a road's axis from which a car shows its diagonal drawing. Above
+ * the half-way 22.5° so that the gentle swing of a fork's carriageway (at most
+ * atan ½ ≈ 26.6°) keeps the straight drawing; a bend sweeps through the
+ * diagonal for its middle third.
+ */
+export const DIAGONAL_FROM = 28;
+
+/** The eighth of a turn (`AgentPose.facing`) nearest a direction, with `DIAGONAL_FROM`. */
+export function octantOf(dx: number, dy: number): number {
+  const angle = (Math.atan2(dy, dx) * 180) / Math.PI;
+  const a = (angle + 360) % 360;
+  const axis = Math.round(a / 90) % 4;
+  let off = a - axis * 90;
+  if (off > 180) off -= 360;
+  if (Math.abs(off) < DIAGONAL_FROM) return axis * 2;
+  return (axis * 2 + (off > 0 ? 1 : -1) + 8) % 8;
 }
 
 const sideOf = (from: TilePoint, to: TilePoint): Side =>
@@ -605,43 +666,46 @@ export function poseAt(route: Route, t: number, speed: number, lane: number): Ag
   let x: number;
   let y: number;
   let heading: Side;
+  // The direction of travel (not yet of unit length).
+  let dx: number;
+  let dy: number;
   if (hout === hin) {
     x = entry.x + (exit.x - entry.x) * f;
     y = entry.y + (exit.y - entry.y) * f;
     heading = hin;
+    dx = STEP[hin]!.x;
+    dy = STEP[hin]!.y;
   } else if (hout === (hin + 2) % 4) {
-    // Turning round: across the road to the other lane, side-on in the middle.
-    if (f < 1 / 3) {
-      const g = f * 3;
-      x = entry.x + STEP[hin]!.x * 0.5 * g;
-      y = entry.y + STEP[hin]!.y * 0.5 * g;
-      heading = hin;
-    } else if (f < 2 / 3) {
-      const g = (f - 1 / 3) * 3;
-      const a = { x: entry.x + STEP[hin]!.x * 0.5, y: entry.y + STEP[hin]!.y * 0.5 };
-      const b = { x: exit.x - STEP[hout]!.x * 0.5, y: exit.y - STEP[hout]!.y * 0.5 };
-      x = a.x + (b.x - a.x) * g;
-      y = a.y + (b.y - a.y) * g;
-      heading = ((hin + 3) % 4) as Side;
-    } else {
-      const g = (f - 2 / 3) * 3;
-      const b = { x: exit.x - STEP[hout]!.x * 0.5, y: exit.y - STEP[hout]!.y * 0.5 };
-      x = b.x + (exit.x - b.x) * g;
-      y = b.y + (exit.y - b.y) * g;
-      heading = hout;
-    }
+    // Turning round: a curve across the road to the other lane, side-on in
+    // the middle (a cubic Bézier from the entry, pulled toward the tile's
+    // middle in both lanes, to the exit).
+    const a = { x: entry.x + STEP[hin]!.x * 0.5, y: entry.y + STEP[hin]!.y * 0.5 };
+    const b = { x: exit.x - STEP[hout]!.x * 0.5, y: exit.y - STEP[hout]!.y * 0.5 };
+    const g = 1 - f;
+    x = g * g * g * entry.x + 3 * g * g * f * a.x + 3 * g * f * f * b.x + f * f * f * exit.x;
+    y = g * g * g * entry.y + 3 * g * g * f * a.y + 3 * g * f * f * b.y + f * f * f * exit.y;
+    dx = g * g * (a.x - entry.x) + 2 * g * f * (b.x - a.x) + f * f * (exit.x - b.x);
+    dy = g * g * (a.y - entry.y) + 2 * g * f * (b.y - a.y) + f * f * (exit.y - b.y);
+    heading = f < 1 / 3 ? hin : f < 2 / 3 ? (((hin + 3) % 4) as Side) : hout;
   } else {
-    // A bend: to the crossing of the two lanes, then out.
-    const corner = { x: cx + (ri.x + ro.x) * lane, y: cy + (ri.y + ro.y) * lane };
-    if (f < 0.5) {
-      x = entry.x + (corner.x - entry.x) * f * 2;
-      y = entry.y + (corner.y - entry.y) * f * 2;
-      heading = hin;
-    } else {
-      x = corner.x + (exit.x - corner.x) * (f - 0.5) * 2;
-      y = corner.y + (exit.y - corner.y) * (f - 0.5) * 2;
-      heading = hout;
-    }
+    // A bend: a quarter circle round the tile's corner on the inside of the
+    // turn, so the car swings through the corner instead of pivoting on it,
+    // and the two lanes stay their width apart all the way round (06.3).
+    const kx = cx + (STEP[hout]!.x - STEP[hin]!.x) * 0.5;
+    const ky = cy + (STEP[hout]!.y - STEP[hin]!.y) * 0.5;
+    // From the corner to the entry (a) and to the exit (b): equal, at right angles.
+    const ax = entry.x - kx;
+    const ay = entry.y - ky;
+    const bx = exit.x - kx;
+    const by = exit.y - ky;
+    const phi = (f * Math.PI) / 2;
+    const cos = Math.cos(phi);
+    const sin = Math.sin(phi);
+    x = kx + ax * cos + bx * sin;
+    y = ky + ay * cos + by * sin;
+    dx = -ax * sin + bx * cos;
+    dy = -ay * sin + by * cos;
+    heading = f < 0.5 ? hin : hout;
   }
   if (route.forks)
     for (const pass of route.forks) {
@@ -657,7 +721,16 @@ export function poseAt(route: Route, t: number, speed: number, lane: number): Ag
       const r = right(heading);
       x = pass.x + d.x * fs + q.x * c + r.x * lane;
       y = pass.y + d.y * fs + q.y * c + r.y * lane;
+      // The carriageway's slope: d/ds of the offset, in the direction of travel.
+      const t = Math.min(1, Math.max(0, fs / FORK_ROWS));
+      const slope = (pass.sign * 6 * t * (1 - t)) / FORK_ROWS;
+      const way = pass.out ? 1 : -1;
+      dx = (d.x + q.x * slope) * way;
+      dy = (d.y + q.y * slope) * way;
       break;
     }
-  return { x, y, heading, tile: at };
+  const length = Math.hypot(dx, dy) || 1;
+  dx /= length;
+  dy /= length;
+  return { x, y, heading, facing: octantOf(dx, dy), dx, dy, tile: at };
 }
