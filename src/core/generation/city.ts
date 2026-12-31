@@ -150,6 +150,18 @@ const PATIO_SHARE = 4;
 const LOOKALIKE_RADIUS = 6;
 /** How much further repeats count per tile of footprint past the first. */
 const SIZE_REACH = 0.5;
+type Look = { design: string; model: string; family: string };
+const lookCache = new Map<string, Look>();
+/** The drawing, model and look-alike family of a manifest, worked out once per id. */
+function lookOf(id: string): Look {
+  let look = lookCache.get(id);
+  if (look === undefined) {
+    look = { design: designOf(id), model: modelOf(id), family: lookalikeOf(id) };
+    lookCache.set(id, look);
+  }
+  return look;
+}
+
 /**
  * How far away a repeat of a drawing, a model or a look-alike still costs a
  * building of footprint `f` (`early`: among a small town's first buildings).
@@ -396,7 +408,7 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
 
   // Buildings in placement order, each steering away from its neighbours' drawings.
   const buildings: Building[] = [];
-  const looks: { design: string; model: string; family: string }[] = [];
+  const looks: Look[] = [];
   // Buildings by the NEAR × NEAR cell their origin is in, so each one looks
   // only at the buildings around it. The nearest repeat counts, so the order
   // of the comparisons does not matter.
@@ -458,15 +470,15 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
     // The closer a repeat, the worse: the same drawing counts double the same
     // model, and a look-alike of a neighbour counts like a model.
     const penalty = (manifest: BuildingManifest) => {
-      const id = manifest.id;
-      const d = designs.get(designOf(id));
-      const m = models.get(modelOf(id));
-      const l = families.get(lookalikeOf(id));
+      const { design, model, family } = lookOf(manifest.id);
+      const d = designs.get(design);
+      const m = models.get(model);
+      const l = families.get(family);
       return (
         (d === undefined ? 0 : 2 * (designRadius - d)) +
         (m === undefined ? 0 : modelRadius - m) +
         (l === undefined ? 0 : lookalikeRadius - l) +
-        (row.has(modelOf(id)) && styleOf(manifest) !== "terrace" ? ROW_REPEAT : 0)
+        (row.has(model) && styleOf(manifest) !== "terrace" ? ROW_REPEAT : 0)
       );
     };
     const district = districts.get(p.blockIndex) ?? {
@@ -505,11 +517,7 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
     else nearby.set(cell, [buildings.length]);
     widest = Math.max(widest, building.footprint);
     buildings.push(building);
-    looks.push({
-      design: designOf(building.manifestId),
-      model: modelOf(building.manifestId),
-      family: lookalikeOf(building.manifestId),
-    });
+    looks.push(lookOf(building.manifestId));
   });
 
   // A full block is closed by roads all round. A block still filling up only has
