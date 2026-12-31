@@ -759,6 +759,11 @@ function carCrossings(
         [hout, 1 - ZEBRA - CAR_REACH, 1 + CAR_REACH],
         [4, -CAR_REACH, 1 + CAR_REACH],
       ];
+      // Straight on, the car passes the side roads' crossings a pavement's
+      // width away: from above that reads as driving into whoever is on them.
+      if (hout === hin)
+        for (const side of [(hin + 1) % 4, (hin + 3) % 4])
+          bands.push([side, 0.5 - CARRIAGEWAY - CAR_REACH, 0.5 + CARRIAGEWAY + CAR_REACH]);
       for (const [side, u0, u1] of bands) {
         const k = crossingKey(t, side);
         let list = spans.get(k);
