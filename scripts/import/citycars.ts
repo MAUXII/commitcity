@@ -1,6 +1,7 @@
 // Simutrans pak128 city cars (06.2): the cars that drive through the streets and
 // stand on driveways. pak128 draws them at CommitCity's density 2, so they are
-// used at their own size; only the four views along the road axes are taken.
+// used at their own size: the four views along the road axes and, for cars
+// turning a corner (06.3), the four between them.
 import { type Img, bbox, blank } from "./image";
 import { clearSimutransKey } from "./simutrans";
 
@@ -36,10 +37,12 @@ export const CITY_CARS: readonly string[] = [
 ];
 
 /**
- * The .dat direction drawn for a car heading toward view side 0 (+x, down-right
- * on screen), 1 (+y, down-left), 2 (−x) and 3 (−y). Simutrans' north is up-right.
+ * The .dat direction drawn for a car heading toward each eighth of a turn in
+ * view space, counted clockwise on screen from view side 0: +x (down-right),
+ * +x+y (down), +y (down-left), −x+y (left), −x, −x−y (up), −y, +x−y (right).
+ * Simutrans' north is up-right. Octants 0, 2, 4 and 6 are view sides 0–3.
  */
-const DIRECTIONS = ["E", "S", "W", "N"] as const;
+export const OCTANTS = ["E", "SE", "S", "SW", "W", "NW", "N", "NE"] as const;
 
 /** The image references of a city car's .dat, by direction: file, row, column. */
 export function parseCarDat(
@@ -51,29 +54,84 @@ export function parseCarDat(
   return images;
 }
 
-/**
- * One view of a car on a 64-pixel-wide canvas whose ground centre is 16 pixels
- * above the bottom middle, as the renderer places a car (its tile's centre).
- * pak128 draws each view in a 128-pixel cell, offset into its lane; the car's
- * footprint centre is found from its outline instead: the middle of its width,
- * and a quarter of its width above its lowest pixel (a box along an axis spans
- * twice its footprint's height on screen).
- */
-export function carView(sheet: Img, dat: string, side: number): Img {
-  const ref = parseCarDat(dat)[DIRECTIONS[side]!];
-  if (!ref) throw new Error(`no ${DIRECTIONS[side]} view`);
+/** A view's 128-pixel cell, its key colour cleared and its paint graded. */
+function carCell(sheet: Img, dat: string, octant: number): Img {
+  const ref = parseCarDat(dat)[OCTANTS[octant]!];
+  if (!ref) throw new Error(`no ${OCTANTS[octant]} view`);
   const cell = blank(128, 128);
   for (let y = 0; y < 128; y++) {
     const from = ((ref.row * 128 + y) * sheet.width + ref.col * 128) * 4;
     cell.data.set(sheet.data.subarray(from, from + 128 * 4), y * 128 * 4);
   }
-  const clean = gradeCar(clearSimutransKey(cell));
+  return largestPart(gradeCar(clearSimutransKey(cell)));
+}
+
+/**
+ * Only the car itself: the largest group of touching pixels. A few pak128
+ * cells carry stray pixels from a neighbouring drawing (the kei van's), which
+ * would otherwise widen the outline the footprint is measured from.
+ */
+function largestPart(img: Img): Img {
+  const { width, height } = img;
+  const part = new Int32Array(width * height).fill(-1);
+  const sizes: number[] = [];
+  for (let start = 0; start < width * height; start++) {
+    if (part[start] !== -1 || img.data[start * 4 + 3] === 0) continue;
+    const id = sizes.length;
+    let size = 0;
+    const stack = [start];
+    part[start] = id;
+    while (stack.length) {
+      const p = stack.pop()!;
+      size++;
+      const x = p % width;
+      const y = (p - x) / width;
+      for (let dy = -1; dy <= 1; dy++)
+        for (let dx = -1; dx <= 1; dx++) {
+          const nx = x + dx;
+          const ny = y + dy;
+          if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+          const q = ny * width + nx;
+          if (part[q] !== -1 || img.data[q * 4 + 3] === 0) continue;
+          part[q] = id;
+          stack.push(q);
+        }
+    }
+    sizes.push(size);
+  }
+  if (sizes.length < 2) return img;
+  const keep = sizes.indexOf(Math.max(...sizes));
+  const data = img.data.slice();
+  for (let p = 0; p < width * height; p++) if (part[p] !== keep) data.fill(0, p * 4, p * 4 + 4);
+  return { ...img, data };
+}
+
+/**
+ * One view of a car on a 64-pixel-wide canvas whose ground centre is 16 pixels
+ * above the bottom middle, as the renderer places a car (its tile's centre).
+ * pak128 draws each view in a 128-pixel cell, offset into its lane; the car's
+ * footprint centre is found from its outline instead: the middle of its width,
+ * and, along an axis, a quarter of its width above its lowest pixel (a box
+ * along an axis spans twice its footprint's height on screen). A car on a
+ * diagonal stands straight up or across the screen: its footprint then reaches
+ * half its length (up the screen) or half its width (across) above its lowest
+ * pixel: a quarter of what the view a quarter turn round spans across the
+ * screen (its length or width times √2 × 32).
+ */
+export function carView(sheet: Img, dat: string, octant: number): Img {
+  const clean = carCell(sheet, dat, octant);
   const box = bbox(clean);
   if (!box) throw new Error("empty view");
   // bbox's x1 and y1 are exclusive.
   const width = box.x1 - box.x0;
   const cx = (box.x0 + box.x1) / 2;
-  const gy = box.y1 - width / 4;
+  let gy = box.y1 - width / 4;
+  if (octant % 2 === 1) {
+    // The view a quarter turn round: its width is this car's length or width.
+    const across = bbox(carCell(sheet, dat, (octant + 2) % 8));
+    if (!across) throw new Error("empty view");
+    gy = box.y1 - (across.x1 - across.x0) / 4;
+  }
   // Canvas heights step by 8 (one height unit at density 2).
   const height = Math.max(32, Math.ceil((16 + gy - box.y0 + 1) / 8) * 8);
   const out = blank(64, height);
