@@ -26,7 +26,7 @@ const WALKER_LANE = 0.41;
 const PERSON = 0.06;
 /** Footprints in tiles (length, width): the 05.0 box cars and the pak128 city cars. */
 const SIZES = { "05.0 cars": [0.45, 0.225], "06.2 cars": [0.54, 0.24] } as const;
-const SECONDS = 600;
+const SECONDS = Number(process.env.SECONDS_SAMPLED ?? 600);
 const STEP = 0.25;
 
 const specs = process.argv.slice(2);
