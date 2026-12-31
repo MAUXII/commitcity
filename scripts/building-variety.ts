@@ -41,6 +41,7 @@ if (args.includes("--catalog")) {
 
 const cities = args.filter((a) => !a.startsWith("--"));
 const NEAR = 3;
+const BIG_NEAR = 8;
 for (const spec of cities.length ? cities : ["typical", "medium", "large"]) {
   const [fixture, owner, repos] = spec.split(":");
   let input = parseCityInput(JSON.parse(readFileSync(join("fixtures", `${fixture}.json`), "utf8")));
@@ -81,6 +82,23 @@ for (const spec of cities.length ? cities : ["typical", "medium", "large"]) {
     if (mod) nearModel++;
     if (touch) touchingFamily++;
   }
+  // Big buildings are seen from further: a 2 × 2 or larger building with a
+  // look-alike of its size within BIG_NEAR tiles.
+  const big = bs.filter((b) => b.footprint >= 2);
+  const bigPairs: string[] = [];
+  let bigNear = 0;
+  for (const a of big) {
+    const fa = lookalikeOf(a.manifestId);
+    const twin = big.find(
+      (b) => b !== a && lookalikeOf(b.manifestId) === fa && gap(a, b) <= BIG_NEAR,
+    );
+    if (!twin) continue;
+    bigNear++;
+    if (bs.indexOf(a) < bs.indexOf(twin))
+      bigPairs.push(
+        `${fa} (${a.origin.x},${a.origin.y})–(${twin.origin.x},${twin.origin.y}) gap ${gap(a, twin)}`,
+      );
+  }
   const models = new Map<string, number>();
   for (const b of bs)
     models.set(lookalikeOf(b.manifestId), (models.get(lookalikeOf(b.manifestId)) ?? 0) + 1);
@@ -99,6 +117,9 @@ for (const spec of cities.length ? cities : ["typical", "medium", "large"]) {
   );
   console.log(
     `look-alike within ${NEAR} tiles: ${pct(nearFamily, bs.length)} (touching ${pct(touchingFamily, bs.length)}), same model within ${NEAR}: ${pct(nearModel, bs.length)}`,
+  );
+  console.log(
+    `big (2x2+) look-alike within ${BIG_NEAR} tiles: ${pct(bigNear, big.length)} of ${big.length}${bigPairs.length ? `: ${bigPairs.slice(0, 6).join("; ")}` : ""}`,
   );
   console.log(`top families: ${top.map(([k, n]) => `${k} ${n}`).join(", ")}`);
   console.log(

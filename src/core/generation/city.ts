@@ -148,6 +148,23 @@ const ROW_REPEAT = 12;
 const PATIO_SHARE = 4;
 /** Look-alike drawings (districts.ts) are not repeated within this many tiles. */
 const LOOKALIKE_RADIUS = 6;
+/** How much further repeats count per tile of footprint past the first. */
+const SIZE_REACH = 0.5;
+/**
+ * How far away a repeat of a drawing, a model or a look-alike still costs a
+ * building of footprint `f` (`early`: among a small town's first buildings).
+ * A big building is seen from further away, so its repeats count further out:
+ * the radii grow by SIZE_REACH for each tile of footprint past the first (06.1).
+ */
+export function repeatRadii(f: number, early: boolean) {
+  const size = 1 + (Math.min(f, 3) - 1) * SIZE_REACH;
+  return {
+    designRadius: DESIGN_RADIUS * size,
+    modelRadius: (f >= 3 || early ? LANDMARK_RADIUS : MODEL_RADIUS) * size,
+    lookalikeRadius: LOOKALIKE_RADIUS * size,
+  };
+}
+
 /**
  * The first this many buildings (a small town, or the oldest part of a city) repeat
  * no model while another fits. Counted in placement order, not by city size, so a
@@ -398,8 +415,8 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
         b.origin.y - (p.origin.y + f),
         p.origin.y - (b.origin.y + b.footprint),
       );
-    const modelRadius = f >= 3 || i < SMALL_TOWN ? LANDMARK_RADIUS : MODEL_RADIUS;
-    const reach = Math.max(DESIGN_RADIUS, modelRadius, LOOKALIKE_RADIUS);
+    const { designRadius, modelRadius, lookalikeRadius } = repeatRadii(f, i < SMALL_TOWN);
+    const reach = Math.max(designRadius, modelRadius, lookalikeRadius);
     const designs = new Map<string, number>();
     const models = new Map<string, number>();
     const families = new Map<string, number>();
@@ -434,9 +451,9 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
           const { design, model, family } = looks[j]!;
           if (along(b) < ROW_RADIUS) row.add(model);
           if (g >= reach) continue;
-          if (g < DESIGN_RADIUS) designs.set(design, Math.min(g, designs.get(design) ?? g));
+          if (g < designRadius) designs.set(design, Math.min(g, designs.get(design) ?? g));
           if (g < modelRadius) models.set(model, Math.min(g, models.get(model) ?? g));
-          if (g < LOOKALIKE_RADIUS) families.set(family, Math.min(g, families.get(family) ?? g));
+          if (g < lookalikeRadius) families.set(family, Math.min(g, families.get(family) ?? g));
         }
     // The closer a repeat, the worse: the same drawing counts double the same
     // model, and a look-alike of a neighbour counts like a model.
@@ -446,9 +463,9 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
       const m = models.get(modelOf(id));
       const l = families.get(lookalikeOf(id));
       return (
-        (d === undefined ? 0 : 2 * (DESIGN_RADIUS - d)) +
+        (d === undefined ? 0 : 2 * (designRadius - d)) +
         (m === undefined ? 0 : modelRadius - m) +
-        (l === undefined ? 0 : LOOKALIKE_RADIUS - l) +
+        (l === undefined ? 0 : lookalikeRadius - l) +
         (row.has(modelOf(id)) && styleOf(manifest) !== "terrace" ? ROW_REPEAT : 0)
       );
     };

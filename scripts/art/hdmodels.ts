@@ -32,7 +32,7 @@ const STOREY = 7.5;
 
 // Materials ---------------------------------------------------------------------
 
-type Texture = "brick" | "render" | "siding" | "stone" | "concrete" | "timber";
+type Texture = "brick" | "render" | "siding" | "stone" | "concrete" | "timber" | "boards";
 
 interface Wall {
   color: RGB;
@@ -56,6 +56,8 @@ const WALLS = {
   concrete: { color: rgb("a6a6a2"), texture: "concrete" },
   darkConcrete: { color: rgb("6f7074"), texture: "concrete" },
   timber: { color: rgb("8a5e3c"), texture: "timber" },
+  larch: { color: rgb("9a6a42"), texture: "boards" },
+  charred: { color: rgb("44403c"), texture: "boards" },
 } satisfies Record<string, Wall>;
 
 const ROOFS = {
@@ -96,6 +98,12 @@ function wallColor(w: Wall, s: Surface, seed: string): RGB {
       return mul(w.color, (p[2] % 1 < 0.22 ? 0.84 : 1) * (0.97 + cell(2) * 0.06));
     case "timber":
       return mul(w.color, (p[2] % 1.2 < 0.25 ? 0.75 : 1) * (0.9 + cell(1) * 0.2));
+    case "boards": {
+      // Vertical boards, each a slightly different tone, with dark joints.
+      const board = Math.floor(along / 0.9);
+      const joint = along % 0.9 < 0.2 ? 0.72 : 1;
+      return mul(w.color, joint * (0.88 + noise(seed, "bd", board) * 0.24));
+    }
     case "stone": {
       const row = Math.floor(p[2] / 1.5);
       const block = noise(seed, row, Math.floor((along + (row % 2)) / 2.5));
@@ -122,6 +130,8 @@ interface WindowRow {
   railing?: boolean;
   /** Arched heads (old brick and stone). */
   arch?: boolean;
+  /** Flower boxes under the ground-floor sills. */
+  boxes?: boolean;
 }
 
 interface Facade {
@@ -147,9 +157,9 @@ interface Facade {
 }
 
 /** Index and position within the window slot a coordinate falls in, if any. */
-function slot(s: number, s0: number, s1: number, width: number, period: number) {
+function slotAt(s: number, s0: number, s1: number, width: number, period: number, margin = 1.5) {
   const len = s1 - s0;
-  const n = Math.max(1, Math.floor((len - 1.5 + (period - width)) / period));
+  const n = Math.max(1, Math.floor((len - margin + (period - width)) / period));
   const start = s0 + (len - (n * period - (period - width))) / 2;
   const k = Math.floor((s - start) / period);
   if (k < 0 || k >= n) return null;
@@ -161,14 +171,68 @@ function glassAt(seed: string, x: number, y: number, w: number, h: number, lit =
   // Reflection: lighter towards the upper left of each pane; some curtains.
   const r = noise(seed, "curtain");
   const reflect = Math.max(0, 1 - (x / w) * 0.8 - (1 - y / h) * 0.6);
-  let c = mix(GLASS, GLASS_LIGHT, reflect * 0.55);
+  let c = mix(GLASS, GLASS_LIGHT, reflect * 0.4);
   if (r < 0.35 && x < w * 0.35) c = mix(CURTAIN, c, 0.25);
   if (noise(seed, "lit") < lit) c = mix(c, rgb("f2d48a"), 0.35);
-  return c;
+  return mul(c, 0.82);
 }
+
+/**
+ * Trim of a wall material: the lintels, quoins and corner boards that frame
+ * openings and corners (lighter stone on brick, white boards on siding).
+ */
+function trimOf(w: Wall): RGB {
+  switch (w.texture) {
+    case "brick":
+      return mix(w.color, rgb("e4dccb"), 0.62);
+    case "siding":
+      return mix(w.color, FRAME, 0.7);
+    case "stone":
+      return mix(w.color, rgb("e8e0cc"), 0.45);
+    case "timber":
+    case "boards":
+      return mul(w.color, 0.62);
+    default:
+      return mix(w.color, rgb("f4f0e6"), 0.5);
+  }
+}
+
+const PLINTH = rgb("6e6a64");
 
 /** A paint for a box that is a building storey stack. */
 function facade(f: Facade): Paint {
+  const inner = facadeBase(f);
+  const trim = trimOf(f.wall);
+  return (s) => {
+    const c = inner(s);
+    if (!s.wall || s.wall.side === "back") return c;
+    const z = s.p[2] - f.bounds.z0;
+    const [s0, s1] =
+      s.wall.side === "left" ? [f.bounds.u0, f.bounds.u1] : [f.bounds.v0, f.bounds.v1];
+    const height = f.bounds.z1 - f.bounds.z0;
+    // A darker foundation course, with a shadow line above it.
+    const plain = c === WALL_MARK.last;
+    if (f.ground !== "shop" && f.bounds.z0 <= 0.01 && plain) {
+      if (z < 0.8) return mul(PLINTH, 0.92 + noise(f.seed, "pl", Math.floor(s.wall.s)) * 0.12);
+      if (z < 1.05) return mul(c, 0.8);
+    }
+    // Shade under the eaves.
+    if (z > height - 0.6 && height > 3) return mul(c, 0.78);
+    // Quoins or corner boards at both ends of the wall.
+    const edge = Math.min(s.wall.s - s0, s1 - s.wall.s);
+    if (edge < 0.45 && edge >= 0 && height > 3 && plain) {
+      if (f.wall.texture === "brick" || f.wall.texture === "stone")
+        return Math.floor(z / 1.1) % 2 ? mul(trim, 0.94) : edge < 0.3 ? trim : c;
+      return trim;
+    }
+    return c;
+  };
+}
+
+/** The last plain wall colour facadeBase returned (so trim never covers windows). */
+const WALL_MARK: { last: RGB | null } = { last: null };
+
+function facadeBase(f: Facade): (s: Surface) => RGB {
   return (s) => {
     if (!s.wall || s.wall.side === "back") {
       if (s.n[2] > 0.9)
@@ -185,7 +249,7 @@ function facade(f: Facade): Paint {
     const base = f.base ?? 0;
     const floor = Math.floor((z - base) / f.storey);
     const zf = z - base - floor * f.storey;
-    const wallOf = (w: Wall) => wallColor(w, s, f.seed);
+    const wallOf = (w: Wall) => (WALL_MARK.last = wallColor(w, s, f.seed));
     // Cornice bands between storeys.
     if (f.bands && zf < 0.5 && floor > 0 && floor <= f.storeys) return f.bands;
     // Ground floor.
@@ -217,32 +281,56 @@ function facade(f: Facade): Paint {
         if (Math.abs(sAlong - d) < 1 && zf < 5)
           return zf > 4.5 || Math.abs(sAlong - d) > 0.75 ? FRAME : DOOR;
       }
-      if (f.ground === "none" || f.ground === "garage" || f.ground === "door") {
-        if (f.ground === "door") {
-          // Small windows either side of the door.
-          const w = slot(sAlong, s0, s1, f.windows.width, f.windows.period);
-          if (
-            w &&
-            zf > f.windows.sill &&
-            zf < f.windows.sill + f.windows.height &&
-            !(f.door && f.door.side === side && Math.abs(sAlong - (s0 + (s1 - s0) * f.door.at)) < 2)
-          )
-            return windowPixel(f, side, floor, w, zf, s);
-        }
+      if (f.ground === "none" || (f.ground === "garage" && f.door?.side === side))
         return wallOf(plinth);
-      }
+      // "door", or a garage's other walls: windows like the floors above, laid
+      // out either side of the door.
     }
     if (floor < 0 || floor >= f.storeys) return wallOf(f.wall);
+    // On the door's wall the ground floor's windows keep clear of the door.
+    const doorAt = f.door && f.door.side === side ? s0 + (s1 - s0) * f.door.at : null;
+    const clear = f.ground === "garage" ? 2.6 : 1.2;
+    const segs: [number, number][] =
+      floor === 0 && doorAt !== null
+        ? (
+            [
+              [s0, doorAt - clear],
+              [doorAt + clear, s1],
+            ] as [number, number][]
+          ).filter(([a, b]) => b - a >= f.windows.width + 1)
+        : [[s0, s1]];
+    const slot = (at: number, a: number, b: number, width: number, period: number) => {
+      const pad = (width - f.windows.width) / 2;
+      for (const [p, q] of segs)
+        if (at >= p - pad && at <= q + pad)
+          return slotAt(at, p + a - s0, q + b - s1, width, period, segs.length > 1 ? 0.75 : 1.5);
+      return null;
+    };
     const w = slot(sAlong, s0, s1, f.windows.width, f.windows.period);
     if (w && zf > f.windows.sill && zf < f.windows.sill + f.windows.height)
       return windowPixel(f, side, floor, w, zf, s);
+    // Lintel over each window, a little wider than it; a shadow under the sill.
+    const top = f.windows.sill + f.windows.height;
+    if (!f.windows.arch && zf >= top && zf < top + 0.55) {
+      const wide = slot(sAlong, s0 - 0.35, s1 + 0.35, f.windows.width + 0.7, f.windows.period);
+      if (wide) return mul(trimOf(f.wall), zf < top + 0.15 ? 0.82 : 1);
+    }
+    if (f.windows.boxes && floor === 0 && zf > f.windows.sill - 1.3 && zf <= f.windows.sill) {
+      const box = slot(sAlong, s0 - 0.2, s1 + 0.2, f.windows.width + 0.4, f.windows.period);
+      if (box) return bloom(`${f.seed}${side}`, sAlong, zf - f.windows.sill + 1.3);
+    }
+    if (w && zf > f.windows.sill - 0.85 && zf <= f.windows.sill - 0.5)
+      return mul(wallColor(f.wall, s, f.seed), 0.72);
     // Shutters beside the windows.
     if (f.windows.shutters && zf > f.windows.sill && zf < f.windows.sill + f.windows.height) {
       const wider = slot(sAlong, s0 - 1, s1 + 1, f.windows.width + 2, f.windows.period);
       if (wider) return mul(f.windows.shutters, zf % 0.7 < 0.2 ? 0.8 : 1);
     }
-    // Sills.
-    if (w && zf > f.windows.sill - 0.5 && zf <= f.windows.sill) return mul(FRAME, 0.92);
+    // Sills, a little wider than the window.
+    if (zf > f.windows.sill - 0.5 && zf <= f.windows.sill) {
+      const wide = slot(sAlong, s0 - 0.3, s1 + 0.3, f.windows.width + 0.6, f.windows.period);
+      if (wide) return mul(FRAME, zf < f.windows.sill - 0.3 ? 0.78 : 0.95);
+    }
     return wallOf(f.wall);
   };
 }
@@ -266,6 +354,9 @@ function windowPixel(
   )
     return wallColor(f.wall, s, f.seed);
   if (w.x < 0.5 || w.x > width - 0.5 || y < 0.5 || y > height - 0.5) return frame;
+  // The pane sits back in the wall: the head of the opening shades its top.
+  if (y > height - 1.1)
+    return mul(glassAt(`${f.seed}${side}${floor}${w.k}`, w.x, y, width, height, f.lit), 0.62);
   if (width >= 3 && Math.abs(w.x - width / 2) < 0.25) return frame;
   if (height >= 4 && Math.abs(y - height * 0.62) < 0.25) return frame;
   if (f.windows.railing && y < 1.6)
@@ -279,7 +370,7 @@ function windowPixel(
 function roofPaint(color: RGB, seed: string, kind: "tiles" | "slate" | "metal" = "tiles"): Paint {
   return (s) => {
     const { p, n } = s;
-    if (Math.abs(n[2]) < 0.05) return mul(color, 0.8); // gable end trims are walls; eaves edge
+    if (Math.abs(n[2]) < 0.05) return mul(color, 0.55); // the eaves' edge: a dark fascia line
     const row = kind === "metal" ? 0 : Math.floor(p[2] / (kind === "slate" ? 0.6 : 0.8));
     const seam =
       kind === "metal"
@@ -290,7 +381,15 @@ function roofPaint(color: RGB, seed: string, kind: "tiles" | "slate" | "metal" =
           ? 0.8
           : 1;
     const tile = noise(seed, row, Math.floor((p[0] - p[1]) / 1.2 + row * 0.5));
-    return mul(color, seam * (0.9 + tile * 0.18));
+    // Weathering in patches a few tiles across.
+    const patch = noise(
+      seed,
+      "wx",
+      Math.floor(p[0] / 3),
+      Math.floor(p[1] / 3),
+      Math.floor(p[2] / 2),
+    );
+    return mul(color, (seam === 1 ? 1 : 0.88) * seam * (0.86 + tile * 0.26) * (0.95 + patch * 0.1));
   };
 }
 
@@ -316,6 +415,15 @@ const foliage =
     return mul(LEAF, 0.75 + k * 0.5 + s.n[2] * 0.1);
   };
 
+const BLOOMS = [rgb("d8434a"), rgb("e8c04a"), rgb("f0eee6"), rgb("c86aa8"), rgb("e8803a")];
+
+/** Leaves with flowers in them: a planter, a bed, a box under a window. */
+function bloom(seed: string, a: number, b: number): RGB {
+  const k = noise(seed, "bl", Math.floor(a * 1.6), Math.floor(b * 1.6));
+  if (k < 0.34) return BLOOMS[Math.floor(noise(seed, "bc", Math.floor(a * 1.6)) * 5)]!;
+  return mul(LEAF, 0.6 + k * 0.45);
+}
+
 // Lots --------------------------------------------------------------------------
 
 function lawnLot(seed: string): HdPart {
@@ -323,11 +431,28 @@ function lawnLot(seed: string): HdPart {
     solid: hbox(0, 0, -1, T, T, 0),
     noShadow: true,
     paint: (s) => {
-      const k = noise(seed, "g", Math.floor(s.p[0] * 2), Math.floor(s.p[1] * 2));
-      const edge = s.p[0] > T - 1 || s.p[1] > T - 1 ? 0.92 : 1;
-      return mul(LAWN, (0.86 + k * 0.26) * edge);
+      const [u, v] = [s.p[0], s.p[1]];
+      const k = noise(seed, "g", Math.floor(u * 2), Math.floor(v * 2));
+      // Mown stripes, darker clumps and a few daisies.
+      const stripe = Math.floor((u + v) / 2.2) % 2 ? 1.04 : 0.97;
+      const clump = noise(seed, "c", Math.floor(u / 1.5), Math.floor(v / 1.5)) < 0.18 ? 0.86 : 1;
+      if (noise(seed, "f", Math.floor(u * 2), Math.floor(v * 2)) < 0.015)
+        return rgb(noise(seed, "fc", Math.floor(u * 2)) < 0.5 ? "e8e4d0" : "e0c850");
+      const edge = u > T - 1 || v > T - 1 ? 0.92 : 1;
+      return mul(LAWN, (0.88 + k * 0.2) * edge * stripe * clump);
     },
   };
+}
+
+/** A raised bed of flowers along a wall or path. */
+function flowerBed(u0: number, v0: number, u1: number, v1: number, seed: string): HdPart[] {
+  return [
+    { solid: hbox(u0, v0, -1, u1, v1, 0.35), paint: () => rgb("5a4634") },
+    {
+      solid: hbox(u0 + 0.15, v0 + 0.15, 0.35, u1 - 0.15, v1 - 0.15, 0.9),
+      paint: (s) => bloom(seed, s.p[0] + s.p[2], s.p[1] + s.p[2]),
+    },
+  ];
 }
 
 function pavedLot(seed: string, color = PAVING): HdPart {
@@ -381,6 +506,23 @@ const tree = (u: number, v: number, h: number, r: number, seed: string): HdPart[
   { solid: hcyl(u, v, 0.4, 0, h), paint: () => rgb("5a4030") },
   { solid: hsphere(u, v, h + r * 0.6, r), paint: foliage(seed) },
 ];
+
+/** A slim garden conifer: a trunk and three stacked cones of dark needles. */
+const conifer = (u: number, v: number, h: number, seed: string): HdPart[] => {
+  const needles: Paint = (s) =>
+    mul(
+      rgb("2f5a2c"),
+      0.75 +
+        noise(seed, Math.floor(s.p[0] * 2), Math.floor(s.p[1] * 2), Math.floor(s.p[2] * 2)) * 0.45,
+    );
+  const parts: HdPart[] = [{ solid: hcyl(u, v, 0.3, 0, h * 0.3), paint: () => rgb("4a3628") }];
+  for (let k = 0; k < 3; k++) {
+    const r = 1.4 - k * 0.35;
+    const z0 = h * (0.2 + k * 0.25);
+    parts.push({ solid: hpyramid(u - r, v - r, u + r, v + r, z0, h * 0.42), paint: needles });
+  }
+  return parts;
+};
 
 // Building helpers --------------------------------------------------------------
 
@@ -872,7 +1014,7 @@ const office: Model = {
       }
       if (variant === "c") {
         // Punched square windows on a grid.
-        const w = slot(
+        const w = slotAt(
           s.wall.s,
           s.wall.side === "left" ? b.u0 : b.v0,
           s.wall.side === "left" ? b.u1 : b.v1,
@@ -1708,7 +1850,8 @@ const crossGable: Model = {
       hedge(flip ? 9 : 0.3, T - 1.2, flip ? T - 0.3 : 3.8, T - 0.3, 1, seed),
     ];
     if (variant === "b") parts.push(bush(flip ? 3 : 13.8, 2.2, 1.4, seed + "b"));
-    // A round window high in the street gable.
+    parts.push(...flowerBed(flip ? 11.8 : 0.8, 9.4, flip ? 15.2 : 3.8, 10.6, seed + "fb"));
+    if (variant === "a") parts.push(...conifer(14.4, 14.2, 6, seed + "cf"));
     return parts;
   },
 };
@@ -1782,6 +1925,11 @@ const capeCottage: Model = {
     parts.push(bush(variant === "c" ? 13.5 : 2.5, 2.4, 1.5, seed + "b"));
     if (variant !== "a")
       parts.push(bush(4, b.v1 + 1.8, 1, seed + "c"), bush(12, b.v1 + 1.8, 1, seed + "d"));
+    else
+      parts.push(
+        ...flowerBed(2.8, b.v1 + 0.2, 6.6, b.v1 + 1.3, seed + "fa"),
+        ...flowerBed(9.4, b.v1 + 0.2, 13.2, b.v1 + 1.3, seed + "fb"),
+      );
     return parts;
   },
 };
@@ -1858,6 +2006,8 @@ const foursquare: Model = {
       hedge(du + 1.6, T - 1.2, T - 0.3, T - 0.3, 0.9, seed + "h"),
     );
     if (variant === "b") parts.push(...tree(14.3, 3, 4.5, 1.8, seed + "t"));
+    if (variant === "a") parts.push(...conifer(1.5, 3.2, 6.5, seed + "cf"));
+    parts.push(...flowerBed(b.u1 + 0.4, 6, T - 0.4, 10.5, seed + "fb"));
     return parts;
   },
 };
@@ -1945,6 +2095,10 @@ const gambrelHouse: Model = {
       );
     else parts.push(...picketFence(0.4, T - 0.4, T - 0.8, [6.8, 9.2]));
     if (variant === "b") parts.push(bush(14, 2.4, 1.4, seed + "b"));
+    parts.push(
+      ...flowerBed(3, b.v1 + 0.3, 6.4, b.v1 + 1.4, seed + "fa"),
+      ...flowerBed(9.6, b.v1 + 0.3, 13, b.v1 + 1.4, seed + "fb"),
+    );
     return parts;
   },
 };
@@ -2026,6 +2180,16 @@ const farmhouse: Model = {
         stoneWall(0.3, T - 1, 4.6, T - 0.3, seed),
         stoneWall(7.4, T - 1, T - 0.3, T - 0.3, seed),
       );
+    // A kitchen garden beside the house: dug soil and rows of vegetables.
+    if (variant !== "b") {
+      parts.push({
+        solid: hbox(11.8, 10.4, -1, 15.4, 14.6, 0.1),
+        noShadow: true,
+        paint: flat(rgb("6a5038"), seed + "soil", 0.16),
+      });
+      for (let v = 10.8; v < 14.4; v += 1.1)
+        parts.push({ solid: hbox(12.1, v, 0.1, 15.1, v + 0.55, 0.7), paint: foliage(seed + v) });
+    }
     return parts;
   },
 };
@@ -2096,8 +2260,12 @@ const semiDetached: Model = {
           },
         );
       }
-    // A hedge between the two front gardens.
+    // A hedge between the two front gardens, a flower bed in each.
     parts.push(hedge(mid - 0.4, 10.5, mid + 0.4, T - 0.3, 1.1, seed));
+    parts.push(
+      ...flowerBed(4.4, 12.4, 7.2, 13.6, seed + "fa"),
+      ...flowerBed(8.8, 12.4, 11.6, 13.6, seed + "fb"),
+    );
     return parts;
   },
 };
@@ -2110,11 +2278,14 @@ const shedHouse: Model = {
   levels: [1, 2],
   variants: ["a", "b", "c"],
   parts: ({ level, seed, variant }) => {
-    const clad = pick(`${seed}w`, [WALLS.timber, WALLS.white, WALLS.whiteSiding, WALLS.cream]);
+    const clad = pick(`${seed}w`, [WALLS.larch, WALLS.white, WALLS.charred, WALLS.cream]);
     const h = level === 2 ? 2 * STOREY - 1 : STOREY;
     const b = { u0: 2.5, v0: 3, u1: 10.5, v1: 12, z0: 0, z1: h };
     const glassy: Paint = (s) => {
       if (!s.wall) return wallColor(clad, s, seed);
+      // A dark concrete plinth and a shadow line under the roof.
+      if (s.p[2] < 0.6) return mul(rgb("5a5a5c"), 0.95 + noise(seed, Math.floor(s.wall.s)) * 0.1);
+      if (s.p[2] > h - 0.5) return mul(wallColor(clad, s, seed), 0.7);
       const zf = s.p[2] % STOREY;
       // Tall glazing on the street wall, slit windows on the side.
       if (
@@ -2144,7 +2315,7 @@ const shedHouse: Model = {
         return glassAt(seed + "s" + Math.floor(s.wall.s / 3), 0.3, zf, 0.7, STOREY);
       return wallColor(clad, s, seed);
     };
-    const side = variant === "b" ? WALLS.white : clad === WALLS.timber ? WALLS.grey : WALLS.timber;
+    const side = variant === "b" ? WALLS.white : clad === WALLS.larch ? WALLS.grey : WALLS.larch;
     const parts: HdPart[] = [
       lawnLot(seed),
       { solid: hbox(b.u0, b.v0, 0, b.u1, b.v1, h), paint: glassy },
@@ -2169,7 +2340,21 @@ const shedHouse: Model = {
         paint: flat(rgb("9a9890"), seed),
       },
       path(5, b.v1, 6.6, T, seed),
+      // A thin steel canopy over the front door.
+      { solid: hbox(4.4, b.v1, 4.8, 7.2, b.v1 + 1.6, 5.05), paint: () => rgb("3a3c40") },
     ];
+    // Ornamental grasses in a gravel bed by the door.
+    parts.push({
+      solid: hbox(7, 12.6, -1, 10.2, 15, 0.12),
+      noShadow: true,
+      paint: flat(rgb("a8a49a"), seed + "gv", 0.2),
+    });
+    for (const [u, v] of [
+      [7.8, 13.3],
+      [9.3, 13.8],
+      [8.2, 14.5],
+    ] as const)
+      parts.push({ solid: hsphere(u, v, 0.4, 0.6, 0), paint: () => rgb("b8a868") });
     if (variant === "c")
       parts.push(
         { solid: hbox(2.2, 12.5, 0, 4.2, 15.5, 0.9), paint: flat(rgb("8a8a86"), seed) },
@@ -2195,7 +2380,8 @@ const stoneCottage: Model = {
     const wall = variant === "b" ? WALLS.white : variant === "c" ? WALLS.yellowBrick : WALLS.stone;
     const roof = pick(`${seed}r`, [ROOFS.slate, ROOFS.brown, ROOFS.terracotta]);
     const h = level === 2 ? STOREY : 5;
-    const b = { u0: 3.5, v0: 4.5, u1: 12, v1: 10.5, z0: 0, z1: h };
+    const b = { u0: 2, v0: 4.5, u1: 12, v1: 10.5, z0: 0, z1: h };
+    const shutters = pick(`${seed}s`, [rgb("3f5a3a"), rgb("5a3a2a"), rgb("6a2e2a")]);
     const parts: HdPart[] = [
       lawnLot(seed),
       {
@@ -2206,9 +2392,17 @@ const stoneCottage: Model = {
           bounds: b,
           storeys: 1,
           storey: h,
-          windows: { width: 1.6, height: 2.2, sill: 1.4, period: 3.2, frame: rgb("d8d2c4") },
+          windows: {
+            width: 2,
+            height: 2.8,
+            sill: 1.2,
+            period: 3,
+            frame: rgb("e4ded0"),
+            shutters,
+            boxes: true,
+          },
           ground: "door",
-          door: { side: "left", at: 0.4 },
+          door: { side: "left", at: 0.47 },
         }),
       },
       {
@@ -2226,14 +2420,41 @@ const stoneCottage: Model = {
       },
       // A lean-to porch.
       {
-        solid: hgableAt(5.6, b.v1, 8.6, b.v1 + 1.6, 3.8, 0.8, "u", 0),
+        solid: hgableAt(5.4, b.v1, 8.4, b.v1 + 1.6, 3.8, 0.8, "u", 0),
         paint: roofPaint(roof, seed),
       },
-      path(6.2, b.v1, 8, T, seed),
+      path(6, b.v1, 7.8, T, seed),
       stoneWall(0.3, T - 1, 5.8, T - 0.3, seed),
       stoneWall(8.4, T - 1, T - 0.3, T - 0.3, seed),
       stoneWall(0.3, 0.3, 1.1, T - 1, seed),
     ];
+    // Small gabled dormers in the roof, front and back, with windows like the walls'.
+    for (const [du, dv] of [
+      [4.4, b.v1 - 1.2],
+      [9.4, b.v1 - 1.2],
+      [4.4, b.v0 + 1.2],
+      [9.4, b.v0 + 1.2],
+    ] as const) {
+      const zb = h + 0.6;
+      const db = { u0: du - 1.3, v0: dv - 1.3, u1: du + 1.3, v1: dv + 1.3, z0: zb, z1: zb + 3.6 };
+      parts.push(
+        {
+          solid: hbox(db.u0, db.v0, db.z0, db.u1, db.v1, db.z1),
+          paint: facade({
+            wall,
+            seed: seed + du + dv,
+            bounds: db,
+            storeys: 1,
+            storey: 3.6,
+            windows: { width: 2, height: 2.6, sill: 0.5, period: 3, frame: rgb("e4ded0") },
+          }),
+        },
+        {
+          solid: hgable(db.u0 - 0.2, db.v0 - 0.2, db.u1 + 0.2, db.v1 + 0.2, db.z1, 1.1, "v"),
+          paint: roofPaint(roof, seed, roof === ROOFS.slate ? "slate" : "tiles"),
+        },
+      );
+    }
     // Vegetable rows behind the wall.
     for (let u = 9; u < 14.5; u += 1.4)
       parts.push({ solid: hbox(u, 11.8, 0, u + 0.7, 14.2, 0.5), paint: foliage(seed + u) });
@@ -2483,7 +2704,7 @@ const gableTerrace: Model = {
             windows: { width: 1.6, height: 3.6, sill: 1.6, period: 2.6, arch: variant === "c" },
             ground: "door",
             door: { side: "left", at: 0.3 },
-            bands: variant === "a" ? mul(wall.color, 1.2) : undefined,
+            bands: variant === "a" ? mul(wall.color, 1.2) : trimOf(wall),
           }),
         },
         {
@@ -2535,8 +2756,8 @@ const ranchHouse: Model = {
     ]);
     const roof = pick(`${seed}r`, [ROOFS.brown, ROOFS.anthracite, ROOFS.slate]);
     const h = STOREY - 1.5 + (level - 1) * 1.2;
-    const b = { u0: 1.5, v0: 3, u1: 10.5, v1: 10, z0: 0, z1: h };
-    const g = { u0: 10.5, v0: 4, u1: 15, v1: 12.5, z0: 0, z1: h - 0.6 };
+    const b = { u0: 0.5, v0: 3, u1: 11, v1: 10, z0: 0, z1: h };
+    const g = { u0: 11, v0: 4, u1: 15.5, v1: 12.5, z0: 0, z1: h - 0.6 };
     const parts: HdPart[] = [
       lawnLot(seed),
       {
@@ -2547,13 +2768,19 @@ const ranchHouse: Model = {
           bounds: b,
           storeys: 1,
           storey: h,
-          windows: { width: 3.2, height: 2.6, sill: 1.6, period: 4.4 },
+          windows: {
+            width: 2.2,
+            height: 3,
+            sill: 1.3,
+            period: 2.7,
+            shutters: pick(`${seed}s`, [rgb("6a2e2a"), rgb("5a3a2a"), rgb("3f5a3a")]),
+          },
           ground: "door",
-          door: { side: "left", at: 0.62 },
+          door: { side: "left", at: 0.905 },
         }),
       },
       {
-        solid: hhip(b.u0 - 0.8, b.v0 - 0.8, b.u1 + 0.4, b.v1 + 0.9, h, 2.4),
+        solid: hhip(b.u0 - 0.3, b.v0 - 0.8, b.u1 + 0.4, b.v1 + 0.9, h, 2.4),
         paint: roofPaint(roof, seed, "slate"),
       },
       {
@@ -2564,7 +2791,7 @@ const ranchHouse: Model = {
           bounds: g,
           storeys: 1,
           storey: g.z1,
-          windows: { width: 2, height: 2, sill: 2, period: 4 },
+          windows: { width: 2.2, height: 3, sill: 1.3, period: 3.6 },
           ground: "garage",
           door: { side: "left", at: 0.5 },
         }),
@@ -2578,11 +2805,11 @@ const ranchHouse: Model = {
         noShadow: true,
         paint: flat(rgb("8e8c86"), seed),
       },
-      path(6, b.v1, 7.6, T, seed),
+      path(9.2, b.v1, 10.8, T, seed),
       ...chimney(3.4, 5.4, h + 1, 2.8, variant === "a" ? WALLS.stone : WALLS.brownBrick, seed),
     ];
     // Planting along the front wall.
-    for (let u = 2; u < 5.8; u += 1.3) parts.push(bush(u, b.v1 + 0.9, 0.7, seed + u));
+    parts.push(...flowerBed(b.u0 + 0.3, b.v1 + 0.2, 8.6, b.v1 + 1.3, seed + "fb"));
     if (variant === "b") parts.push(...tree(3, 13.5, 4, 1.8, seed + "t"));
     else parts.push(bush(2.6, 13.6, 1.2, seed + "b"));
     return parts;
@@ -2620,6 +2847,7 @@ const walkup: Model = {
           storey: STOREY,
           windows: { width: 2.4, height: 3.4, sill: 1.6, period: 3.6 },
           ground: "windows",
+          bands: trimOf(wall),
         }),
       },
       // Low-pitched roof, or a flat roof behind a parapet (c).
@@ -2666,6 +2894,12 @@ const walkup: Model = {
         );
     }
     parts.push(path(7.2, b.v1 + 1.2, 8.8, T, seed));
+    // A flat canopy over the entrance, a plinth course, beds along the front.
+    parts.push(
+      { solid: hbox(6.4, b.v1 + 1.2, 4.6, 9.6, b.v1 + 2.6, 5), paint: () => rgb("4a4c52") },
+      ...flowerBed(3, b.v1 + 0.3, 6.4, b.v1 + 1.5, seed + "fa"),
+      ...flowerBed(9.6, b.v1 + 0.3, 13, b.v1 + 1.5, seed + "fb"),
+    );
     parts.push(
       hedge(0.3, T - 1.1, 6.6, T - 0.3, 0.9, seed),
       hedge(9.4, T - 1.1, T - 0.3, T - 0.3, 0.9, seed + "h"),
@@ -2827,7 +3061,9 @@ function fade(png: PNG): PNG {
 const root = join("assets", "buildings");
 const VIEWS = [0, 1, 2, 3] as const;
 let count = 0;
-for (const model of HD_MODELS) {
+// HD_ONLY=name,name redraws just those models (while iterating on art).
+const only = process.env.HD_ONLY?.split(",");
+for (const model of HD_MODELS.filter((m) => !only || only.includes(m.name))) {
   for (const level of model.levels) {
     for (const variant of model.variants) {
       const id = `${model.family}-hd${model.name}${variant}-l${level}`;
@@ -2845,6 +3081,7 @@ for (const model of HD_MODELS) {
           samples: 2,
           height: 150,
           turn: (view - front + 4) % 4,
+          edges: 0.78,
         });
         const png = fit(img);
         writeFileSync(join(dir, `view-${view}.png`), PNG.sync.write(png));
