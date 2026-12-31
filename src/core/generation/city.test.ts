@@ -8,7 +8,7 @@ import { PLACEHOLDER_CATALOG, PLACEHOLDER_MANIFESTS, createCatalog } from "@/cor
 import { type CityInput, type CityModel, parseCityInput } from "@/core/model";
 import { hash53 } from "@/core/random";
 import { GENERATOR_VERSION } from "@/core/version";
-import { generateCity } from "./city";
+import { generateCity, repeatRadii } from "./city";
 import { findCollisions } from "./invariants";
 
 const FIXTURES: Record<string, CityInput> = {
@@ -466,6 +466,18 @@ describe("generateCity", () => {
     // one family, so six models per family run out sooner than in a mixed city;
     // the real catalogue has far more.
     expect(close).toBeLessThanOrEqual(7);
+  });
+
+  it("counts repeats of big buildings further out than of houses (06.1)", () => {
+    const house = repeatRadii(1, false);
+    const mid = repeatRadii(2, false);
+    const big = repeatRadii(3, false);
+    for (const k of ["designRadius", "modelRadius", "lookalikeRadius"] as const) {
+      expect(mid[k]).toBe(house[k] * 1.5);
+      expect(big[k]).toBeGreaterThan(mid[k]);
+    }
+    expect(repeatRadii(4, false)).toEqual(big);
+    expect(repeatRadii(1, true).modelRadius).toBeGreaterThan(house.modelRadius);
   });
 
   it("never puts a building or decoration on water, and roads only as short straight bridges", () => {

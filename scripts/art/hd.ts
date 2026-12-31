@@ -133,6 +133,12 @@ export interface RenderOptions {
    * light from the upper left (ART_DIRECTION.md §5, §8).
    */
   turn?: number;
+  /**
+   * Darkening of pixels just behind a nearer edge (eaves over a wall, a post
+   * before a porch, a chimney against its roof): 1 keeps them, 0.8 draws a
+   * crisp contact line like the pre-rendered set's. Default 1.
+   */
+  edges?: number;
 }
 
 /**
@@ -158,6 +164,7 @@ export function renderHd(parts: readonly HdPart[], opt: RenderOptions) {
   const view = toModel(VIEW, false);
   const light = toModel(TO_LIGHT, false);
 
+  let lastDepth = 0;
   const trace = (x: number, y: number): RGB | null => {
     // Screen offset in world units from the footprint's top vertex.
     const o: Vec = toModel([x / 2 + 500, -x / 2 + 500, -y + 500], true);
@@ -167,6 +174,7 @@ export function renderHd(parts: readonly HdPart[], opt: RenderOptions) {
       if (h && (!best || h.t < best.t - 1e-6)) best = { ...h, part };
     }
     if (!best) return null;
+    lastDepth = best.t;
     const p: Vec = [o[0] + best.t * view[0], o[1] + best.t * view[1], o[2] + best.t * view[2]];
     const n = best.n;
     // Walls facing ±x are painted like the right wall, ±y like the left one, so a
@@ -204,18 +212,21 @@ export function renderHd(parts: readonly HdPart[], opt: RenderOptions) {
     return [color[0] * k + spec, color[1] * k + spec, color[2] * k + spec];
   };
 
+  const depth = new Float32Array(width * height).fill(Infinity);
   for (let py = 0; py < height; py++)
     for (let px = 0; px < width; px++) {
       let r = 0;
       let g = 0;
       let b = 0;
       let n = 0;
+      let t = 0;
       for (let sy = 0; sy < samples; sy++)
         for (let sx = 0; sx < samples; sx++) {
           const x = (px + (sx + 0.5) / samples) / density - tiles * 16;
           const y = (py + (sy + 0.5) / samples) / density - diamondTop;
           const c = trace(x, y);
           if (!c) continue;
+          t += lastDepth;
           r += c[0];
           g += c[1];
           b += c[2];
@@ -227,7 +238,26 @@ export function renderHd(parts: readonly HdPart[], opt: RenderOptions) {
       data[i + 1] = clamp(g / n);
       data[i + 2] = clamp(b / n);
       data[i + 3] = 255;
+      depth[py * width + px] = t / n;
     }
+  const edges = opt.edges ?? 1;
+  if (edges < 1) {
+    // A pixel whose neighbour above or to the left is clearly nearer lies just
+    // behind an edge: shade it, reading the edge out like a drawn line.
+    const GAP = 1.5 * Math.sqrt(3);
+    const dark = new Uint8Array(width * height);
+    for (let py = 1; py < height; py++)
+      for (let px = 1; px < width - 1; px++) {
+        const k = py * width + px;
+        if (depth[k] === Infinity) continue;
+        const d = depth[k]!;
+        if (depth[k - width]! < d - GAP || depth[k - 1]! < d - GAP || depth[k + 1]! < d - GAP)
+          dark[k] = 1;
+      }
+    for (let k = 0; k < width * height; k++)
+      if (dark[k])
+        for (let c = 0; c < 3; c++) data[k * 4 + c] = Math.round(data[k * 4 + c]! * edges);
+  }
   return { width, height, data };
 }
 
