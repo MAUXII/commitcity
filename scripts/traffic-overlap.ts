@@ -9,7 +9,13 @@ import { join } from "node:path";
 import { type PackedAssets, createCatalog, withPlaceholders } from "../src/core/assets";
 import { generateCity, generateOutskirts } from "../src/core/generation";
 import { planLife, poseAt } from "../src/core/life/traffic";
-import { VEHICLE_BODIES, VEHICLE_SLOTS, vehicleNose, vehicleOf } from "../src/core/life/vehicles";
+import {
+  VEHICLE_BODIES,
+  VEHICLE_SLOTS,
+  vehicleHalfWidth,
+  vehicleNose,
+  vehicleOf,
+} from "../src/core/life/vehicles";
 import { parseCityInput } from "../src/core/model";
 import { grownInput } from "../src/ui/city/growth";
 
@@ -58,6 +64,7 @@ for (const spec of specs.length ? specs : ["typical", "medium", "large", "medium
     bounds,
     carLooks: VEHICLE_SLOTS.length,
     carNose: vehicleNose,
+    carHalfWidth: vehicleHalfWidth,
     walkerLooks: 20,
   });
   const ms = performance.now() - started;

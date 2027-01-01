@@ -43,7 +43,7 @@ export const VEHICLE_BODIES: readonly VehicleBody[] = [
   // 06.7: a short school bus (about 7 × 2.3 m), a motorbike and rider, a
   // minivan, a full-size pickup, a kei van, a tipper lorry and a boxy compact.
   { kind: "bus", nose: 0.42, halfWidth: 0.14, lamps: 2 },
-  { kind: "motorbike", nose: 0.13, halfWidth: 0.05, lamps: 1 },
+  { kind: "motorbike", nose: 0.17, halfWidth: 0.06, lamps: 1 },
   { kind: "van", nose: 0.19, halfWidth: 0.09, lamps: 2 },
   { kind: "pickup", nose: 0.31, halfWidth: 0.13, lamps: 2 },
   { kind: "van", nose: 0.2, halfWidth: 0.09, lamps: 2 },
@@ -79,3 +79,7 @@ export const vehicleOf = (look: number): number => VEHICLE_SLOTS[look % VEHICLE_
 
 /** Tiles from the centre to the nose of a car planned with look `look` (`PlanOptions.carNose`). */
 export const vehicleNose = (look: number): number => VEHICLE_BODIES[vehicleOf(look)]!.nose;
+
+/** Half the width, in tiles, of a car planned with look `look` (`PlanOptions.carHalfWidth`). */
+export const vehicleHalfWidth = (look: number): number =>
+  VEHICLE_BODIES[vehicleOf(look)]!.halfWidth;

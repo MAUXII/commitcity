@@ -47,6 +47,13 @@ export interface Route {
   stop?: number;
   /** Cars only, longer than everyday: tiles from the centre past the nose with room for a person (06.7). */
   reach?: number;
+  /**
+   * Cars only, long bodies: how far they cut into the corner in a left bend,
+   * at the middle of it, so the outer front corner keeps off the pavement
+   * corner where people wait (06.7). Only the drawn path: the time round the
+   * bend is unchanged.
+   */
+  hug?: number;
   /** Cars only: where the loop goes through a fork, so the car follows the drawn carriageway's curve. */
   forks?: ForkPass[];
   /**
@@ -102,6 +109,8 @@ export interface PlanOptions {
    * further away. Leave out for cars all of one size.
    */
   carNose?: (look: number) => number;
+  /** Half a car's width in tiles, by its look (06.7), for `Route.hug`; everyday 0.12 if left out. */
+  carHalfWidth?: (look: number) => number;
 }
 
 /** Paved road tiles per car, and pavement tiles per walker (TheoTown-like, never a jam). */
@@ -167,6 +176,21 @@ const WALKER_STOP = 0.08;
 const CAR_REACH = 0.33;
 /** The nose of the everyday car that STOP_AT and CAR_REACH are set for, in tiles. */
 const CAR_NOSE = 0.27;
+/**
+ * How far from a left bend's corner a body's outer corner may reach (06.7):
+ * people wait on the far pavement, about 0.91 tiles from that corner.
+ */
+const BEND_CLEAR = 0.8;
+
+/**
+ * How far into a left bend (radius 0.5 + CAR_LANE round the tile's corner) a
+ * body must cut so that its outer front corner stays within BEND_CLEAR.
+ */
+function bendHug(nose: number, halfWidth: number): number {
+  const room = BEND_CLEAR * BEND_CLEAR - nose * nose;
+  const radius = room > 0 ? Math.sqrt(room) - halfWidth : 0;
+  return Math.max(0, 0.5 + CAR_LANE - radius);
+}
 /** How deep a junction's zebra crossing is, from the tile's edge, in tiles. */
 const ZEBRA = 0.15;
 /** Driving time a walker leaves clear before and after a car, either side. */
@@ -530,6 +554,11 @@ export function planLife(roads: readonly RoadTile[], options: PlanOptions): Life
       const stop = odd ? STOP_BEHIND : STOP_AT - longer;
       const route: Route = { tiles, phase: 0, look, waits, clock, stop };
       if (longer > 0) route.reach = CAR_REACH + longer;
+      const hug = bendHug(
+        options.carNose?.(look) ?? CAR_NOSE,
+        options.carHalfWidth?.(look) ?? 0.12,
+      );
+      if (hug > 0) route.hug = hug;
       const passes = forkPasses(tiles, net);
       if (passes.length) route.forks = passes;
       const traced = trace(route);
@@ -1395,8 +1424,11 @@ export function poseAt(route: Route, t: number, speed: number, lane: number): Ag
     const phi = (f * Math.PI) / 2;
     const cos = Math.cos(phi);
     const sin = Math.sin(phi);
-    x = kx + ax * cos + bx * sin;
-    y = ky + ay * cos + by * sin;
+    // A long body turning left cuts in toward the corner, most at the middle.
+    const pull =
+      route.hug && hout === (hin + 3) % 4 ? 1 - (route.hug / (0.5 + lane)) * Math.sin(2 * phi) : 1;
+    x = kx + (ax * cos + bx * sin) * pull;
+    y = ky + (ay * cos + by * sin) * pull;
     dx = -ax * sin + bx * cos;
     dy = -ay * sin + by * cos;
     heading = f < 0.5 ? hin : hout;

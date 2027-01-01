@@ -11,6 +11,7 @@ import {
   WALKER_SPEED,
   planLife,
   poseAt,
+  vehicleHalfWidth,
   vehicleNose,
   vehicleOf,
 } from "@/core/life";
@@ -152,6 +153,7 @@ export class CityLife {
         bounds: model.bounds,
         carLooks: VEHICLE_SLOTS.length,
         carNose: vehicleNose,
+        carHalfWidth: vehicleHalfWidth,
         walkerLooks: WALKER_LOOKS,
       });
       this.planned = model;

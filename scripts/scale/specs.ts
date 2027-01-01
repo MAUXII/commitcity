@@ -89,7 +89,7 @@ const VEHICLE_SIZES: Readonly<
   // A small two-axle tipper.
   lorry: { length: r(6, 8), width: r(2.2, 2.5), height: r(1.2, 3.2), band: TRUE },
   // With its rider, who is drawn as the walkers are (about 1.4 × life).
-  motorbike: { length: r(1.9, 2.3), width: r(0.7, 0.9), height: r(1.2, 1.7), band: RIDDEN },
+  motorbike: { length: r(1.9, 2.5), width: r(0.7, 0.9), height: r(1.2, 1.7), band: RIDDEN },
 };
 
 export const DECORATION_SPECS: Readonly<Record<string, KindSpec>> = {

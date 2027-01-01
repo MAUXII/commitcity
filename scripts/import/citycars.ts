@@ -39,7 +39,7 @@ export const CITY_CARS: readonly string[] = [
   "mhz_car_5",
   "ms_civic_biege",
   "school_bus_0",
-  "moto_rider_1",
+  "moto_rider_0",
   "ms_van1_red",
   "pmnv_pickup_2",
   "ms_hijet_green",
@@ -74,7 +74,8 @@ function carCell(sheet: Img, dat: string, octant: number): Img {
     const from = ((ref.row * 128 + y) * sheet.width + ref.col * 128) * 4;
     cell.data.set(sheet.data.subarray(from, from + 128 * 4), y * 128 * 4);
   }
-  return largestPart(gradeCar(clearSimutransKey(cell)));
+  const name = /^name\s*=\s*(\S+)/im.exec(dat)?.[1]?.toLowerCase() ?? "";
+  return largestPart(gradeCar(clearSimutransKey(cell), CALMER[name]));
 }
 
 /**
@@ -168,7 +169,14 @@ export function carView(sheet: Img, dat: string, octant: number): Img {
  * taxi or a white van does not outshine the buildings. Lamps (saturated red or
  * pale warm yellow, small) and dark glass and tyres stay as drawn.
  */
-export function gradeCar(img: Img): Img {
+/**
+ * Cars whose paint still outshone the street after the usual grading (06.7
+ * review: the school bus's yellow, the full-size pickup's red): saturation of
+ * strongly coloured paint, instead of the usual 0.86.
+ */
+const CALMER: Readonly<Record<string, number>> = { school_bus_0: 0.72, pmnv_pickup_2: 0.7 };
+
+export function gradeCar(img: Img, calmer?: number): Img {
   const data = img.data.slice();
   for (let i = 0; i < data.length; i += 4) {
     if (data[i + 3] === 0) continue;
@@ -182,7 +190,7 @@ export function gradeCar(img: Img): Img {
     if (lamp || max < 60) continue;
     let k = 1;
     let s = 1;
-    if (sat > 0.45) s = 0.86;
+    if (sat > 0.45) s = calmer ?? 0.86;
     if (sat < 0.15 && max > 215) k = 0.93;
     const mean = (r + g + b) / 3;
     for (let c = 0; c < 3; c++) {
