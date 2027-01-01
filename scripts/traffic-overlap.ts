@@ -81,13 +81,126 @@ for (const spec of specs.length ? specs : ["typical", "medium", "large", "medium
     }
     line.push(`people under a car: ${met} of ${walkerSamples} samples`);
   }
+  // Cars and people at crossings (06.5). A stop is used if someone passes in
+  // front of the car's nose while it stands. A walker is crossing while inside
+  // a junction's carriageway (the cross through the tile's middle, off the
+  // corner pavements); the wait before a crossing is how long they stood at the
+  // kerb just before it, and a crossing is "in front of a car" if a standing
+  // car's nose is near them on the way. An abrupt speed change is one of more
+  // than a third of full speed between samples.
+  {
+    let moving = 0;
+    let harsh = 0;
+    let stops = 0;
+    let empty = 0;
+    let emptySeconds = 0;
+    let crossings = 0;
+    let fronted = 0;
+    const waits: number[] = [];
+    let before = plan.cars.map((r) => poseAt(r, -STEP, CAR_SPEED, CAR_LANE));
+    let walkBefore = plan.walkers.map((w) => poseAt(w, -STEP, WALKER_SPEED, WALKER_LANE));
+    const speeds = plan.cars.map(() => CAR_SPEED);
+    const standing = plan.cars.map(() => null as null | { used: boolean; seconds: number });
+    const walking = plan.walkers.map(() => ({
+      still: 0,
+      wait: 0,
+      on: false,
+      front: false,
+      last: 0,
+      at: -9,
+    }));
+    const roadSet = new Set(roads.map((r) => `${r.x},${r.y}`));
+    const junction = (x: number, y: number) =>
+      [
+        [1, 0],
+        [0, 1],
+        [-1, 0],
+        [0, -1],
+      ].filter(([dx, dy]) => roadSet.has(`${x + dx!},${y + dy!}`)).length !== 2;
+    const seen = (t: { x: number; y: number }) =>
+      t.x >= bounds.minX && t.x <= bounds.maxX && t.y >= bounds.minY && t.y <= bounds.maxY;
+    for (let t = 0; t < SECONDS; t += STEP) {
+      const cars = plan.cars.map((r) => poseAt(r, t, CAR_SPEED, CAR_LANE));
+      const people = plan.walkers.map((w) => poseAt(w, t, WALKER_SPEED, WALKER_LANE));
+      const noses: { x: number; y: number }[] = [];
+      cars.forEach((c, i) => {
+        const b = before[i]!;
+        const v = Math.hypot(c.x - b.x, c.y - b.y) / STEP;
+        const inside = seen(c.tile);
+        if (inside) {
+          moving++;
+          if (v < 2 && Math.abs(v - speeds[i]!) > CAR_SPEED / 3) harsh++;
+        }
+        speeds[i] = v < 2 ? v : CAR_SPEED;
+        const stop = standing[i];
+        if (v < 0.02 && inside) {
+          const nx = c.x + (c.dx ?? 1) * 0.5;
+          const ny = c.y + (c.dy ?? 0) * 0.5;
+          noses.push({ x: nx, y: ny });
+          const near = people.some((p) => Math.hypot(p.x - nx, p.y - ny) < 0.45);
+          if (stop) {
+            stop.used ||= near;
+            stop.seconds += STEP;
+          } else standing[i] = { used: near, seconds: STEP };
+        } else if (stop) {
+          stops++;
+          if (!stop.used) {
+            empty++;
+            emptySeconds += stop.seconds;
+          }
+          standing[i] = null;
+        }
+      });
+      people.forEach((p, i) => {
+        const w = walking[i]!;
+        const b = walkBefore[i]!;
+        const still = Math.hypot(p.x - b.x, p.y - b.y) < 0.01;
+        const fx = p.x - Math.floor(p.x) - 0.5;
+        const fy = p.y - Math.floor(p.y) - 0.5;
+        const on =
+          seen(p.tile) &&
+          junction(p.tile.x, p.tile.y) &&
+          Math.min(Math.abs(fx), Math.abs(fy)) < 0.3 &&
+          !still;
+        if (on && !w.on) {
+          w.on = true;
+          w.front = false;
+          w.wait = t - w.at < 1.5 ? w.last : 0;
+        }
+        if (w.on) w.front ||= noses.some((n) => Math.hypot(p.x - n.x, p.y - n.y) < 0.45);
+        if (!on && w.on && !still) {
+          w.on = false;
+          crossings++;
+          waits.push(w.wait);
+          if (w.front) fronted++;
+        }
+        if (!still && w.still > 0) {
+          w.last = w.still;
+          w.at = t;
+        }
+        w.still = still ? w.still + STEP : 0;
+      });
+      before = cars;
+      walkBefore = people;
+    }
+    waits.sort((a, b) => a - b);
+    const mean = waits.reduce((a, b) => a + b, 0) / Math.max(1, waits.length);
+    const p95 = waits[Math.floor(waits.length * 0.95)] ?? 0;
+    const minutes = SECONDS / 60;
+    line.push(
+      `stops used ${stops - empty} of ${stops} (empty car-seconds ${(emptySeconds / minutes).toFixed(1)}/min)   crossings ${(crossings / minutes).toFixed(1)}/min, in front of a standing car ${((100 * fronted) / Math.max(1, crossings)).toFixed(0)}%, wait mean ${mean.toFixed(1)} s p95 ${p95.toFixed(1)} s   abrupt speed changes ${((100 * harsh) / Math.max(1, moving)).toFixed(2)}%`,
+    );
+  }
   for (const [name, [length, width]] of Object.entries(SIZES)) {
     let samples = 0;
     let overlapping = 0;
     const kinds: Record<string, number> = {};
+    // The longest any two cars stay overlapping, in seconds (06.5).
+    let runs = new Map<string, number>();
+    let longest = 0;
     for (let t = 0; t < SECONDS; t += STEP) {
       const boxes = plan.cars
-        .map((r) => poseAt(r, t, CAR_SPEED, CAR_LANE))
+        .map((r, id) => ({ ...poseAt(r, t, CAR_SPEED, CAR_LANE), id }))
         .filter(
           (p) =>
             p.tile.x >= bounds.minX &&
@@ -107,7 +220,7 @@ for (const spec of specs.length ? specs : ["typical", "medium", "large", "medium
           ][p.heading]!;
           const ux = "dx" in p ? (p as { dx: number }).dx : step[0]!;
           const uy = "dy" in p ? (p as { dy: number }).dy : step[1]!;
-          return { x: p.x, y: p.y, ux, uy, heading: p.heading };
+          return { x: p.x, y: p.y, ux, uy, heading: p.heading, id: p.id };
         });
       const overlaps = (a: (typeof boxes)[number], b: (typeof boxes)[number]) => {
         // Separating axes: the two axes of each rectangle.
@@ -126,10 +239,17 @@ for (const spec of specs.length ? specs : ["typical", "medium", "large", "medium
         return true;
       };
       samples += boxes.length;
+      const next = new Map<string, number>();
       for (let i = 0; i < boxes.length; i++) {
         const a = boxes[i]!;
         const hit = boxes.find((b, j) => j !== i && overlaps(a, b));
         if (!hit) continue;
+        if (a.id < hit.id) {
+          const k = `${a.id},${hit.id}`;
+          const run = (runs.get(k) ?? 0) + STEP;
+          next.set(k, run);
+          longest = Math.max(longest, run);
+        }
         overlapping++;
         const kind =
           hit.heading === a.heading
@@ -139,9 +259,10 @@ for (const spec of specs.length ? specs : ["typical", "medium", "large", "medium
               : "crossing";
         kinds[kind] = (kinds[kind] ?? 0) + 1;
       }
+      runs = next;
     }
     line.push(
-      `${name}: ${((100 * overlapping) / Math.max(1, samples)).toFixed(2)}% overlapping (${Object.entries(
+      `${name}: longest ${longest.toFixed(2)} s, ${((100 * overlapping) / Math.max(1, samples)).toFixed(2)}% overlapping (${Object.entries(
         kinds,
       )
         .map(([k, n]) => `${k} ${n}`)

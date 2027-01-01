@@ -196,6 +196,54 @@ describe("people crossing the road (06.4)", () => {
   });
 });
 
+describe("cars changing speed (06.5)", () => {
+  it("brakes into a stop and pulls away gradually", () => {
+    let stops = 0;
+    const dt = 0.1;
+    for (const route of plan.cars) {
+      const n = route.tiles.length;
+      // Not through a dead end's U-turn, whose curve is not drawn at an even pace.
+      const uturns = new Set(
+        route.tiles
+          .filter((_, i) => {
+            const a = route.tiles[(i - 1 + n) % n]!;
+            const b = route.tiles[(i + 1) % n]!;
+            return a.x === b.x && a.y === b.y;
+          })
+          .map((t) => `${t.x},${t.y}`),
+      );
+      const seconds = route.clock![n]! / CAR_SPEED;
+      let a = poseAt(route, 0, CAR_SPEED, CAR_LANE);
+      let b = poseAt(route, dt, CAR_SPEED, CAR_LANE);
+      for (let t = 2 * dt; t < seconds; t += dt) {
+        const c = poseAt(route, t, CAR_SPEED, CAR_LANE);
+        const v0 = Math.hypot(b.x - a.x, b.y - a.y) / dt;
+        const v1 = Math.hypot(c.x - b.x, c.y - b.y) / dt;
+        const near = [a, b, c].some((p) => uturns.has(`${p.tile.x},${p.tile.y}`));
+        // Never more than a fifth of full speed gained or lost in a tenth of a second.
+        if (!near) expect(Math.abs(v1 - v0)).toBeLessThan(CAR_SPEED / 5);
+        if (v1 < 0.01 && v0 >= 0.01) stops++;
+        a = b;
+        b = c;
+      }
+    }
+    expect(stops).toBeGreaterThan(0);
+  });
+
+  it("stops for people only at junctions people walk through, a couple per car", () => {
+    const walked = new Set(plan.walkers.flatMap((w) => w.tiles.map((t) => `${t.x},${t.y}`)));
+    for (const route of plan.cars) {
+      const n = route.tiles.length;
+      const long = route.waits!.map((w, i) => (w >= 4 ? i : -1)).filter((i) => i >= 0);
+      expect(long.length).toBeLessThanOrEqual(2);
+      for (const i of long) {
+        const c = route.tiles[(i + 1) % n]!;
+        expect(walked.has(`${c.x},${c.y}`)).toBe(true);
+      }
+    }
+  });
+});
+
 describe("octantOf", () => {
   it("keeps the straight drawing for a fork's gentle swing", () => {
     expect(octantOf(1, 0.5)).toBe(0);
