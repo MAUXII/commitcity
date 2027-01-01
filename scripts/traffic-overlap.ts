@@ -81,6 +81,53 @@ for (const spec of specs.length ? specs : ["typical", "medium", "large", "medium
     }
     line.push(`people under a car: ${met} of ${walkerSamples} samples`);
   }
+  // Stops with nobody crossing in front of the car, and how hard cars brake
+  // (06.5): a stop counts as used if someone passes in front of the car's nose
+  // while it stands; an abrupt change is a speed change between samples of
+  // over a third of full speed.
+  {
+    let moving = 0;
+    let harsh = 0;
+    let stops = 0;
+    let empty = 0;
+    let before = plan.cars.map((r) => poseAt(r, -STEP, CAR_SPEED, CAR_LANE));
+    const speeds = plan.cars.map(() => CAR_SPEED);
+    const standing = plan.cars.map(() => null as null | { used: boolean });
+    for (let t = 0; t < SECONDS; t += STEP) {
+      const cars = plan.cars.map((r) => poseAt(r, t, CAR_SPEED, CAR_LANE));
+      const people = plan.walkers.map((w) => poseAt(w, t, WALKER_SPEED, WALKER_LANE));
+      cars.forEach((c, i) => {
+        const b = before[i]!;
+        const v = Math.hypot(c.x - b.x, c.y - b.y) / STEP;
+        const seen =
+          c.tile.x >= bounds.minX &&
+          c.tile.x <= bounds.maxX &&
+          c.tile.y >= bounds.minY &&
+          c.tile.y <= bounds.maxY;
+        if (seen) {
+          moving++;
+          if (v < 2 && Math.abs(v - speeds[i]!) > CAR_SPEED / 3) harsh++;
+        }
+        speeds[i] = v < 2 ? v : CAR_SPEED;
+        const stop = standing[i];
+        if (v < 0.02 && seen) {
+          const nx = c.x + (c.dx ?? 1) * 0.5;
+          const ny = c.y + (c.dy ?? 0) * 0.5;
+          const near = people.some((p) => Math.hypot(p.x - nx, p.y - ny) < 0.45);
+          if (stop) stop.used ||= near;
+          else standing[i] = { used: near };
+        } else if (stop) {
+          stops++;
+          if (!stop.used) empty++;
+          standing[i] = null;
+        }
+      });
+      before = cars;
+    }
+    line.push(
+      `stops with nobody in front ${empty} of ${stops}   abrupt speed changes ${((100 * harsh) / Math.max(1, moving)).toFixed(2)}%`,
+    );
+  }
   for (const [name, [length, width]] of Object.entries(SIZES)) {
     let samples = 0;
     let overlapping = 0;

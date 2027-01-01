@@ -163,8 +163,25 @@ const WALK_MARGIN = 0.4;
 /** Spare time on a walker's trip, for waiting at kerbs: a share of the walk, and per crossing in tiles walked. */
 const WALK_SPARE = 0.3;
 const WALK_SPARE_STOP = 2;
-/** How long a car waits at the line before a crossing for people to cross, in tiles of driving time. */
-const CROSSING_WAIT = 3;
+/**
+ * How long a car waits at the line before a crossing for people to cross, in
+ * tiles of driving time (06.5: braking and pulling away take SMOOTH of it, so
+ * it stands still long enough for someone to cross in front).
+ */
+const CROSSING_WAIT = 4;
+/**
+ * A car stops for people at the busiest of the crossings on its loop, at most
+ * this many (06.5): stopping at every crossing people use left most stops
+ * with no one crossing.
+ */
+const MAX_STANDS = 2;
+/**
+ * Cars change speed gradually (06.5): where a car is, is the average of where
+ * it would be with sudden stops and starts over this much driving time round
+ * the moment. So it brakes over SMOOTH before a stop and pulls away over SMOOTH
+ * after, and slows down into a tight bend and picks up again after it.
+ */
+const SMOOTH = 1.2;
 /** How soon after a car has stopped a walker steps out in front of it, in driving time. */
 const STEP_OUT = 0.4;
 /** The longest a walker waits at the kerb for a car to stop for them, in driving time. */
@@ -348,6 +365,32 @@ export function planLife(roads: readonly RoadTile[], options: PlanOptions): Life
     STEP.filter((d) => set.has(key(t.x + d.x, t.y + d.y))).length;
   /** A junction with pavements, where people cross. */
   const crossable = (t: TilePoint) => walkable.has(key(t.x, t.y)) && ways(roadKeys, t) >= 3;
+  // The crossings people's loops go over (06.5): a walker's loop is the same
+  // whatever the traffic (only its waits at kerbs change), so it is known
+  // before the cars are planned, and cars stop only where people cross.
+  const demand = new Map<string, number>();
+  {
+    const net = roadNetwork(sorted, (r) => WALK_ROADS.has(r.kind ?? "street") && inside(r), false);
+    const starts = startsOf(sorted, net, inside);
+    const count = agentCount(starts.length, TILES_PER_WALKER, MAX_WALKERS);
+    for (let i = 0; i < count; i++) {
+      const random = createRandom(`${options.seed}:life:walker:${i}`);
+      const start = starts[Math.floor(random.next() * starts.length)]!;
+      const tiles = loop(start, net, random);
+      const n = tiles.length;
+      if (n < 2) continue;
+      tiles.forEach((t, j) => {
+        for (const c of footCrossings(
+          tiles[(j - 1 + n) % n]!,
+          t,
+          tiles[(j + 1) % n]!,
+          roadKeys,
+          WALKER_LANE,
+        ))
+          demand.set(c.key, (demand.get(c.key) ?? 0) + 1);
+      });
+    }
+  }
   const plan = (
     kinds: ReadonlySet<RoadKind>,
     perAgent: number,
@@ -364,16 +407,8 @@ export function planLife(roads: readonly RoadTile[], options: PlanOptions): Life
       (r) => kinds.has(r.kind ?? "street") && (walkers ? inside(r) : near(r)),
       !walkers,
     );
-    const seen = new Set<string>();
-    const starts: TilePoint[] = [];
-    for (const r of sorted) {
-      const k = key(r.x, r.y);
-      if (seen.has(k) || !inside(r) || !net.has(k)) continue;
-      seen.add(k);
-      if (net.exits(r, undefined).length) starts.push({ x: r.x, y: r.y });
-    }
-    // A village gets a car or a walker or two as well.
-    const count = Math.min(max, starts.length < 3 ? 0 : Math.ceil(starts.length / perAgent));
+    const starts = startsOf(sorted, net, inside);
+    const count = agentCount(starts.length, perAgent, max);
     const routes: Route[] = [];
     // Who is on which tile inside the map, half a tile of driving at a time
     // over a whole period: the bitmask of the headings there. Cars meeting
@@ -402,10 +437,13 @@ export function planLife(roads: readonly RoadTile[], options: PlanOptions): Life
       let i = 0;
       for (let k = 0; k < half; k++) {
         while (clock![i + 1]! <= k / 2) i++;
-        const t = tiles[i]!;
+        // Where it is with gradual braking and pulling away (06.5).
+        const p = carProgress(route, k / 2);
+        const j = p === null ? i : ((Math.floor(p) % n) + n) % n;
+        const t = tiles[j]!;
         at[k] = ids.get(key(t.x, t.y)) ?? -1;
-        const hin = sideOf(tiles[(i - 1 + n) % n]!, t);
-        const hout = sideOf(t, tiles[(i + 1) % n]!);
+        const hin = sideOf(tiles[(j - 1 + n) % n]!, t);
+        const hout = sideOf(t, tiles[(j + 1) % n]!);
         const crosses = hout === (hin + 3) % 4 || hout === (hin + 2) % 4;
         head[k] = crosses ? (1 << hin) | (1 << hout) : 1 << hout;
         allow[k] = crosses ? 0 : 1 << ((hout + 2) % 4);
@@ -447,10 +485,25 @@ export function planLife(roads: readonly RoadTile[], options: PlanOptions): Life
       // loop, so that someone can cross in front of the waiting car (06.4);
       // the rest of the spare time evenly at every junction.
       let spare = trip - n;
-      const zebras = odd ? [] : stops.filter((j) => crossable(tiles[(j + 1) % n]!));
-      const long = Math.min(zebras.length, Math.floor(spare / CROSSING_WAIT));
+      const weight = (j: number) => {
+        const c = tiles[(j + 1) % n]!;
+        return demand.get(crossingKey(c, (sideOf(tiles[j]!, c) + 2) % 4)) ?? 0;
+      };
+      // Only crossings people walk over (06.5), so a car seldom stops for no one.
+      const zebras = odd
+        ? []
+        : stops.filter((j) => {
+            const c = tiles[(j + 1) % n]!;
+            return crossable(c) && weight(j) > 0;
+          });
+      // The busiest few, in route order.
+      const keep = new Set(
+        [...zebras].sort((a, b) => weight(b) - weight(a) || a - b).slice(0, MAX_STANDS),
+      );
+      const busiest = zebras.filter((j) => keep.has(j));
+      const long = Math.min(busiest.length, Math.floor(spare / CROSSING_WAIT));
       for (let k = 0; k < long; k++) {
-        const j = zebras[Math.floor(((k + 0.5) * zebras.length) / long)]!;
+        const j = busiest[Math.floor(((k + 0.5) * busiest.length) / long)]!;
         waits[j] = waits[j]! + CROSSING_WAIT;
         spare -= CROSSING_WAIT;
       }
@@ -528,6 +581,28 @@ export function planLife(roads: readonly RoadTile[], options: PlanOptions): Life
     traffic,
   );
   return { cars, walkers };
+}
+
+/** Road tiles inside the map where an agent can start: in a stable order, once each. */
+function startsOf(
+  sorted: readonly RoadTile[],
+  net: Network,
+  inside: (t: TilePoint) => boolean,
+): TilePoint[] {
+  const seen = new Set<string>();
+  const starts: TilePoint[] = [];
+  for (const r of sorted) {
+    const k = key(r.x, r.y);
+    if (seen.has(k) || !inside(r) || !net.has(k)) continue;
+    seen.add(k);
+    if (net.exits(r, undefined).length) starts.push({ x: r.x, y: r.y });
+  }
+  return starts;
+}
+
+/** How many agents go round a network with `starts` start tiles; a village gets one or two as well. */
+function agentCount(starts: number, perAgent: number, max: number): number {
+  return Math.min(max, starts < 3 ? 0 : Math.ceil(starts / perAgent));
 }
 
 /** A crossing: one arm of a junction tile (side 0–3), or straight over a dead end (4). */
@@ -735,8 +810,10 @@ function carCrossings(
         u -= 1;
       }
       const k = ((I % n) + n) % n;
+      const base = Math.floor(I / n) * trip;
       const waited = late ? u >= stop : u > stop;
-      return Math.floor(I / n) * trip + clock[k]! + u + (waited ? waits[k]! : 0);
+      // With gradual braking and pulling away (06.5).
+      return base + carTimeAt(route, k + u, clock[k]! + u + (waited ? waits[k]! : 0), late);
     };
     tiles.forEach((t, i) => {
       // A long stop at the line before a junction's crossing (CROSSING_WAIT).
@@ -745,9 +822,12 @@ function carCrossings(
         const k = crossingKey(c, (sideOf(t, c) + 2) % 4);
         let list = stands.get(k);
         if (!list) stands.set(k, (list = []));
-        for (let r = 0; r < reps; r++) {
-          const a = (((clock[i]! + stop + r * trip - route.phase) % PERIOD) + PERIOD) % PERIOD;
-          list.push([a, a + waits[i]!]);
+        // While it stands still, between braking and pulling away (06.5).
+        const still = waits[i]! - SMOOTH;
+        for (let r = 0; r < reps && still > 0; r++) {
+          const a =
+            (((clock[i]! + stop + SMOOTH / 2 + r * trip - route.phase) % PERIOD) + PERIOD) % PERIOD;
+          list.push([a, a + still]);
         }
       }
       const tk = key(t.x, t.y);
@@ -1026,6 +1106,136 @@ const sideOf = (from: TilePoint, to: TilePoint): Side =>
   to.x > from.x ? 0 : to.y > from.y ? 1 : to.x < from.x ? 2 : 3;
 
 /**
+ * A car's way round its loop as distance driven against trip time, as it
+ * would go with sudden stops and starts (06.5): breakpoints of that piecewise
+ * linear function over one trip, with the running integral at each, and the
+ * distance to the start of each tile. A right-hand bend's arc is shorter than
+ * a tile but takes a tile's time, a left-hand one a little longer.
+ */
+interface Drive {
+  ts: Float64Array;
+  xs: Float64Array;
+  /** The integral of distance over time from 0 to each breakpoint. */
+  gs: Float64Array;
+  /** Distance to the start of each tile, and one more for the whole loop. */
+  cum: Float64Array;
+  trip: number;
+}
+const driveCache = new WeakMap<Route, Drive>();
+function driveOf(route: Route): Drive {
+  let d = driveCache.get(route);
+  if (d) return d;
+  const { tiles, clock, waits } = route;
+  const n = tiles.length;
+  const stop = route.stop ?? STOP_AT;
+  const cum = new Float64Array(n + 1);
+  for (let k = 0; k < n; k++) {
+    const hin = sideOf(tiles[(k - 1 + n) % n]!, tiles[k]!);
+    const hout = sideOf(tiles[k]!, tiles[(k + 1) % n]!);
+    const length =
+      hout === (hin + 1) % 4
+        ? (Math.PI / 2) * (0.5 - CAR_LANE)
+        : hout === (hin + 3) % 4
+          ? (Math.PI / 2) * (0.5 + CAR_LANE)
+          : 1;
+    cum[k + 1] = cum[k]! + length;
+  }
+  const ts: number[] = [];
+  const xs: number[] = [];
+  for (let k = 0; k < n; k++) {
+    const c = clock![k]!;
+    const len = cum[k + 1]! - cum[k]!;
+    ts.push(c);
+    xs.push(cum[k]!);
+    if (waits![k]! > 0) {
+      ts.push(c + stop, c + stop + waits![k]!);
+      xs.push(cum[k]! + stop * len, cum[k]! + stop * len);
+    }
+  }
+  ts.push(clock![n]!);
+  xs.push(cum[n]!);
+  const gs = new Float64Array(ts.length);
+  for (let j = 1; j < ts.length; j++)
+    gs[j] = gs[j - 1]! + ((xs[j]! + xs[j - 1]!) / 2) * (ts[j]! - ts[j - 1]!);
+  d = { ts: Float64Array.from(ts), xs: Float64Array.from(xs), gs, cum, trip: clock![n]! };
+  driveCache.set(route, d);
+  return d;
+}
+
+/** The integral from 0 to `s` of a car's distance driven with sudden stops and starts. */
+function driveIntegral(d: Drive, s: number): number {
+  const { ts, xs, gs, cum, trip } = d;
+  const L = cum[cum.length - 1]!;
+  const m = Math.floor(s / trip);
+  const r = s - m * trip;
+  let lo = 0;
+  let hi = ts.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (ts[mid]! <= r) lo = mid;
+    else hi = mid - 1;
+  }
+  const j = Math.min(lo, ts.length - 2);
+  const dt = r - ts[j]!;
+  const slope = (xs[j + 1]! - xs[j]!) / (ts[j + 1]! - ts[j]! || 1);
+  const g = gs[j]! + xs[j]! * dt + (slope * dt * dt) / 2;
+  const G = gs[gs.length - 1]!;
+  return m * G + (L * trip * m * (m - 1)) / 2 + g + m * L * r;
+}
+
+/** How far a car has driven round its loop at trip time `s`, changing speed gradually. */
+function driven(d: Drive, s: number): number {
+  return (driveIntegral(d, s + SMOOTH / 2) - driveIntegral(d, s - SMOOTH / 2)) / SMOOTH;
+}
+
+/**
+ * Where a car is along its route at trip time `s` (tile index plus the way
+ * into it, the index maybe off either end of the route): see SMOOTH.
+ */
+function carProgress(route: Route, s: number): number | null {
+  if (route.foot || !route.clock || !route.waits || route.tiles.length < 2) return null;
+  const d = driveOf(route);
+  const { cum } = d;
+  const n = route.tiles.length;
+  const L = cum[n]!;
+  const x = driven(d, s);
+  const lap = Math.floor(x / L);
+  const r = x - lap * L;
+  let lo = 0;
+  let hi = n - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (cum[mid]! <= r) lo = mid;
+    else hi = mid - 1;
+  }
+  return lap * n + lo + (r - cum[lo]!) / (cum[lo + 1]! - cum[lo]!);
+}
+
+/**
+ * When a car reaches route progress `p` (the first moment, or the last if it
+ * stands there), relative to the start of the trip; `near` is when it would
+ * with sudden stops and starts, within SMOOTH of the answer.
+ */
+function carTimeAt(route: Route, p: number, near: number, late: boolean): number {
+  if (route.foot || !route.clock || !route.waits || route.tiles.length < 2) return near;
+  const d = driveOf(route);
+  const { cum } = d;
+  const n = route.tiles.length;
+  const lap = Math.floor(p / n);
+  const k = Math.floor(p - lap * n);
+  const x = lap * cum[n]! + cum[k]! + (p - lap * n - k) * (cum[k + 1]! - cum[k]!);
+  let lo = near - SMOOTH;
+  let hi = near + SMOOTH;
+  for (let j = 0; j < 24; j++) {
+    const mid = (lo + hi) / 2;
+    const v = driven(d, mid);
+    if (late ? v <= x : v < x) lo = mid;
+    else hi = mid;
+  }
+  return late ? lo : hi;
+}
+
+/**
  * The pose of the agent on `route` after `t` seconds at `speed` tiles a second.
  * It keeps `lane` tiles to the right of the line through the tile centres
  * (right-hand traffic; walkers use a pavement's distance). It enters a tile at
@@ -1062,6 +1272,15 @@ export function poseAt(route: Route, t: number, speed: number, lane: number): Ag
         )
       : 1;
     f = (local < at ? local : local < at + w ? at : local - w) / length;
+    if (!route.foot) {
+      // Cars brake into their stops and pull away smoothly (06.5).
+      const p = carProgress(route, s);
+      if (p !== null) {
+        const I = Math.floor(p);
+        i = ((I % n) + n) % n;
+        f = p - I;
+      }
+    }
     f = Math.min(0.999999, Math.max(0.000001, f));
   } else {
     i = Math.floor(s);
