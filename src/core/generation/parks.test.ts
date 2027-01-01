@@ -63,7 +63,10 @@ describe("parkBlock", () => {
           const hubs = new Set(
             layout.decorations
               .filter((d) => d.kind === "fountain" || d.kind === "pavilion")
-              .map((d) => `${d.x},${d.y}`),
+              .map((d) => `${d.x},${d.y}`)
+              // A playground's path runs up to its sand, a small pond's to the water.
+              .concat(layout.ground.filter((g) => g.kind === "sand").map((g) => `${g.x},${g.y}`))
+              .concat(layout.water.map((t) => `${t.x},${t.y}`)),
           );
           let gates = 0;
           for (const p of paths) {

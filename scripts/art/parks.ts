@@ -113,8 +113,22 @@ function footpath(variant: number): Canvas {
   const look = Math.floor(variant / 16);
   const A = 5;
   const B = 11;
+  // A plain bend (two sides that meet at a corner, nothing else) is a quarter
+  // ring round that corner, so a path that wanders reads as a curve and not as
+  // a staircase of square turns (07.0 review, P1-01).
+  const BENDS: Record<number, [number, number]> = {
+    3: [16, 16],
+    6: [0, 16],
+    12: [0, 0],
+    9: [16, 0],
+  };
+  const bend = BENDS[mask];
   const inside = (u: number, v: number) => {
     if (u < 0 || v < 0 || u > 16 || v > 16) return false;
+    if (bend) {
+      const r = Math.hypot(u - bend[0], v - bend[1]);
+      return r >= A && r <= B;
+    }
     const mid = (t: number) => t >= A && t <= B;
     // A lone or dead-end tile rounds off its end.
     if (mid(u) && mid(v)) {
@@ -240,22 +254,41 @@ function bench(variant: number): Canvas {
 
 function lamp(variant: number): Canvas {
   const lantern = (u: number, v: number, z: number): HdPart[] => [
-    { solid: hbox(u - 1, v - 1, z, u + 1, v + 1, z + 2.6), paint: flat(GLASS) },
-    { solid: hpyramid(u - 1.4, v - 1.4, u + 1.4, v + 1.4, z + 2.6, 1.2), paint: flat(IRON) },
-    { solid: hbox(u - 0.9, v - 0.9, z - 0.3, u + 0.9, v + 0.9, z), paint: flat(IRON) },
+    { solid: hbox(u - 0.8, v - 0.8, z, u + 0.8, v + 0.8, z + 2.2), paint: flat(GLASS) },
+    { solid: hpyramid(u - 1.1, v - 1.1, u + 1.1, v + 1.1, z + 2.2, 1), paint: flat(POST) },
+    { solid: hbox(u - 0.7, v - 0.7, z - 0.3, u + 0.7, v + 0.7, z), paint: flat(POST) },
   ];
-  const parts: HdPart[] = [{ solid: hcyl(8, 8, 1.3, 0, 1.2), paint: flat(IRON) }];
+  // Park posts are slim and a softer green-grey than the street's iron, so
+  // they stand beside a path without dominating it (07.0 review, P2-01).
+  const POST: RGB = [86, 98, 92];
+  if (variant === 3) {
+    // A floodlight mast for a sports ground: a tall lattice-grey pole with a
+    // bar of four lamps angled toward the field.
+    const h = 26;
+    const parts: HdPart[] = [
+      { solid: hcyl(8, 8, 1.1, 0, 1), paint: flat(DARK_STONE) },
+      { solid: hcyl(8, 8, 0.45, 1, h), paint: flat([120, 126, 124]) },
+      { solid: hbox(4.5, 7.4, h, 11.5, 8.6, h + 0.8), paint: flat([120, 126, 124]) },
+    ];
+    for (let k = 0; k < 4; k++) {
+      const u = 5 + k * 2;
+      parts.push({ solid: hbox(u - 0.8, 7, h + 0.8, u + 0.8, 9, h + 2.6), paint: flat(GLASS) });
+      parts.push({ solid: hbox(u - 0.9, 6.9, h + 2.6, u + 0.9, 9.1, h + 3.1), paint: flat(IRON) });
+    }
+    return render(parts, 32);
+  }
+  const parts: HdPart[] = [{ solid: hcyl(8, 8, 1, 0, 1), paint: flat(POST) }];
   if (variant === 2) {
-    parts.push({ solid: hcyl(8, 8, 0.8, 1.2, 5), paint: flat(IRON) });
-    parts.push({ solid: hcyl(8, 8, 0.75, 5, 6.2), paint: flat(GLASS) });
-    parts.push({ solid: hcyl(8, 8, 1, 6.2, 6.8), paint: flat(IRON) });
+    parts.push({ solid: hcyl(8, 8, 0.7, 1, 5), paint: flat(POST) });
+    parts.push({ solid: hcyl(8, 8, 0.65, 5, 6.2), paint: flat(GLASS) });
+    parts.push({ solid: hcyl(8, 8, 0.9, 6.2, 6.8), paint: flat(POST) });
   } else {
-    const h = 17;
-    parts.push({ solid: hcyl(8, 8, 0.5, 1.2, h), paint: flat(IRON) });
+    const h = 14;
+    parts.push({ solid: hcyl(8, 8, 0.32, 1, h), paint: flat(POST) });
     if (variant === 0) parts.push(...lantern(8, 8, h));
     else {
-      parts.push({ solid: hbox(4.6, 7.6, h - 0.6, 11.4, 8.4, h), paint: flat(IRON) });
-      parts.push(...lantern(4.6, 8, h - 3.4), ...lantern(11.4, 8, h - 3.4));
+      parts.push({ solid: hbox(5.2, 7.7, h - 0.5, 10.8, 8.3, h), paint: flat(POST) });
+      parts.push(...lantern(5.2, 8, h - 2.8), ...lantern(10.8, 8, h - 2.8));
     }
   }
   return render(parts, 24);
@@ -441,12 +474,16 @@ function pavilion(variant: number): Canvas {
 // Playground: swings, a slide, a climbing frame, a sandpit.
 
 function playground(variant: number): Canvas {
-  const red: RGB = [204, 64, 52];
-  const blue: RGB = [56, 110, 196];
-  const yellow: RGB = [236, 190, 52];
+  // Softer primaries than a toy box, and a shadow on the sand under each
+  // piece so it stands on the ground (07.0 review, P2-05).
+  const red: RGB = [188, 82, 66];
+  const blue: RGB = [72, 116, 178];
+  const yellow: RGB = [222, 184, 78];
+  const SAND: RGB = [214, 196, 140];
   const parts: HdPart[] = [];
   const look = variant % 4;
   const turn = Math.floor(variant / 4);
+  if (look !== 3) parts.push(shadowOn(SAND, 3, 3, 13, 13, 3));
   if (look === 0) {
     // Two posts each end and a top bar, two seats on chains.
     for (const v of [2, 14])
@@ -476,14 +513,18 @@ function playground(variant: number): Canvas {
     parts.push({ solid: ramp(6.4, 14.5, 9, 9.4, 7.4, 1.6, 1.2), paint: flat(mul(blue, 0.85)) });
   } else if (look === 2) {
     // A climbing frame: a cube of bars with a little roof.
+    // Corner posts, two rings of rails round the outside and one rung across
+    // the middle: fewer bars, so it reads as a frame and not as a lattice.
     const bar = (s: HdSolid): HdPart => ({ solid: s, paint: flat(red) });
-    for (const u of [3, 8, 13])
-      for (const v of [3, 8, 13]) parts.push(bar(hbox(u - 0.3, v - 0.3, 0, u + 0.3, v + 0.3, 8)));
-    for (const z of [2.7, 5.4, 8])
-      for (const t of [3, 8, 13]) {
+    for (const u of [3, 13])
+      for (const v of [3, 13]) parts.push(bar(hbox(u - 0.35, v - 0.35, 0, u + 0.35, v + 0.35, 8)));
+    for (const z of [4, 8])
+      for (const t of [3, 13]) {
         parts.push(bar(hbox(3, t - 0.25, z - 0.5, 13, t + 0.25, z)));
         parts.push(bar(hbox(t - 0.25, 3, z - 0.5, t + 0.25, 13, z)));
       }
+    parts.push(bar(hbox(3, 7.75, 3.5, 13, 8.25, 4)));
+    parts.push({ solid: hbox(3, 3, 3.6, 8, 13, 4), paint: grain(WOOD, "frame-deck", 0.1) });
     parts.push({ solid: hpyramid(2.4, 2.4, 8.6, 8.6, 8, 3), paint: flat(blue) });
   } else {
     // A sandpit in a timber frame with a bucket, beside a spring rider.
@@ -579,6 +620,9 @@ function court(variant: number): Canvas {
   ];
   const mesh: RGB = [70, 88, 80];
   // Posts and rails of a low fence round the court.
+  // Gaps in the middle of both long sides are the way in (07.0 review, P1-02).
+  const G0 = 12.96;
+  const G1 = 19.04;
   for (let k = 0; k <= 5; k++) {
     const t = 0.8 + k * 6.08;
     for (const [u, v] of [
@@ -591,8 +635,10 @@ function court(variant: number): Canvas {
   }
   for (const z of [3.3])
     for (const [u0, v0, u1, v1] of [
-      [0.6, 0.6, S - 0.6, 1],
-      [0.6, S - 1, S - 0.6, S - 0.6],
+      [0.6, 0.6, G0, 1],
+      [G1, 0.6, S - 0.6, 1],
+      [0.6, S - 1, G0, S - 0.6],
+      [G1, S - 1, S - 0.6, S - 0.6],
       [0.6, 0.6, 1, S - 0.6],
       [S - 1, 0.6, S - 0.6, S - 0.6],
     ] as const)
@@ -611,9 +657,20 @@ function court(variant: number): Canvas {
       [2.4, 1],
       [29.6, -1],
     ] as const) {
-      parts.push({ solid: hbox(a - 0.4, 15.6, 0.2, a + 0.4, 16.4, 8), paint: flat(IRON) });
+      // A post behind the end line, an arm out to a framed backboard, the
+      // orange ring in front of it.
+      const back = a - dir * 1.2;
+      parts.push({ solid: hbox(back - 0.4, 15.6, 0.2, back + 0.4, 16.4, 9), paint: flat(IRON) });
       parts.push({
-        solid: hbox(a + dir * 0.4 - 0.2, 14, 7, a + dir * 0.4 + 0.2, 18, 10),
+        solid: hbox(Math.min(back, a), 15.8, 8.2, Math.max(back, a), 16.2, 8.6),
+        paint: flat(IRON),
+      });
+      parts.push({
+        solid: hbox(a - 0.25, 13.6, 6.6, a + 0.25, 18.4, 10.4),
+        paint: flat([60, 62, 64]),
+      });
+      parts.push({
+        solid: hbox(a + dir * 0.15 - 0.2, 14, 7, a + dir * 0.15 + 0.2, 18, 10),
         paint: flat(WHITE),
       });
       parts.push({ solid: hcyl(a + dir * 1.6, 16, 1, 7.6, 7.9), paint: flat([220, 96, 40]) });
@@ -652,14 +709,30 @@ function pitch(variant: number): Canvas {
     [5.4, -1],
     [58.6, 1],
   ] as const) {
+    // White posts and crossbar; behind them a net of thin grey strands on a
+    // light frame, open so the grass shows through (07.0 review, P2-04).
     for (const b of [28, 36])
       parts.push({ solid: hbox(a - 0.35, b - 0.35, 0, a + 0.35, b + 0.35, 4), paint: flat(WHITE) });
     parts.push({ solid: hbox(a - 0.35, 28, 3.6, a + 0.35, 36, 4), paint: flat(WHITE) });
-    // The net, pale, sloping back from the crossbar.
-    parts.push({
-      solid: hbox(Math.min(a, a + dir * 2.4), 28.3, 0, Math.max(a, a + dir * 2.4), 35.7, 3.4),
-      paint: flat([212, 214, 210]),
-    });
+    const rear = a + dir * 2.4;
+    const net: RGB = [176, 180, 178];
+    const lo = Math.min(a, rear);
+    const hi = Math.max(a, rear);
+    for (const b of [28, 36]) {
+      parts.push({
+        solid: hbox(rear - 0.15, b - 0.15, 0, rear + 0.15, b + 0.15, 2),
+        paint: flat(net),
+      });
+      parts.push({ solid: hbox(lo, b - 0.12, 3.7, hi, b + 0.12, 3.9), paint: flat(net) });
+      for (let z = 0.8; z < 3.6; z += 1)
+        parts.push({ solid: hbox(lo, b - 0.1, z, hi, b + 0.1, z + 0.15), paint: flat(net) });
+    }
+    for (let b = 28; b <= 36.01; b += 1.33)
+      parts.push({ solid: hbox(rear - 0.1, b - 0.1, 0, rear + 0.1, b + 0.1, 2), paint: flat(net) });
+    for (const z of [0.9, 1.9])
+      parts.push({ solid: hbox(rear - 0.1, 28, z, rear + 0.1, 36, z + 0.15), paint: flat(net) });
+    for (let b = 29.33; b < 36; b += 1.33)
+      parts.push({ solid: hbox(lo, b - 0.1, 3.7, hi, b + 0.1, 3.85), paint: flat(net) });
   }
   // Two rows of benches for spectators along the far touchline.
   for (const x of [20, 38])
@@ -715,7 +788,7 @@ const sets: [string, number, (v: number) => Canvas, number?][] = [
   ["footpath", 16 * FOOTPATH_LOOKS, footpath],
   ["flowerbed", 3, flowerbed],
   ["bench", 8, bench],
-  ["lamp", 3, lamp],
+  ["lamp", 4, lamp],
   ["fountain", 3, fountain],
   ["statue", 3, statue],
   ["pavilion", 2, pavilion],

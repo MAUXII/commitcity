@@ -161,6 +161,11 @@ class Plan {
     return true;
   }
 
+  /** Keeps a tile clear of furniture and planting. */
+  reserve(x: number, y: number) {
+    if (this.free(x, y)) this.taken.add(this.key(x, y));
+  }
+
   setGround(x: number, y: number, kind: GroundKind) {
     if (this.inside(x, y)) this.ground.set(this.key(x, y), { x, y, kind });
   }
@@ -238,8 +243,15 @@ class Plan {
    * (beside what the park is for), the shortest way over free tiles inside the
    * edge. Without a way from that side, the next side is tried.
    */
-  connect(side: number, look: number, goal: (x: number, y: number) => boolean) {
-    for (let i = 0; i < 4; i++) if (this.connectFrom((side + i) % 4, look, goal)) return;
+  connect(side: number, look: number, goal: (x: number, y: number) => boolean, otherSides = true) {
+    for (let i = 0; i < (otherSides ? 4 : 1); i++)
+      if (this.connectFrom((side + i) % 4, look, goal)) return true;
+    return false;
+  }
+
+  /** The keys of the path tiles laid so far. */
+  pathKeys(): Set<string> {
+    return new Set(this.paths.keys());
   }
 
   private connectFrom(side: number, look: number, goal: (x: number, y: number) => boolean) {
@@ -316,8 +328,8 @@ class Plan {
    * Benches every few tiles beside the paths, facing them, and lamps between,
    * away from the park's edge where the street lamps stand.
    */
-  furnishPaths(benchLook: number, lampLook: number, every = 3) {
-    const spots = this.besidePath().filter((t) => !this.edge(t.x, t.y));
+  furnishPaths(benchLook: number, lampLook: number, every = 3, onEdge = false) {
+    const spots = this.besidePath().filter((t) => onEdge || !this.edge(t.x, t.y));
     let n = this.pick("furnish", every);
     for (const t of spots) {
       n++;
@@ -421,46 +433,76 @@ function pond(plan: Plan) {
   const my = y0 + (h - 1) / 2;
   const look = plan.pick("look", 2);
   for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) plan.setGround(x, y, "lawn");
-  if (big) {
-    // The promenade: a ring one tile in from the street.
-    plan.line(x0 + 1, y0 + 1, x0 + w - 2, y0 + 1, look);
-    plan.line(x0 + w - 2, y0 + 1, x0 + w - 2, y0 + h - 2, look);
-    plan.line(x0 + 1, y0 + 1, x0 + 1, y0 + h - 2, look);
-    plan.line(x0 + 1, y0 + h - 2, x0 + w - 2, y0 + h - 2, look);
-  }
+  const inOval = (x: number, y: number) => {
+    const ex = (x - mx) / ((w - 2 * inset) / 2);
+    const ey = (y - my) / ((h - 2 * inset) / 2);
+    return ex * ex + ey * ey < 0.7 + 0.5 * shore(x, y);
+  };
+  // A big pond's shore is smoothed once (a tile is water where most of the
+  // nine round it are), so the promenade that follows it has no kinks.
+  const smooth = (x: number, y: number) => {
+    let n = 0;
+    for (let dy = -1; dy <= 1; dy++)
+      for (let dx = -1; dx <= 1; dx++) if (inOval(x + dx, y + dy)) n++;
+    return n >= 5;
+  };
+  // Gates on two opposite sides, or all four in a big park. Round a small
+  // pond the tile inside each gate stays dry, so the path runs two tiles in
+  // and meets the water at a landing rather than stopping at the street.
+  const sides = big && Math.min(w, h) >= 9 ? [0, 1, 2, 3] : plan.pick("gates", 2) ? [0, 2] : [1, 3];
+  const landings = sides.map((s) => {
+    const g = plan.gateTile(s);
+    const d = SIDES[(s + 2) % 4]!;
+    return {
+      s,
+      g,
+      inner: { x: g.x + d.x, y: g.y + d.y },
+      shore: { x: g.x + 2 * d.x, y: g.y + 2 * d.y },
+    };
+  });
+  const dry = new Set(big ? [] : landings.map((l) => `${l.inner.x},${l.inner.y}`));
   for (let y = y0 + inset; y < y0 + h - inset; y++)
-    for (let x = x0 + inset; x < x0 + w - inset; x++) {
-      const ex = (x - mx) / ((w - 2 * inset) / 2);
-      const ey = (y - my) / ((h - 2 * inset) / 2);
-      if (ex * ex + ey * ey < 0.7 + 0.5 * shore(x, y)) plan.addWater(x, y);
-    }
+    for (let x = x0 + inset; x < x0 + w - inset; x++)
+      if (!dry.has(`${x},${y}`) && (big ? smooth(x, y) : inOval(x, y))) plan.addWater(x, y);
   const wet = new Set(plan.water.map((t) => `${t.x},${t.y}`));
   const nearWater = (x: number, y: number) => SIDES.some((d) => wet.has(`${x + d.x},${y + d.y}`));
-  // Gates on two opposite sides, or all four in a big park.
-  const sides = big && Math.min(w, h) >= 9 ? [0, 1, 2, 3] : plan.pick("gates", 2) ? [0, 2] : [1, 3];
-  for (const s of sides) {
-    const g = plan.gate(s, look);
-    plan.walkIn(g, s, look);
+  const shoreSide = (x: number, y: number) => {
+    for (let dy = -1; dy <= 1; dy++)
+      for (let dx = -1; dx <= 1; dx++) if (wet.has(`${x + dx},${y + dy}`)) return true;
+    return false;
+  };
+  if (big) {
+    // The promenade follows the shore all round, one tile from the water, so
+    // it is shaped by the pond and not by the block (07.0 review, P1-01).
+    for (let y = y0 + 1; y < y0 + h - 1; y++)
+      for (let x = x0 + 1; x < x0 + w - 1; x++)
+        if (!wet.has(`${x},${y}`) && shoreSide(x, y)) plan.path(x, y, look);
   }
-  // Benches between the path and the water, facing the pond; reeds at the shore.
-  for (let y = y0 + 1; y < y0 + h - 1; y++)
-    for (let x = x0 + 1; x < x0 + w - 1; x++) {
-      if (!plan.free(x, y)) continue;
-      const toPath = plan.towardPath(x, y);
-      if (toPath !== null && (x + y) % 2 === 0) {
-        plan.put(x, y, "bench", plan.pick("bench", 2) * 4 + ((toPath + 2) % 4));
-        continue;
-      }
-      if (nearWater(x, y) && plan.r(x, y, 2) === 1) plan.put(x, y, "reeds");
+  // Each gate joins the promenade the shortest way; round a small pond its
+  // path runs in to the landing, open toward the water.
+  const ring = plan.pathKeys();
+  if (big)
+    for (const s of sides) plan.connect(s, look, (x, y) => plan.besideAny(x, y, ring), false);
+  else
+    for (const l of landings) {
+      plan.path(l.g.x, l.g.y, look);
+      plan.gateAt(l.g.x, l.g.y, l.s);
+      plan.path(l.inner.x, l.inner.y, look);
+      if (wet.has(`${l.shore.x},${l.shore.y}`)) plan.hub(l.shore.x, l.shore.y);
     }
-  // Along the street: a row of trees with a lamp now and then, thicker in two groves.
+  // Lamps and benches beside the promenade, facing it and the water beyond;
+  // reeds where the shore is left free.
+  plan.furnishPaths(plan.pick("bench", 2), 0, 3, true);
+  for (let y = y0 + 1; y < y0 + h - 1; y++)
+    for (let x = x0 + 1; x < x0 + w - 1; x++)
+      if (plan.free(x, y) && nearWater(x, y) && plan.r(x, y, 2) === 1) plan.put(x, y, "reeds");
+  // Along the street: a row of trees, thicker in two groves.
   plan.groves(["tree", "tree", "birch", "bush"], 2, big ? 2.2 : 1.6, true);
   for (let y = y0; y < y0 + h; y++)
     for (let x = x0; x < x0 + w; x++) {
       if (!plan.edge(x, y)) continue;
       const n = (x - x0 + y - y0) % 4;
       if (n === 0) plan.put(x, y, plan.r(x, y, 3) ? "tree" : "birch");
-      else if (n === 2 && big) plan.put(x, y, "lamp", 0);
       else if (plan.r(x, y, 5, "fill") === 0) plan.put(x, y, "bush");
     }
   for (let y = y0; y < y0 + h; y++)
@@ -494,6 +536,8 @@ function plaza(plan: Plan) {
   // A café with tables under parasols along one long side.
   const long = w >= h ? "x" : "y";
   const cafe = plan.pick("cafe", 2);
+  const arrangement = plan.pick("cafe-plan", 3);
+  const towardEnd = plan.pick("cafe-end", 2) === 1;
   const bloom = plan.pick("bloom", DECORATION_VARIANT_COUNT);
   const tree = plan.pick("tree", 2) ? "tree" : "blossom";
   for (let y = y0; y < y0 + h; y++)
@@ -506,8 +550,21 @@ function plaza(plan: Plan) {
       }
       const onCafeSide =
         long === "x" ? y === (cafe ? y0 : y0 + h - 1) : x === (cafe ? x0 : x0 + w - 1);
-      if (onCafeSide) plan.put(x, y, "patio");
-      else if ((x + y) % 2 === 0) plan.put(x, y, tree, tree === "blossom" ? bloom : undefined);
+      if (onCafeSide) {
+        // The café's tables come in one of a few arrangements, never one even
+        // row the whole length (07.0 review, P2-03): two small groups, a
+        // cluster toward one end, or tables every other tile with a gap.
+        const at = long === "x" ? x - x0 : y - y0;
+        const len = long === "x" ? w : h;
+        const table =
+          arrangement === 0
+            ? at % 3 !== 0
+            : arrangement === 1
+              ? (towardEnd ? len - 1 - at : at) <= Math.ceil(len / 2) - 1
+              : at % 2 === 1 && at !== Math.floor(len / 2);
+        if (table) plan.put(x, y, "patio");
+        else plan.reserve(x, y);
+      } else if ((x + y) % 2 === 0) plan.put(x, y, tree, tree === "blossom" ? bloom : undefined);
     }
 }
 
@@ -561,12 +618,21 @@ function playground(plan: Plan) {
   const sh = h >= 7 && w < 7 ? 3 : 2;
   const sx = cx - Math.floor((sw - 1) / 2);
   const sy = cy - Math.floor((sh - 1) / 2);
+  // One tile of the sand is left open, so the pieces stand apart with room to
+  // play round them (07.0 review, P2-05); the path runs up to the sand.
   const pieces = [0, 1, 2, 3, 0, 2];
   const first = plan.pick("pieces", 4);
+  const open = plan.pick("open", sw * sh);
   let i = 0;
   for (let y = sy; y < sy + sh; y++)
     for (let x = sx; x < sx + sw; x++) {
       plan.setGround(x, y, "sand");
+      plan.hub(x, y);
+      if (i === open) {
+        plan.reserve(x, y);
+        i++;
+        continue;
+      }
       const look = pieces[(first + i++) % pieces.length]!;
       plan.put(x, y, "playground", look + 4 * plan.r(x, y, 2, "turn"));
     }
@@ -658,27 +724,67 @@ function sports(plan: Plan) {
   for (let dy = 0; dy < field.h; dy++)
     for (let dx = 0; dx < field.w; dx++) fieldTiles.add(`${field.x + dx},${field.y + dy}`);
   const look = plan.pick("look", 2);
-  plan.connect(plan.pick("gate", 4), look, (x, y) => plan.besideAny(x, y, fieldTiles));
-  // Floodlights at the field's corners, benches along one side facing it.
+  // A walk along one long side of the field, where the courts open onto it,
+  // joined to the street; benches beyond it face the play (07.0 review, P1-02).
+  const long = field.w >= field.h ? 0 : 1;
+  let benchSide = plan.pick("benches", 2);
+  const walkAt = (side: number) =>
+    long === 0 ? (side ? field.y - 1 : field.y + field.h) : side ? field.x - 1 : field.x + field.w;
+  const walkFits = (side: number) => {
+    const at = walkAt(side);
+    const inside = long === 0 ? at > y0 && at < y0 + h - 1 : at > x0 && at < x0 + w - 1;
+    if (!inside) return false;
+    // Every tile along the field must be clear (no court in the way).
+    for (let k = 0; k < (long === 0 ? field.w : field.h); k++)
+      if (long === 0 ? !plan.free(field.x + k, at) : !plan.free(at, field.y + k)) return false;
+    return true;
+  };
+
+  if (!walkFits(benchSide)) benchSide = 1 - benchSide;
+  const span = long === 0 ? field.w : field.h;
+  if (walkFits(benchSide)) {
+    const at = walkAt(benchSide);
+    const tile = (t: number) => (long === 0 ? { x: t, y: at } : { x: at, y: t });
+    const start = long === 0 ? field.x : field.y;
+    const lo = long === 0 ? x0 : y0;
+    const hi = long === 0 ? x0 + w - 1 : y0 + h - 1;
+    for (let k = 0; k < span; k++) plan.path(tile(start + k).x, tile(start + k).y, look);
+    // The walk runs on to the street at either end where the way is clear.
+    let opened = false;
+    for (const dir of [-1, 1]) {
+      let t = dir < 0 ? start - 1 : start + span;
+      while (t >= lo && t <= hi && plan.free(tile(t).x, tile(t).y)) {
+        plan.path(tile(t).x, tile(t).y, look);
+        t += dir;
+      }
+      const end = tile(t - dir);
+      if (t - dir === (dir < 0 ? lo : hi) && plan.isPath(end.x, end.y)) {
+        plan.gateAt(end.x, end.y, long === 0 ? (dir < 0 ? 2 : 0) : dir < 0 ? 3 : 1);
+        opened = true;
+      }
+    }
+    const walk = plan.pathKeys();
+    if (!opened)
+      plan.connect(
+        plan.pick("gate", 4),
+        look,
+        (x, y) => plan.besideAny(x, y, walk) || plan.besideAny(x, y, fieldTiles),
+      );
+    const out = benchSide ? -1 : 1;
+    const face = long === 0 ? (benchSide ? 1 : 3) : benchSide ? 0 : 2;
+    for (let k = 0; k < span; k += 2) {
+      const [x, y] = long === 0 ? [field.x + k, at + out] : [at + out, field.y + k];
+      if (!plan.edge(x, y)) plan.put(x, y, "bench", plan.pick("bench", 2) * 4 + face);
+    }
+  } else plan.connect(plan.pick("gate", 4), look, (x, y) => plan.besideAny(x, y, fieldTiles));
+  // Floodlights at the field's corners, where the walk leaves room.
   for (const [x, y] of [
     [field.x - 1, field.y - 1],
     [field.x + field.w, field.y - 1],
     [field.x - 1, field.y + field.h],
     [field.x + field.w, field.y + field.h],
   ] as const)
-    plan.put(x, y, "lamp", 0);
-  const benchSide = plan.pick("benches", 2);
-  for (let k = 0; k < Math.max(field.w, field.h); k++) {
-    const [x, y, face] =
-      axis === 0
-        ? benchSide
-          ? [field.x + k, field.y - 1, 1]
-          : [field.x + k, field.y + field.h, 3]
-        : benchSide
-          ? [field.x - 1, field.y + k, 0]
-          : [field.x + field.w, field.y + k, 2];
-    if (k % 2 === 0 && !plan.edge(x, y)) plan.put(x, y, "bench", plan.pick("bench", 2) * 4 + face);
-  }
+    plan.put(x, y, "lamp", 3);
   // A row of trees along the street on the long sides.
   for (let y = y0; y < y0 + h; y++)
     for (let x = x0; x < x0 + w; x++) {
@@ -699,23 +805,27 @@ function woods(plan: Plan) {
   let { x, y } = from;
   const lateralMax = along === 0 ? y0 + h - 2 : x0 + w - 2;
   const lateralMin = along === 0 ? y0 + 1 : x0 + 1;
-  let sidestep = false;
+  // It drifts to one side for a while, then the other, and runs straight for
+  // at least two tiles between sidesteps, so with the curved bends it reads
+  // as a walk that swings through the trees (07.0 review, P1-01).
+  let since = 0;
+  let drift = plan.pick("drift", 2) ? 1 : -1;
   for (let step = 0; step < 200; step++) {
     const atEnd = along === 0 ? x === x0 + w - 1 : y === y0 + h - 1;
     if (atEnd) break;
-    const turn = plan.r(x, y, 5, "wander");
     const lat = along === 0 ? y : x;
-    // A sidestep always follows a step forward, so the path never doubles back.
-    const canTurn: boolean = !plan.edge(x, y) && step > 0 && !sidestep;
-    sidestep = canTurn && ((turn === 0 && lat > lateralMin) || (turn === 1 && lat < lateralMax));
-    if (canTurn && turn === 0 && lat > lateralMin) {
-      if (along === 0) y--;
-      else x--;
-    } else if (canTurn && turn === 1 && lat < lateralMax) {
-      if (along === 0) y++;
-      else x++;
-    } else if (along === 0) x++;
-    else y++;
+    const canTurn = !plan.edge(x, y) && step > 0 && since >= 2;
+    if (canTurn && plan.r(x, y, 3, "wander") === 0) {
+      if (plan.r(x, y, 3, "flip") === 0) drift = -drift;
+      if (lat + drift < lateralMin || lat + drift > lateralMax) drift = -drift;
+      if (along === 0) y += drift;
+      else x += drift;
+      since = 0;
+    } else {
+      if (along === 0) x++;
+      else y++;
+      since++;
+    }
     plan.path(x, y, look);
   }
   // Mark the far end as a gate toward the street on that side.

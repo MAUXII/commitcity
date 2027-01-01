@@ -566,6 +566,12 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
           PARK_SPACING + 1,
       )
       .map((p) => p.style);
+    // Beside the industrial estate a park is a wood, a pond or a sports
+    // ground, never a playground, a garden or a square (07.0 review, P2-02).
+    const g = growth.at(b.index);
+    const use = landUseOf(axis, g.block, g.nucleus, growth.satellites);
+    if (use === "industry" || use === "heavy" || use === "buffer")
+      avoid.push("playground", "garden", "plaza");
     const style = wood ? "woods" : parkStyle(owner, b.rect, b.index, avoid);
     candidates.push({ b, style });
     if (beside(b) >= (wood ? 3 : 2)) parkBlocks.push({ b, style });
