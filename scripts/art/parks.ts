@@ -23,6 +23,16 @@ import {
 const D = 2;
 const H2 = 16 * D;
 
+// Sizes are written in metres and turned into art units here: 16 units along
+// a tile side of 8 m, 7.5 units of height to a 3 m storey (scripts/scale/
+// world.ts). `pnpm test` measures every sprite drawn here against the real
+// sizes in scripts/scale/specs.ts, so a bench can never again be as long as a
+// car (owner, January 2027).
+/** Metres along the map, in art units. */
+const m = (metres: number) => metres * 2;
+/** Metres upright, in art units. */
+const mz = (metres: number) => metres * 2.5;
+
 /** Drops blank rows above the sprite, in steps of 8, like the other high-detail props. */
 function trimmed(img: ReturnType<typeof renderHd>): Canvas {
   const full = new Canvas(img.width, img.height);
@@ -55,7 +65,6 @@ const STONE: RGB = [196, 190, 176];
 const DARK_STONE: RGB = [150, 146, 138];
 const BRONZE: RGB = [82, 128, 106];
 const IRON: RGB = [52, 60, 56];
-const PARK_GREEN: RGB = [46, 88, 62];
 const WOOD: RGB = [150, 102, 60];
 const WHITE: RGB = [232, 230, 222];
 const WATER: RGB = [64, 140, 190];
@@ -222,41 +231,65 @@ function flowerbed(variant: number): Canvas {
 // ---------------------------------------------------------------------------
 // Benches: variant 4 × look + the side they face (0 +x, 1 +y, 2 −x, 3 −y), the
 // back rest on the opposite side. Looks: wooden slats on cast iron; park green.
+// A park bench is about 1.8 m long, 0.6 m deep, its seat 0.45 m up and its
+// back 0.85 m; drawn a little larger (as the people are) so a person fits.
 
 function bench(variant: number): Canvas {
   const side = variant % 4;
   const look = Math.floor(variant / 4);
-  const slat: RGB = look === 0 ? WOOD : PARK_GREEN;
-  const frame: RGB = look === 0 ? IRON : [40, 44, 42];
+  // The green look is a lighter painted green than the park's trim, so the
+  // bench keeps its silhouette against grass and bushes at its true size
+  // (proportion review, P2-01).
+  const slat: RGB = look === 0 ? WOOD : [74, 130, 92];
+  const frame: RGB = look === 0 ? IRON : [48, 54, 50];
   // Built facing +x (seat across v), then turned.
+  const half = m(2.1) / 2;
+  const v0 = 8 - half;
+  const v1 = 8 + half;
+  const back = 8 - m(0.35);
+  const front = 8 + m(0.35);
+  const leg = m(0.15);
+  const seat = mz(0.52);
+  const top = mz(1);
   const parts: HdPart[] = [
-    shadowOn(GRASS, 6, 3, 10, 13, 2),
-    { solid: hbox(6, 3, 0, 6.8, 3.8, 3), paint: flat(frame) },
-    { solid: hbox(6, 12.2, 0, 6.8, 13, 3), paint: flat(frame) },
-    { solid: hbox(9, 3, 0, 9.6, 3.8, 2), paint: flat(frame) },
-    { solid: hbox(9, 12.2, 0, 9.6, 13, 2), paint: flat(frame) },
+    shadowOn(GRASS, back + 0.3, v0, front, v1, 0.6),
+    // Cast ends: a post up to the back rest behind, a front leg under the seat.
+    { solid: hbox(back, v0, 0, back + leg, v0 + leg, top), paint: flat(frame) },
+    { solid: hbox(back, v1 - leg, 0, back + leg, v1, top), paint: flat(frame) },
+    { solid: hbox(front - leg, v0, 0, front, v0 + leg, seat), paint: flat(frame) },
+    { solid: hbox(front - leg, v1 - leg, 0, front, v1, seat), paint: flat(frame) },
+    { solid: hbox(back, v0, seat - 0.3, front, v0 + leg, seat), paint: flat(frame) },
+    { solid: hbox(back, v1 - leg, seat - 0.3, front, v1, seat), paint: flat(frame) },
   ];
-  for (let k = 0; k < 3; k++)
-    parts.push({
-      solid: hbox(6.6 + k * 1.05, 3, 2, 7.5 + k * 1.05, 13, 2.45),
-      paint: grain(slat, `slat${look}`, 0.12, 2),
-    });
+  // Two seat slats and two back slats.
+  const sl = (front - back) / 2;
   for (let k = 0; k < 2; k++)
     parts.push({
-      solid: hbox(6, 3, 3.2 + k * 1.1, 6.5, 13, 3.9 + k * 1.1),
-      paint: grain(slat, `back${look}`, 0.12, 2),
+      solid: hbox(back + k * sl + 0.05, v0, seat, back + (k + 1) * sl, v1, seat + 0.35),
+      paint: grain(slat, `slat${look}`, 0.12, 2),
     });
-  return render(parts, 8, 1, side);
+  // Back slats, the top one catching the light.
+  for (let k = 0; k < 2; k++)
+    parts.push({
+      solid: hbox(back, v0, seat + 0.6 + k * 0.75, back + 0.3, v1, seat + 1 + k * 0.75),
+      paint: grain(k === 1 ? mul(slat, 1.18) : slat, `back${look}`, 0.12, 2),
+    });
+  return render(parts, 4, 1, side);
 }
 
 // ---------------------------------------------------------------------------
 // Lamps: a classic lantern post, a double-headed post, a low bollard light.
 
 function lamp(variant: number): Canvas {
+  // Park lamps: a lantern post about 4 m tall, a double post a little taller,
+  // a bollard 1 m, and a floodlight mast of 12 m over a sports ground.
   const lantern = (u: number, v: number, z: number): HdPart[] => [
-    { solid: hbox(u - 0.8, v - 0.8, z, u + 0.8, v + 0.8, z + 2.2), paint: flat(GLASS) },
-    { solid: hpyramid(u - 1.1, v - 1.1, u + 1.1, v + 1.1, z + 2.2, 1), paint: flat(POST) },
-    { solid: hbox(u - 0.7, v - 0.7, z - 0.3, u + 0.7, v + 0.7, z), paint: flat(POST) },
+    { solid: hbox(u - 0.5, v - 0.5, z, u + 0.5, v + 0.5, z + mz(0.55)), paint: flat(GLASS) },
+    {
+      solid: hpyramid(u - 0.7, v - 0.7, u + 0.7, v + 0.7, z + mz(0.55), mz(0.25)),
+      paint: flat(POST),
+    },
+    { solid: hbox(u - 0.4, v - 0.4, z - 0.25, u + 0.4, v + 0.4, z), paint: flat(POST) },
   ];
   // Park posts are slim and a softer green-grey than the street's iron, so
   // they stand beside a path without dominating it (07.0 review, P2-01).
@@ -277,21 +310,23 @@ function lamp(variant: number): Canvas {
     }
     return render(parts, 32);
   }
-  const parts: HdPart[] = [{ solid: hcyl(8, 8, 1, 0, 1), paint: flat(POST) }];
+  const parts: HdPart[] = [{ solid: hcyl(8, 8, 0.45, 0, 0.6), paint: flat(POST) }];
   if (variant === 2) {
-    parts.push({ solid: hcyl(8, 8, 0.7, 1, 5), paint: flat(POST) });
-    parts.push({ solid: hcyl(8, 8, 0.65, 5, 6.2), paint: flat(GLASS) });
-    parts.push({ solid: hcyl(8, 8, 0.9, 6.2, 6.8), paint: flat(POST) });
+    parts.push({ solid: hcyl(8, 8, 0.35, 0.6, mz(0.6)), paint: flat(POST) });
+    parts.push({ solid: hcyl(8, 8, 0.33, mz(0.6), mz(0.85)), paint: flat(GLASS) });
+    parts.push({ solid: hcyl(8, 8, 0.42, mz(0.85), mz(1)), paint: flat(POST) });
+  } else if (variant === 0) {
+    const h = mz(3.3);
+    parts.push({ solid: hcyl(8, 8, 0.25, 0.6, h), paint: flat(POST) });
+    parts.push(...lantern(8, 8, h));
   } else {
-    const h = 14;
-    parts.push({ solid: hcyl(8, 8, 0.32, 1, h), paint: flat(POST) });
-    if (variant === 0) parts.push(...lantern(8, 8, h));
-    else {
-      parts.push({ solid: hbox(5.2, 7.7, h - 0.5, 10.8, 8.3, h), paint: flat(POST) });
-      parts.push(...lantern(5.2, 8, h - 2.8), ...lantern(10.8, 8, h - 2.8));
-    }
+    const h = mz(4.1);
+    const arm = m(0.75);
+    parts.push({ solid: hcyl(8, 8, 0.25, 0.6, h + 0.6), paint: flat(POST) });
+    parts.push({ solid: hbox(8 - arm, 7.8, h, 8 + arm, 8.2, h + 0.4), paint: flat(POST) });
+    parts.push(...lantern(8 - arm, 8, h - mz(0.75)), ...lantern(8 + arm, 8, h - mz(0.75)));
   }
-  return render(parts, 24);
+  return render(parts, 12);
 }
 
 // ---------------------------------------------------------------------------
@@ -425,19 +460,25 @@ function statue(variant: number): Canvas {
 function pavilion(variant: number): Canvas {
   const parts: HdPart[] = [];
   if (variant === 0) {
-    parts.push({ solid: hcyl(8, 8, 7, 0, 1), paint: grain(STONE, "deck", 0.08, 1.5) });
+    // A gazebo about 5 m across and 5 m to the finial.
+    const R = m(2.5);
+    const eave = mz(2.6);
+    parts.push({ solid: hcyl(8, 8, R, 0, 0.8), paint: grain(STONE, "deck", 0.08, 1.5) });
     for (let k = 0; k < 6; k++) {
       const a = (k / 6) * Math.PI * 2 + 0.3;
       parts.push({
-        solid: hcyl(8 + Math.cos(a) * 5.8, 8 + Math.sin(a) * 5.8, 0.45, 1, 9),
+        solid: hcyl(8 + Math.cos(a) * (R - 0.8), 8 + Math.sin(a) * (R - 0.8), 0.35, 0.8, eave),
         paint: flat(WHITE),
       });
     }
     parts.push(
-      { solid: hcyl(8, 8, 6.9, 9, 10), paint: flat(WHITE) },
-      { solid: hsphere(8, 8, 6.5, 7.4, 10), paint: grain([92, 156, 132], "copper", 0.12, 1) },
-      { solid: hcyl(8, 8, 0.3, 13.5, 15), paint: flat([204, 164, 64]) },
-      { solid: hsphere(8, 8, 15.2, 0.6), paint: flat([204, 164, 64]) },
+      { solid: hcyl(8, 8, R - 0.1, eave, eave + 0.8), paint: flat(WHITE) },
+      {
+        solid: hsphere(8, 8, eave - 0.4, R + 0.3, eave + 0.8),
+        paint: grain([92, 156, 132], "copper", 0.12, 1),
+      },
+      { solid: hcyl(8, 8, 0.25, eave + R, eave + R + 1.2), paint: flat([204, 164, 64]) },
+      { solid: hsphere(8, 8, eave + R + 1.4, 0.45), paint: flat([204, 164, 64]) },
     );
   } else {
     parts.push(
@@ -483,64 +524,107 @@ function playground(variant: number): Canvas {
   const parts: HdPart[] = [];
   const look = variant % 4;
   const turn = Math.floor(variant / 4);
-  if (look !== 3) parts.push(shadowOn(SAND, 3, 3, 13, 13, 3));
+  // Real sizes, a little larger as the people are: swings 2.4 m high on a
+  // 3.5 m beam, a slide from a 1.5 m deck, a climbing frame 3 m square.
   if (look === 0) {
     // Two posts each end and a top bar, two seats on chains.
-    for (const v of [2, 14])
-      for (const u of [5, 11])
-        parts.push({ solid: hbox(u - 0.4, v - 0.4, 0, u + 0.4, v + 0.4, 10), paint: flat(blue) });
-    parts.push({ solid: hbox(7.6, 1.6, 9.4, 8.4, 14.4, 10.2), paint: flat(red) });
-    for (const v of [5.5, 10.5]) {
-      parts.push({ solid: hbox(7.85, v - 1, 3, 8.15, v - 0.8, 9.4), paint: flat(IRON) });
-      parts.push({ solid: hbox(7.85, v + 0.8, 3, 8.15, v + 1, 9.4), paint: flat(IRON) });
-      parts.push({ solid: hbox(7, v - 1.2, 2.6, 9, v + 1.2, 3), paint: flat(yellow) });
+    const v0 = 8 - m(1.9);
+    const v1 = 8 + m(1.9);
+    const top = mz(2.5);
+    const legs = [8 - m(0.8), 8 + m(0.8)];
+    parts.push(shadowOn(SAND, legs[0]!, v0, legs[1]!, v1, 2));
+    for (const v of [v0, v1])
+      for (const u of legs)
+        parts.push({ solid: hbox(u - 0.3, v - 0.3, 0, u + 0.3, v + 0.3, top), paint: flat(blue) });
+    parts.push({ solid: hbox(7.7, v0 - 0.3, top - 0.5, 8.3, v1 + 0.3, top), paint: flat(red) });
+    for (const v of [8 - m(0.8), 8 + m(0.8)]) {
+      const seat = mz(0.45);
+      parts.push({ solid: hbox(7.9, v - 0.5, seat, 8.1, v - 0.35, top - 0.5), paint: flat(IRON) });
+      parts.push({ solid: hbox(7.9, v + 0.35, seat, 8.1, v + 0.5, top - 0.5), paint: flat(IRON) });
+      parts.push({
+        solid: hbox(7.5, v - 0.55, seat - 0.25, 8.5, v + 0.55, seat),
+        paint: flat(yellow),
+      });
     }
   } else if (look === 1) {
     // A tower with a ladder and a slide running down along +u.
-    for (const [u, v] of [
-      [2, 5],
-      [6, 5],
-      [2, 10],
-      [6, 10],
-    ] as const)
-      parts.push({ solid: hbox(u - 0.4, v - 0.4, 0, u + 0.4, v + 0.4, 10), paint: flat(yellow) });
-    parts.push({ solid: hbox(1.6, 4.6, 6, 6.4, 10.4, 6.6), paint: grain(WOOD, "deck", 0.1) });
-    parts.push({ solid: hpyramid(1.2, 4.2, 6.8, 10.8, 10, 2.6), paint: flat(red) });
-    for (let k = 0; k < 5; k++)
-      parts.push({ solid: hbox(1.6, 6.2, 1 + k * 1.2, 2, 8.8, 1.3 + k * 1.2), paint: flat(IRON) });
-    parts.push({ solid: ramp(6.4, 14.5, 6, 9, 6.6, 0.8, 0.5), paint: flat(blue) });
-    parts.push({ solid: ramp(6.4, 14.5, 5.6, 6, 7.4, 1.6, 1.2), paint: flat(mul(blue, 0.85)) });
-    parts.push({ solid: ramp(6.4, 14.5, 9, 9.4, 7.4, 1.6, 1.2), paint: flat(mul(blue, 0.85)) });
+    const u0 = 8 - m(2.2);
+    const u1 = u0 + m(1.2);
+    const v0 = 8 - m(0.6);
+    const v1 = 8 + m(0.6);
+    const deck = mz(1.5);
+    parts.push(shadowOn(SAND, u0, v0, u1 + m(3.2), v1, 2));
+    for (const u of [u0, u1])
+      for (const v of [v0, v1])
+        parts.push({
+          solid: hbox(u - 0.3, v - 0.3, 0, u + 0.3, v + 0.3, mz(2.4)),
+          paint: flat(yellow),
+        });
+    parts.push({
+      solid: hbox(u0 - 0.2, v0 - 0.2, deck - 0.4, u1 + 0.2, v1 + 0.2, deck),
+      paint: grain(WOOD, "deck", 0.1),
+    });
+    parts.push({
+      solid: hpyramid(u0 - 0.5, v0 - 0.5, u1 + 0.5, v1 + 0.5, mz(2.4), mz(0.7)),
+      paint: flat(red),
+    });
+    for (let k = 0; k < 4; k++)
+      parts.push({
+        solid: hbox(u0 - 0.3, 7.2, 0.8 + k * 0.75, u0, 8.8, 1 + k * 0.75),
+        paint: flat(IRON),
+      });
+    const end = u1 + m(3.2);
+    parts.push({ solid: ramp(u1, end, 7.4, 8.6, deck, 0.6, 0.4), paint: flat(blue) });
+    parts.push({
+      solid: ramp(u1, end, 7.2, 7.4, deck + 0.6, 1.2, 0.9),
+      paint: flat(mul(blue, 0.85)),
+    });
+    parts.push({
+      solid: ramp(u1, end, 8.6, 8.8, deck + 0.6, 1.2, 0.9),
+      paint: flat(mul(blue, 0.85)),
+    });
   } else if (look === 2) {
     // A climbing frame: a cube of bars with a little roof.
     // Corner posts, two rings of rails round the outside and one rung across
     // the middle: fewer bars, so it reads as a frame and not as a lattice.
     const bar = (s: HdSolid): HdPart => ({ solid: s, paint: flat(red) });
-    for (const u of [3, 13])
-      for (const v of [3, 13]) parts.push(bar(hbox(u - 0.35, v - 0.35, 0, u + 0.35, v + 0.35, 8)));
-    for (const z of [4, 8])
-      for (const t of [3, 13]) {
-        parts.push(bar(hbox(3, t - 0.25, z - 0.5, 13, t + 0.25, z)));
-        parts.push(bar(hbox(t - 0.25, 3, z - 0.5, t + 0.25, 13, z)));
+    const a = 8 - m(1.5);
+    const b = 8 + m(1.5);
+    const h = mz(2);
+    parts.push(shadowOn(SAND, a, a, b, b, 2));
+    for (const u of [a, b])
+      for (const v of [a, b]) parts.push(bar(hbox(u - 0.3, v - 0.3, 0, u + 0.3, v + 0.3, h)));
+    for (const z of [h / 2, h])
+      for (const t of [a, b]) {
+        parts.push(bar(hbox(a, t - 0.2, z - 0.4, b, t + 0.2, z)));
+        parts.push(bar(hbox(t - 0.2, a, z - 0.4, t + 0.2, b, z)));
       }
-    parts.push(bar(hbox(3, 7.75, 3.5, 13, 8.25, 4)));
-    parts.push({ solid: hbox(3, 3, 3.6, 8, 13, 4), paint: grain(WOOD, "frame-deck", 0.1) });
-    parts.push({ solid: hpyramid(2.4, 2.4, 8.6, 8.6, 8, 3), paint: flat(blue) });
+    parts.push(bar(hbox(a, 7.8, h / 2 - 0.4, b, 8.2, h / 2)));
+    parts.push({
+      solid: hbox(a, a, h / 2 - 0.3, 8, b, h / 2),
+      paint: grain(WOOD, "frame-deck", 0.1),
+    });
+    parts.push({ solid: hpyramid(a - 0.4, a - 0.4, 8.4, 8.4, h, mz(0.7)), paint: flat(blue) });
   } else {
-    // A sandpit in a timber frame with a bucket, beside a spring rider.
+    // A sandpit 4 m square in a timber frame with a bucket, beside a spring
+    // rider a child can sit on.
+    const a = 8 - m(2);
+    const b = 8 + m(2);
+    const f = 0.7;
+    const rim = mz(0.3);
     parts.push(
-      { solid: hbox(1.5, 1.5, 0, 14.5, 2.4, 1.1), paint: grain(WOOD, "frame", 0.12, 2) },
-      { solid: hbox(1.5, 13.6, 0, 14.5, 14.5, 1.1), paint: grain(WOOD, "frame", 0.12, 2) },
-      { solid: hbox(1.5, 1.5, 0, 2.4, 14.5, 1.1), paint: grain(WOOD, "frame", 0.12, 2) },
-      { solid: hbox(13.6, 1.5, 0, 14.5, 14.5, 1.1), paint: grain(WOOD, "frame", 0.12, 2) },
+      { solid: hbox(a, a, 0, b, a + f, rim), paint: grain(WOOD, "frame", 0.12, 2) },
+      { solid: hbox(a, b - f, 0, b, b, rim), paint: grain(WOOD, "frame", 0.12, 2) },
+      { solid: hbox(a, a, 0, a + f, b, rim), paint: grain(WOOD, "frame", 0.12, 2) },
+      { solid: hbox(b - f, a, 0, b, b, rim), paint: grain(WOOD, "frame", 0.12, 2) },
       {
-        solid: hbox(2.4, 2.4, 0, 13.6, 13.6, 0.8),
+        solid: hbox(a + f, a + f, 0, b - f, b - f, rim - 0.2),
         paint: grain([222, 204, 150], "sand", 0.12, 0.6),
       },
-      { solid: hcyl(6, 10, 0.9, 0.8, 2.2), paint: flat(red) },
-      { solid: hcyl(10.5, 5.5, 0.35, 0.8, 3.2), paint: flat(IRON) },
-      { solid: hbox(9, 4.6, 3.2, 12, 6.4, 5), paint: flat(yellow) },
-      { solid: hsphere(12.4, 5.5, 5.6, 0.9), paint: flat(yellow) },
+      { solid: hcyl(6.5, 9.5, 0.35, rim - 0.2, rim + 0.5), paint: flat(red) },
+      { solid: hcyl(10, 6, 0.2, rim - 0.2, mz(0.45)), paint: flat(IRON) },
+      { solid: hbox(9.4, 5.6, mz(0.45), 10.8, 6.4, mz(0.7)), paint: flat(yellow) },
+      { solid: hsphere(11, 6, mz(0.85), 0.45), paint: flat(yellow) },
     );
   }
   return render(parts, 16, 1, turn);
@@ -550,20 +634,33 @@ function playground(variant: number): Canvas {
 // Picnic tables: a timber table with two benches, either way round.
 
 function picnic(variant: number): Canvas {
+  // A table 1.9 m long and 0.8 m wide, its top 0.75 m up, with a bench 0.45 m
+  // high along each side: about 1.9 × 1.6 m in all, drawn a little larger.
   const wood = grain(WOOD, "picnic", 0.14, 2);
+  const u0 = 8 - m(1.05);
+  const u1 = 8 + m(1.05);
+  const w = m(0.45);
+  const seatOff = m(0.85);
+  const top = mz(0.8);
+  const seat = mz(0.48);
   const parts: HdPart[] = [
-    shadowOn(GRASS, 3, 4, 13, 12, 2),
-    { solid: hbox(3, 6, 3.4, 13, 10, 4), paint: wood },
-    { solid: hbox(3, 3.6, 2, 13, 5.2, 2.5), paint: wood },
-    { solid: hbox(3, 10.8, 2, 13, 12.4, 2.5), paint: wood },
+    shadowOn(GRASS, u0, 8 - seatOff - 0.3, u1, 8 + seatOff + 0.3, 1),
+    { solid: hbox(u0, 8 - w, top - 0.35, u1, 8 + w, top), paint: wood },
+    { solid: hbox(u0, 8 - seatOff - 0.3, seat - 0.3, u1, 8 - seatOff + 0.3, seat), paint: wood },
+    { solid: hbox(u0, 8 + seatOff - 0.3, seat - 0.3, u1, 8 + seatOff + 0.3, seat), paint: wood },
   ];
-  for (const u of [4, 11.5])
+  for (const u of [u0 + 0.5, u1 - 0.9])
     parts.push(
-      { solid: hbox(u, 7.2, 0, u + 0.6, 8.8, 3.4), paint: flat(mul(WOOD, 0.8)) },
-      { solid: hbox(u, 3.8, 0, u + 0.6, 4.6, 2), paint: flat(mul(WOOD, 0.8)) },
-      { solid: hbox(u, 11.4, 0, u + 0.6, 12.2, 2), paint: flat(mul(WOOD, 0.8)) },
+      {
+        solid: hbox(u, 8 - seatOff, 0, u + 0.4, 8 + seatOff, 0.35),
+        paint: flat(mul(WOOD, 0.8)),
+      },
+      {
+        solid: hbox(u, 7.7, 0, u + 0.4, 8.3, top - 0.35),
+        paint: flat(mul(WOOD, 0.8)),
+      },
     );
-  return render(parts, 8, 1, variant % 2);
+  return render(parts, 4, 1, variant % 2);
 }
 
 // ---------------------------------------------------------------------------

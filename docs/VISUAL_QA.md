@@ -16,7 +16,7 @@ The review conversation is personal to the owner. Its address and any browser se
 
 After every significant visual milestone:
 
-1. Run the relevant automated checks (`pnpm test`, `pnpm typecheck`, `pnpm lint`, `pnpm validate-assets`).
+1. Run the relevant automated checks (`pnpm test`, `pnpm typecheck`, `pnpm lint`, `pnpm validate-assets`). `pnpm test` includes the proportion check (`docs/ART_DIRECTION.md` §3.1); for any new or changed prop, person or vehicle, add `pnpm proportion --sheet` to the screenshots, because a review of city views alone did not catch benches as long as cars.
 2. Run `pnpm qa:city --base <the branch before this work>` (`scripts/README.md`). It audits the standard scenes, captures them in all four orientations, takes close-ups of what the audit found and compares everything with the base.
 3. Open `qa-out/city/findings/sheet.png` and fix every P0 and P1 the audit found, or write down why it is not a defect. Check `qa-out/city/compare/` for changes you did not intend.
 4. Capture the milestone's own screenshots (§4) and inspect them yourself.
