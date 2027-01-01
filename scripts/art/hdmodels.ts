@@ -23,6 +23,7 @@ import {
   mix,
   mul,
   noise,
+  PANE,
   renderHd,
   rgb,
 } from "./hd";
@@ -168,6 +169,8 @@ function slotAt(s: number, s0: number, s1: number, width: number, period: number
 }
 
 function glassAt(seed: string, x: number, y: number, w: number, h: number, lit = 0.12): RGB {
+  // One seed is one pane: the window of one room, lit as one at night.
+  PANE.key = seed;
   // Reflection: lighter towards the upper left of each pane; some curtains.
   const r = noise(seed, "curtain");
   const reflect = Math.max(0, 1 - (x / w) * 0.8 - (1 - y / h) * 0.6);
@@ -175,6 +178,12 @@ function glassAt(seed: string, x: number, y: number, w: number, h: number, lit =
   if (r < 0.35 && x < w * 0.35) c = mix(CURTAIN, c, 0.25);
   if (noise(seed, "lit") < lit) c = mix(c, rgb("f2d48a"), 0.35);
   return mul(c, 0.82);
+}
+
+/** Glass `c` counted as pane `key` (a storey of a curtain wall, say) for the night lights. */
+function inPane(c: RGB, key: string): RGB {
+  PANE.key = key;
+  return c;
 }
 
 /**
@@ -1080,6 +1089,7 @@ const glassTower: Model = {
         if (along - s0 < 0.6 || s1 - along < 0.6) return frame;
         if (zf < 0.6) return mul(frame, 0.9);
         if ((along - s0) % 2 < 0.3) return frame;
+        PANE.key = `${u0}:${Math.floor((along - s0) / 2)}:${Math.floor(s.p[2] / STOREY)}`;
         // Sky reflected higher up, darker low.
         const h = s.p[2] / z1;
         const c = mix(tint, rgb("a8c0d4"), 0.15 + h * 0.4 - ((along - s0) / (s1 - s0)) * 0.15);
@@ -1118,7 +1128,10 @@ const modernHouse: Model = {
       if (!s.wall) return s.n[2] > 0.9 ? flat(GRAVEL, seed)(s) : WALLS.white.color;
       const zf = s.p[2] % STOREY;
       if (zf > 0.6 && zf < STOREY - 1 && s.wall.s % 3.5 > 0.3)
-        return glassAt(seed + Math.floor(s.wall.s / 3.5), s.wall.s % 3.5, zf, 3.5, STOREY, 0.2);
+        return inPane(
+          glassAt(seed + Math.floor(s.wall.s / 3.5), s.wall.s % 3.5, zf, 3.5, STOREY, 0.2),
+          `${seed}${Math.floor(s.wall.s / 3.5)}f${Math.floor(s.p[2] / STOREY)}`,
+        );
       return wallColor(WALLS.white, s, seed);
     };
     const parts: HdPart[] = [
@@ -2297,13 +2310,16 @@ const shedHouse: Model = {
       )
         return (s.wall.s - b.u0) % 2.4 < 0.25
           ? DARK_FRAME
-          : glassAt(
-              seed + Math.floor(s.wall.s / 2.4),
-              (s.wall.s - b.u0) % 2.4,
-              zf,
-              2.4,
-              STOREY,
-              0.25,
+          : inPane(
+              glassAt(
+                seed + Math.floor(s.wall.s / 2.4),
+                (s.wall.s - b.u0) % 2.4,
+                zf,
+                2.4,
+                STOREY,
+                0.25,
+              ),
+              `${seed}${Math.floor(s.wall.s / 2.4)}f${Math.floor(s.p[2] / STOREY)}`,
             );
       if (
         s.wall.side === "right" &&
@@ -2312,7 +2328,10 @@ const shedHouse: Model = {
         zf > 1.2 &&
         zf < STOREY - 1.5
       )
-        return glassAt(seed + "s" + Math.floor(s.wall.s / 3), 0.3, zf, 0.7, STOREY);
+        return inPane(
+          glassAt(seed + "s" + Math.floor(s.wall.s / 3), 0.3, zf, 0.7, STOREY),
+          `${seed}s${Math.floor(s.wall.s / 3)}f${Math.floor(s.p[2] / STOREY)}`,
+        );
       return wallColor(clad, s, seed);
     };
     const side = variant === "b" ? WALLS.white : clad === WALLS.larch ? WALLS.grey : WALLS.larch;
@@ -2598,7 +2617,12 @@ const pub: Model = {
       const x = along % 2.2;
       if (zf < 0.5 || zf > STOREY - 0.5 || x < 0.4) return beam;
       if (bay % 2 === 1 && bay * 2.2 + 2.2 < len && zf > 1.8 && zf < 5.4)
-        return x > 0.7 && x < 2 ? glassAt(seed + bay + zf, x, zf, 2.2, 3.6, 0.3) : beam;
+        return x > 0.7 && x < 2
+          ? inPane(
+              glassAt(seed + bay + zf, x, zf, 2.2, 3.6, 0.3),
+              `${seed}b${bay}f${Math.floor((s.p[2] - STOREY) / STOREY)}`,
+            )
+          : beam;
       // Diagonal braces in the other bays.
       if (bay % 2 === 0 && Math.abs(x - 0.4 - (zf / STOREY) * 1.8) < 0.3) return beam;
       return wallColor(infill, s, seed);
@@ -3020,12 +3044,15 @@ export const HD_MODELS: Model[] = [
 
 const DENSITY = 2;
 
-function fit(img: { width: number; height: number; data: Uint8Array }) {
+type Rgba = { width: number; height: number; data: Uint8Array };
+
+/** Crops `img` like `like` (the sprite, for its lights overlay); `like` defaults to `img`. */
+function fit(img: Rgba, like: Rgba = img) {
   // Crop empty rows above to the height step (4 world px × density).
   let first = img.height;
-  for (let y = 0; y < img.height && first === img.height; y++)
-    for (let x = 0; x < img.width; x++)
-      if (img.data[(y * img.width + x) * 4 + 3]) {
+  for (let y = 0; y < like.height && first === img.height; y++)
+    for (let x = 0; x < like.width; x++)
+      if (like.data[(y * like.width + x) * 4 + 3]) {
         first = y;
         break;
       }
@@ -3086,6 +3113,10 @@ for (const model of HD_MODELS.filter((m) => !only || only.includes(m.name))) {
         const png = fit(img);
         writeFileSync(join(dir, `view-${view}.png`), PNG.sync.write(png));
         writeFileSync(join(dir, `view-${view}.abandoned.png`), PNG.sync.write(fade(png)));
+        // Night lights: the renderer knows its panes (ART_DIRECTION.md §11).
+        const lights = fit({ width: img.width, height: img.height, data: img.lights }, img);
+        if (lights.data.some((v, i) => i % 4 === 3 && v > 0))
+          writeFileSync(join(dir, `view-${view}.lights.png`), PNG.sync.write(lights));
       }
       const manifest = {
         id,

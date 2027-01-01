@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import {
   type RgbaImage,
   checkFolderFiles,
+  checkLights,
   checkSprite,
   checkUiImage,
   parseManifest,
@@ -124,6 +125,32 @@ describe("files", () => {
       "view-0.abandoned.png is missing (the manifest declares it)",
       "view-1.png is not declared by the manifest (expected files: view-0.png, view-0.abandoned.png)",
     ]);
+  });
+
+  it("allows a lights overlay for each drawn view, and no other", () => {
+    const files = ["manifest.json", "view-0.png", "view-0.abandoned.png", "view-0.lights.png"];
+    expect(checkFolderFiles(manifest, files)).toEqual([]);
+    expect(checkFolderFiles(manifest, [...files, "view-1.lights.png"])).toHaveLength(1);
+  });
+});
+
+describe("checkLights", () => {
+  const rgba = (w: number, h: number, alpha: number[]) => {
+    const data = new Uint8Array(w * h * 4);
+    alpha.forEach((a, i) => data.set([255, 200, 80, a], i * 4));
+    return { width: w, height: h, data };
+  };
+
+  it("accepts lights on the building's own pixels", () => {
+    expect(checkLights(rgba(2, 1, [255, 0]), rgba(2, 1, [255, 255]))).toEqual([]);
+  });
+
+  it("reports a wrong canvas, soft alpha and light over see-through pixels", () => {
+    expect(checkLights(rgba(1, 1, [255]), rgba(2, 1, [255, 255]))[0]).toContain("must match");
+    const problems = checkLights(rgba(2, 1, [128, 255]), rgba(2, 1, [255, 0]));
+    expect(problems).toHaveLength(2);
+    expect(problems[0]).toContain("semi-transparent");
+    expect(problems[1]).toContain("see-through");
   });
 });
 

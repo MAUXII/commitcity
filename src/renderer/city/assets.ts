@@ -3,7 +3,43 @@ import { findPanes, frameKey, resolveView } from "@/core/assets";
 import { type HitMask, parseBuildingKey } from "@/core/view";
 import type { LoadedAssets } from "./loadAssets";
 
+/**
+ * Lamplight strength by pane area (world pixels): a room window at full
+ * strength, a shop window or a bay of a glass wall much softer, so large glass
+ * reads as a lit room behind glass instead of a flat yellow block.
+ */
+const PANE_STRENGTH: readonly (readonly [number, number])[] = [
+  [8, 1],
+  [20, 0.72],
+  [40, 0.5],
+  [80, 0.38],
+  [160, 0.28],
+];
+/** Panes from this area up let some of their glass show through the light. */
+const ROOM_PANE = 8;
+/** Beyond this many panes a building is an office or a tower: fewer rooms lit. */
+const MANY_PANES = 40;
+/**
+ * A building whose windows cover more than this share of its sprite is a glass
+ * building: its lit glass is capped at `GLASS_LIT` of all its glass, by pattern.
+ */
+const GLASSY = 0.2;
+const GLASS_LIT = [0.15, 0.2, 0.25, 0.3];
+/** A glass building's rooms glow dimmer behind their glass. */
+const CURTAIN = 0.65;
+
+function paneStrength(area: number): number {
+  let [a0, k0] = PANE_STRENGTH[0]!;
+  if (area <= a0) return k0;
+  for (const [a1, k1] of PANE_STRENGTH.slice(1)) {
+    if (area <= a1) return k0 + ((k1 - k0) * (area - a0)) / (a1 - a0);
+    [a0, k0] = [a1, k1];
+  }
+  return k0;
+}
+
 /** Building textures and hit masks cut from the atlas pages. */
+
 export class AtlasTextures {
   private readonly sources: Texture[];
   private readonly manifests;
@@ -140,28 +176,80 @@ export class AtlasTextures {
     const hit = this.lit.get(cacheKey);
     if (hit !== undefined) return hit;
     const { x, y, width, height } = frame;
-    const pixels = new ImageData(width, height);
-    for (let row = 0; row < height; row++)
-      pixels.data.set(
-        atlas.data.subarray(
-          ((y + row) * atlas.width + x) * 4,
-          ((y + row) * atlas.width + x + width) * 4,
-        ),
-        row * width * 4,
-      );
-    const panes = findPanes(pixels);
+    const density = frame.density ?? 1;
+    // The building's own lights overlay when it has one; otherwise its
+    // windows are guessed from the art.
+    let panes = this.assets.lights.get(frame.key);
+    if (!panes) {
+      const pixels = new ImageData(width, height);
+      for (let row = 0; row < height; row++)
+        pixels.data.set(
+          atlas.data.subarray(
+            ((y + row) * atlas.width + x) * 4,
+            ((y + row) * atlas.width + x + width) * 4,
+          ),
+          row * width * 4,
+        );
+      panes = findPanes(pixels);
+    }
     let made: Texture | null = null;
     if (panes.length) {
       const out = new ImageData(width, height);
-      const share = [40, 55, 70, 85][pattern] ?? 55;
-      panes.forEach((pane, i) => {
-        const roll = (Math.imul(i + 1, 2654435761) + Math.imul(pattern + 7, 40503)) >>> 0;
-        if (roll % 100 >= share) return;
+      const at = (p: number) => ((y + Math.floor(p / width)) * atlas.width + x + (p % width)) * 4;
+      const lum = (p: number) => {
+        const o = at(p);
+        return atlas.data[o]! * 0.3 + atlas.data[o + 1]! * 0.59 + atlas.data[o + 2]! * 0.11;
+      };
+      let opaque = 0;
+      for (let p = 0; p < width * height; p++) if (atlas.data[at(p) + 3]! > 0) opaque++;
+      const glass = panes.reduce((n, pane) => n + pane.length, 0);
+      const share = ([40, 55, 70, 85][pattern] ?? 55) * (panes.length > MANY_PANES ? 0.55 : 1);
+      const lit = panes
+        .map((pane, i) => ({
+          pane,
+          roll: (Math.imul(i + 1, 2654435761) + Math.imul(pattern + 7, 40503)) >>> 0,
+        }))
+        .filter(({ roll }) => roll % 100 < share);
+      // A glass building lights only part of its glass, the lowest rolls first.
+      const glassy = glass > GLASSY * opaque;
+      if (glassy) {
+        let budget = (GLASS_LIT[pattern] ?? 0.2) * glass;
+        lit.sort((a, b) => (a.roll % 100) - (b.roll % 100) || a.roll - b.roll);
+        let keep = 0;
+        while (keep < lit.length && (budget -= lit[keep]!.pane.length) >= 0) keep++;
+        lit.length = Math.min(lit.length, Math.max(1, keep));
+      }
+      for (const { pane, roll } of lit) {
         // Most rooms in lamplight, some in a cooler white, a few dim.
         const tone = (roll >>> 8) % 10;
         const color = tone < 6 ? [255, 210, 120] : tone < 8 ? [236, 232, 206] : [214, 160, 92];
-        for (const p of pane) out.data.set([color[0]!, color[1]!, color[2]!, 255], p * 4);
-      });
+        const area = pane.length / (density * density);
+        const k = paneStrength(area) * (glassy ? CURTAIN : 1);
+        if (area <= ROOM_PANE && !glassy) {
+          for (const p of pane)
+            out.data.set([color[0]! * k, color[1]! * k, color[2]! * k, 255], p * 4);
+          continue;
+        }
+        // A large pane keeps some of its glass: its own shading shows through,
+        // and its top rows stay in shadow like a blind or a ceiling.
+        let top = height;
+        let bottom = 0;
+        let sum = 0;
+        for (const p of pane) {
+          const row = Math.floor(p / width);
+          top = Math.min(top, row);
+          bottom = Math.max(bottom, row);
+          sum += lum(p);
+        }
+        const mean = sum / pane.length;
+        const blind = bottom - top >= 5 * density ? Math.max(1, Math.round(density)) : 0;
+        const alpha = Math.round(255 * (0.55 + 0.45 * k));
+        for (const p of pane) {
+          const shade = Math.min(1.15, Math.max(0.75, 1 + (lum(p) - mean) / 160));
+          const kk = Math.floor(p / width) - top < blind ? k * 0.45 : k * shade;
+          out.data.set([color[0]! * kk, color[1]! * kk, color[2]! * kk, alpha], p * 4);
+        }
+      }
       const canvas = document.createElement("canvas");
       canvas.width = width;
       canvas.height = height;

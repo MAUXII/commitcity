@@ -190,12 +190,61 @@ export function checkCommonFields(
   return { record: m, problems };
 }
 
+/** `view-0.lights.png`: the optional night-lights overlay of a view (ART_DIRECTION.md §11). */
+export function lightsFileName(view: View): string {
+  return `view-${view}.lights.png`;
+}
+
+/** The lights overlays a folder may contain: one per drawn view. */
+export function lightsFiles(manifest: BuildingManifest): { file: string; view: View }[] {
+  const views: View[] = manifest.symmetric ? [0] : manifest.views;
+  return views.map((view) => ({ file: lightsFileName(view), view }));
+}
+
 /** The PNG files a folder must and must not contain, given its manifest. */
 export function checkFolderFiles(manifest: BuildingManifest, files: readonly string[]): string[] {
+  const optional = new Set(lightsFiles(manifest).map((l) => l.file));
   return checkFiles(
     spriteFiles(manifest).map((s) => s.file),
-    files,
+    files.filter((f) => !optional.has(f)),
   );
+}
+
+/**
+ * Checks a lights overlay against its view's sprite: the same canvas, hard
+ * alpha, and light only on the building itself (no lit pixel over a
+ * see-through one). Its colours are data, not art: one colour per window,
+ * whose pixels light together (see `overlayPanes`).
+ */
+export function checkLights(lights: RgbaImage, sprite: RgbaImage): string[] {
+  if (lights.width !== sprite.width || lights.height !== sprite.height)
+    return [
+      `canvas is ${lights.width} × ${lights.height} px; it must match its sprite, ${sprite.width} × ${sprite.height}`,
+    ];
+  const problems: string[] = [];
+  let soft = 0;
+  let outside = 0;
+  let first: [number, number] | null = null;
+  let firstOutside: [number, number] | null = null;
+  for (let i = 0; i < lights.width * lights.height; i++) {
+    const a = lights.data[i * 4 + 3]!;
+    if (a !== 0 && a !== 255) {
+      soft++;
+      first ??= [i % lights.width, Math.floor(i / lights.width)];
+    } else if (a === 255 && sprite.data[i * 4 + 3] !== 255) {
+      outside++;
+      firstOutside ??= [i % lights.width, Math.floor(i / lights.width)];
+    }
+  }
+  if (first)
+    problems.push(
+      `pixel (${first[0]}, ${first[1]}) and ${soft - 1} more are semi-transparent; use alpha 0 or 255`,
+    );
+  if (firstOutside)
+    problems.push(
+      `pixel (${firstOutside[0]}, ${firstOutside[1]}) and ${outside - 1} more light a see-through pixel of the sprite`,
+    );
+  return problems;
 }
 
 /** Every expected file must exist; any other file except `manifest.json` is an error. */

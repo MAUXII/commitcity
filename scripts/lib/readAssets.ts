@@ -11,6 +11,7 @@ import {
   type View,
   checkFiles,
   checkFolderFiles,
+  checkLights,
   checkSprite,
   checkTile,
   checkUiImage,
@@ -19,11 +20,12 @@ import {
   tileFiles,
   parsePalette,
   spriteFiles,
+  lightsFileName,
 } from "../../src/core/assets";
 
 export interface BuildingAssets {
   manifest: BuildingManifest;
-  sprites: { view: View; variant: Variant; image: RgbaImage }[];
+  sprites: { view: View; variant: Variant; image: RgbaImage; lights?: RgbaImage }[];
 }
 
 export interface TileAssets {
@@ -110,7 +112,11 @@ export function readAssets(root: string): AssetReport {
       checkSprite(image, manifest.footprint, palette, { density: manifest.density ?? 1 }).forEach(
         (p) => at(path, p),
       );
-      sprites.push({ view, variant, image });
+      // The default variant's optional night-lights overlay (§11).
+      const lightsPath = join(dir, lightsFileName(view));
+      const lights = variant === "default" && existsSync(lightsPath) ? readImage(lightsPath) : null;
+      if (lights) checkLights(lights, image).forEach((p) => at(lightsPath, p));
+      sprites.push({ view, variant, image, ...(lights ? { lights } : {}) });
     }
     if (problems.length === before) buildings.push({ manifest, sprites });
   }

@@ -124,15 +124,22 @@ export class Canvas {
    * Removes empty rows on top, keeping the height above `baseHeight` (the footprint
    * diamond) a multiple of 4, as ART_DIRECTION.md §4.2 requires.
    */
-  cropTop(baseHeight: number): Canvas {
+  /** Crops empty rows above, to the height step; by `like`'s rows (a sprite, for its overlay) if given. */
+  cropTop(baseHeight: number, like: Canvas = this): Canvas {
     let first = 0;
-    while (first < this.height && !this.rowHasPixels(first)) first++;
+    while (first < this.height && !like.rowHasPixels(first)) first++;
     let height = Math.max(baseHeight, this.height - first);
     while ((height - baseHeight) % 4 !== 0) height++;
     const start = this.height - height;
     const out = new Canvas(this.width, height);
     out.data.set(this.data.subarray(start * this.width * 4));
     return out;
+  }
+
+  /** Whether any pixel is drawn. */
+  isEmpty(): boolean {
+    for (let y = 0; y < this.height; y++) if (this.rowHasPixels(y)) return false;
+    return true;
   }
 
   private rowHasPixels(y: number): boolean {
