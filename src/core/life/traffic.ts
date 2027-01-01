@@ -184,8 +184,11 @@ const MAX_STANDS = 2;
 const SMOOTH = 1.2;
 /** How soon after a car has stopped a walker steps out in front of it, in driving time. */
 const STEP_OUT = 0.4;
-/** The longest a walker waits at the kerb for a car to stop for them, in driving time. */
-const KERB_PATIENCE = 30;
+/**
+ * The longest a walker waits at the kerb for a car to stop for them, in
+ * driving time (06.5: 30 -> 45, as cars now stop only where people cross).
+ */
+const KERB_PATIENCE = 45;
 
 const key = (x: number, y: number) => `${x},${y}`;
 const DIRT: ReadonlySet<RoadKind> = new Set(["track", "lane"]);
@@ -686,11 +689,17 @@ function footRoute(
   // round at a dead end it waits a tile back, clear of a car turning round
   // there, and keeps the end clear for as long as it is on that tile.
   const uturn = (i: number) => own[i]!.length === 1 && own[i]![0]!.key.endsWith(",4");
+  // (06.5: also when the tile back has crossings of its own, and across the
+  // loop's start: otherwise the walker stood at the dead end's kerb, in the
+  // way of a car turning round.)
   const crossing = own.map((list, i) => {
     const next = (i + 1) % n;
-    if (!list.length && i + 1 < n && uturn(next))
-      return [{ key: own[next]![0]!.key, from: lengths[i]!, to: lengths[i]! + lengths[next]! }];
-    if (i > 0 && uturn(i) && !own[i - 1]!.length) return [];
+    if (uturn(i) && !uturn((i - 1 + n) % n)) return [];
+    if (uturn(next) && !uturn(i))
+      return [
+        ...list,
+        { key: own[next]![0]!.key, from: lengths[i]!, to: lengths[i]! + lengths[next]! },
+      ];
     return list;
   });
   const total = lengths.reduce((a, b) => a + b, 0);
