@@ -15,7 +15,11 @@ export const PAK128_CARS = {
 /**
  * The cars, in the order of their looks (renderer CAR_LOOKS): everyday saloons,
  * hatchbacks and estates in ordinary colours, an SUV, a pickup, a kei van and a
- * taxi. Each name is a .dat and .png of the same name in citycars/.
+ * taxi; then (06.7) kinds that read at a glance, as in SimCity 4's streets: a
+ * school bus, a motorbike, a minivan, a full-size pickup, a kei van, a
+ * tipper lorry and a boxy compact. New looks go at the end, so the numbers of
+ * the ones before stay. Each name is a .dat and .png of the same name in
+ * citycars/.
  */
 export const CITY_CARS: readonly string[] = [
   "ms_elantra_red",
@@ -34,6 +38,13 @@ export const CITY_CARS: readonly string[] = [
   "pmnv_pickup_0",
   "mhz_car_5",
   "ms_civic_biege",
+  "school_bus_0",
+  "moto_rider_1",
+  "ms_van1_red",
+  "pmnv_pickup_2",
+  "ms_hijet_green",
+  "rvg_dumptruck_4",
+  "ms_cube_blue",
 ];
 
 /**
@@ -133,7 +144,9 @@ export function carView(sheet: Img, dat: string, octant: number): Img {
     gy = box.y1 - (across.x1 - across.x0) / 4;
   }
   // Canvas heights step by 8 (one height unit at density 2).
-  const height = Math.max(32, Math.ceil((16 + gy - box.y0 + 1) / 8) * 8);
+  // Rounded as the car is placed below, so a long body (the tipper lorry, the
+  // school bus) does not get a step of empty canvas over it.
+  const height = Math.max(32, Math.ceil((16 + Math.round(gy) - box.y0) / 8) * 8);
   const out = blank(64, height);
   const dx = Math.round(32 - cx);
   const dy = Math.round(height - 16 - gy);

@@ -6,9 +6,13 @@ import {
   type LifePlan,
   type Route,
   WALKER_LANE,
+  VEHICLE_BODIES,
+  VEHICLE_SLOTS,
   WALKER_SPEED,
   planLife,
   poseAt,
+  vehicleNose,
+  vehicleOf,
 } from "@/core/life";
 import {
   type Orientation,
@@ -23,7 +27,7 @@ import {
 import type { CityTextures } from "./textures";
 
 /** Drawings per kind of agent (scripts/import/citycars.ts, scripts/art/walkers.ts). */
-const CAR_LOOKS = 16;
+const CAR_LOOKS = VEHICLE_BODIES.length;
 /**
  * The car drawing for a look facing view octant `octant` (0 = +x, 1 = +x+y, …,
  * 7 = +x−y): the four along the axes first, look × 4 + side, then the four
@@ -44,21 +48,21 @@ const STEP_RATE = 5;
 /** World pixels from the top of a walker's sprite to the ground under its feet. */
 const WALKER_FEET = 8;
 /**
- * Tiles from a car's centre to its nose (and tail), by look: the pak128 city
- * cars run from a small kei truck to an estate (06.2), so lamps, beams and
- * shadows follow each body. Measured from the sprites' widths.
+ * Tiles from a car's centre to its nose (and tail), by drawing: the pak128 city
+ * cars run from a motorbike to a school bus (06.2, 06.7), so lamps, beams and
+ * shadows follow each body (`VEHICLE_BODIES`).
  */
-const CAR_NOSES = [
-  0.27, 0.27, 0.28, 0.24, 0.3, 0.3, 0.23, 0.23, 0.17, 0.17, 0.14, 0.34, 0.22, 0.27, 0.37, 0.15,
-] as const;
-const carNose = (look: number) => CAR_NOSES[look % CAR_NOSES.length]!;
+const carNose = (look: number) => VEHICLE_BODIES[look]!.nose;
 /** Tiles the lamps sit back from the very tip of the body. */
 const LAMP_INSET = 0.02;
-/** Tiles from a car's middle to each side, for its shadow on the road. */
-const CAR_HALF_WIDTH = 0.12;
 /** Opacity of the soft contact shadows under cars and people (06.2). */
 const SHADOW_ALPHA = 0.2;
 const LAMP_SPREAD = 0.08;
+/** Tiles from a vehicle's middle to each headlamp: none aside for a motorbike's one lamp. */
+const lampSpread = (look: number) => {
+  const body = VEHICLE_BODIES[look]!;
+  return body.lamps === 1 ? 0 : Math.min(LAMP_SPREAD, body.halfWidth * 0.7);
+};
 /** World pixels from the road up to a car's lamps. */
 const LAMP_RISE = 3;
 /** Headlight wedges: how far past the nose each reaches and how wide it ends, in tiles. */
@@ -81,6 +85,8 @@ interface Agent {
   /** A soft shadow on the ground under the car or the person. */
   shadow: Graphics;
   kind: "car" | "walker";
+  /** The drawing: a car's body (`vehicleOf` its route's look), a walker's clothes. */
+  look: number;
   slot: Container | null;
   /** 0–1, spread evenly: the agent is out while the hour's share of its kind is above it. */
   rank: number;
@@ -144,7 +150,8 @@ export class CityLife {
       this.plan = planLife(roads, {
         seed,
         bounds: model.bounds,
-        carLooks: CAR_LOOKS,
+        carLooks: VEHICLE_SLOTS.length,
+        carNose: vehicleNose,
         walkerLooks: WALKER_LOOKS,
       });
       this.planned = model;
@@ -171,13 +178,13 @@ export class CityLife {
       this.slotSet.add(slot);
     }
     const make = (route: Route, kind: Agent["kind"]) => {
-      const key =
-        kind === "car" ? `decoration/car/${carVariant(route.look, 0)}` : `decoration/walker/0`;
+      const look = kind === "car" ? vehicleOf(route.look) : route.look;
+      const key = kind === "car" ? `decoration/car/${carVariant(look, 0)}` : `decoration/walker/0`;
       const sprite = new Sprite(textures.texture(key));
       sprite.scale.set(1 / textures.density(key));
       sprite.cullable = true;
-      const beam = kind === "car" ? new Graphics(this.beamContext(0, route.look)) : null;
-      const lamps = kind === "car" ? new Graphics(this.lampContext(0, route.look)) : null;
+      const beam = kind === "car" ? new Graphics(this.beamContext(0, look)) : null;
+      const lamps = kind === "car" ? new Graphics(this.lampContext(0, look)) : null;
       if (beam && lamps) {
         // Off-screen lights cost nothing.
         beam.cullable = true;
@@ -186,10 +193,10 @@ export class CityLife {
         beam.visible = false;
         lamps.visible = false;
       }
-      const shadow = new Graphics(this.shadowContext(kind === "car" ? 0 : -1, route.look));
+      const shadow = new Graphics(this.shadowContext(kind === "car" ? 0 : -1, look));
       shadow.cullable = true;
       const rank = (this.agents.length * 0.6180339887) % 1;
-      this.agents.push({ route, sprite, beam, lamps, shadow, kind, slot: null, rank });
+      this.agents.push({ route, sprite, beam, lamps, shadow, kind, look, slot: null, rank });
     };
     for (const route of this.plan!.cars) make(route, "car");
     for (const route of this.plan!.walkers) make(route, "walker");
@@ -206,11 +213,12 @@ export class CityLife {
     if (!c) {
       c = new GraphicsContext();
       const nose = carNose(look) - LAMP_INSET;
+      const at = lampSpread(look);
       for (const [reach, spread] of BEAM_BANDS) {
         c.poly(
           [
-            this.offset(side, nose, -LAMP_SPREAD),
-            this.offset(side, nose, LAMP_SPREAD),
+            this.offset(side, nose, -at),
+            this.offset(side, nose, at),
             this.offset(side, nose + reach, spread),
             this.offset(side, nose + reach, -spread),
           ].flat(),
@@ -239,14 +247,15 @@ export class CityLife {
         const [x, y] = this.offset(side, along, across);
         c!.rect(Math.round(x) - 0.5, Math.round(y) - LAMP_RISE, 1, 1).fill(color);
       };
+      const at = lampSpread(look);
       if (Math.abs(toward) > 1e-3) {
         const front = toward > 0;
-        for (const across of [-LAMP_SPREAD, LAMP_SPREAD])
+        for (const across of at > 0 ? [-at, at] : [0])
           lamp(front ? nose : -nose, across, front ? 0xfff6d8 : 0xe0302a);
       } else {
         // The near side is the one further down the screen: right of the
         // heading (−fy, fx) when that points toward the camera.
-        const near = -fy + fx > 0 ? LAMP_SPREAD : -LAMP_SPREAD;
+        const near = -fy + fx > 0 ? at : -at;
         lamp(nose, near, 0xfff6d8);
         lamp(-nose, near, 0xe0302a);
       }
@@ -268,7 +277,7 @@ export class CityLife {
         c.ellipse(0, 0, 3, 1).fill({ color: 0x000000, alpha: SHADOW_ALPHA });
       } else {
         const a = carNose(look);
-        const b = CAR_HALF_WIDTH;
+        const b = VEHICLE_BODIES[look]!.halfWidth;
         c.poly(
           [
             this.offset(side, -a, -b),
@@ -354,7 +363,7 @@ export class CityLife {
       const heading = rotateSide(pose.heading, orientation);
       // Cars face one of eight ways in view space: a turn of the view is two eighths.
       const octant = (pose.facing + orientation * 2) % 8;
-      const look = agent.route.look;
+      const look = agent.look;
       const key = car
         ? `decoration/car/${carVariant(look, octant)}`
         : `decoration/walker/${(look * 4 + heading) * WALKER_FRAMES + (Math.floor(t * STEP_RATE + look) % WALKER_FRAMES)}`;

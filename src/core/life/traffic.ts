@@ -45,6 +45,8 @@ export interface Route {
   clock?: number[];
   /** Cars only: how far into a tile the car stops to wait (near the junction, or a car's length back). */
   stop?: number;
+  /** Cars only, longer than everyday: tiles from the centre past the nose with room for a person (06.7). */
+  reach?: number;
   /** Cars only: where the loop goes through a fork, so the car follows the drawn carriageway's curve. */
   forks?: ForkPass[];
   /**
@@ -93,13 +95,20 @@ export interface PlanOptions {
   bounds: { minX: number; minY: number; maxX: number; maxY: number };
   carLooks: number;
   walkerLooks: number;
+  /**
+   * Tiles from a car's centre to its nose, by its look (06.7: a school bus or a
+   * lorry is longer than the everyday car the stops are set for). Longer ones
+   * stop further back, so their nose stays off the crossing, and keep people
+   * further away. Leave out for cars all of one size.
+   */
+  carNose?: (look: number) => number;
 }
 
 /** Paved road tiles per car, and pavement tiles per walker (TheoTown-like, never a jam). */
 const TILES_PER_CAR = 6;
-const TILES_PER_WALKER = 4;
+const TILES_PER_WALKER = 3;
 const MAX_CARS = 220;
-const MAX_WALKERS = 260;
+const MAX_WALKERS = 360;
 /** Tiles driven at random before heading back to the start, at most. */
 const WANDER = 80;
 /** How far past the map's edge cars drive before turning round, in tiles. */
@@ -156,6 +165,8 @@ const CARRIAGEWAY = 0.32;
 const WALKER_STOP = 0.08;
 /** Tiles from a car's centre past its nose, with room for a person. */
 const CAR_REACH = 0.33;
+/** The nose of the everyday car that STOP_AT and CAR_REACH are set for, in tiles. */
+const CAR_NOSE = 0.27;
 /** How deep a junction's zebra crossing is, from the tile's edge, in tiles. */
 const ZEBRA = 0.15;
 /** Driving time a walker leaves clear before and after a car, either side. */
@@ -514,8 +525,11 @@ export function planLife(roads: readonly RoadTile[], options: PlanOptions): Life
       const clock = [0];
       for (let j = 0; j < n; j++) clock.push(clock[j]! + waits[j]! + 1);
       clock[n] = trip;
-      const stop = odd ? STOP_BEHIND : STOP_AT;
+      // A longer body stops further back, its nose at an everyday car's.
+      const longer = options.carNose ? Math.max(0, options.carNose(look) - CAR_NOSE) : 0;
+      const stop = odd ? STOP_BEHIND : STOP_AT - longer;
       const route: Route = { tiles, phase: 0, look, waits, clock, stop };
+      if (longer > 0) route.reach = CAR_REACH + longer;
       const passes = forkPasses(tiles, net);
       if (passes.length) route.forks = passes;
       const traced = trace(route);
@@ -827,7 +841,7 @@ function carCrossings(
     tiles.forEach((t, i) => {
       // A long stop at the line before a junction's crossing (CROSSING_WAIT).
       const c = tiles[(i + 1) % n]!;
-      if (stop >= STOP_AT && waits[i]! >= CROSSING_WAIT && junction(c)) {
+      if (stop > STOP_BEHIND && waits[i]! >= CROSSING_WAIT && junction(c)) {
         const k = crossingKey(c, (sideOf(t, c) + 2) % 4);
         let list = stands.get(k);
         if (!list) stands.set(k, (list = []));
@@ -849,16 +863,17 @@ function carCrossings(
       if (!use) return;
       const hin = sideOf(tiles[(i - 1 + n) % n]!, t);
       const hout = sideOf(t, tiles[(i + 1) % n]!);
+      const reach = route.reach ?? CAR_REACH;
       const bands: [number, number, number][] = [
-        [(hin + 2) % 4, -CAR_REACH, ZEBRA + CAR_REACH],
-        [hout, 1 - ZEBRA - CAR_REACH, 1 + CAR_REACH],
-        [4, -CAR_REACH, 1 + CAR_REACH],
+        [(hin + 2) % 4, -reach, ZEBRA + reach],
+        [hout, 1 - ZEBRA - reach, 1 + reach],
+        [4, -reach, 1 + reach],
       ];
       // Straight on, the car passes the side roads' crossings a pavement's
       // width away: from above that reads as driving into whoever is on them.
       if (hout === hin)
         for (const side of [(hin + 1) % 4, (hin + 3) % 4])
-          bands.push([side, 0.5 - CARRIAGEWAY - CAR_REACH, 0.5 + CARRIAGEWAY + CAR_REACH]);
+          bands.push([side, 0.5 - CARRIAGEWAY - reach, 0.5 + CARRIAGEWAY + reach]);
       for (const [side, u0, u1] of bands) {
         const k = crossingKey(t, side);
         let list = spans.get(k);

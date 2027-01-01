@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { type PackedAssets, createCatalog, withPlaceholders } from "../src/core/assets";
 import { generateCity, generateOutskirts } from "../src/core/generation";
 import { planLife, poseAt } from "../src/core/life/traffic";
+import { VEHICLE_BODIES, VEHICLE_SLOTS, vehicleNose, vehicleOf } from "../src/core/life/vehicles";
 import { parseCityInput } from "../src/core/model";
 import { grownInput } from "../src/ui/city/growth";
 
@@ -24,8 +25,21 @@ const WALKER_SPEED = 0.3;
 const WALKER_LANE = 0.41;
 /** A person's radius, in tiles, for meeting a car (06.4). */
 const PERSON = 0.06;
-/** Footprints in tiles (length, width): the 05.0 box cars and the pak128 city cars. */
-const SIZES = { "05.0 cars": [0.45, 0.225], "06.2 cars": [0.54, 0.24] } as const;
+/**
+ * Footprints in tiles (length, width): the 05.0 box cars, the pak128 city cars
+ * all as one, and (null) each vehicle's own body (06.7: buses, motorbikes).
+ */
+const SIZES: Record<string, readonly [number, number] | null> = {
+  "05.0 cars": [0.45, 0.225],
+  "06.2 cars": [0.54, 0.24],
+  "own bodies": null,
+};
+/** A car's length and width in tiles, by its planned look, under one of SIZES. */
+const bodyOf = (size: readonly [number, number] | null, look: number): [number, number] => {
+  if (size) return [size[0], size[1]];
+  const b = VEHICLE_BODIES[vehicleOf(look)]!;
+  return [b.nose * 2, b.halfWidth * 2];
+};
 const SECONDS = Number(process.env.SECONDS_SAMPLED ?? 600);
 const STEP = 0.25;
 
@@ -42,7 +56,8 @@ for (const spec of specs.length ? specs : ["typical", "medium", "large", "medium
   const plan = planLife(roads, {
     seed: `${bounds.minX},${bounds.minY},${bounds.maxX},${bounds.maxY}:${model.roads.length}`,
     bounds,
-    carLooks: 16,
+    carLooks: VEHICLE_SLOTS.length,
+    carNose: vehicleNose,
     walkerLooks: 20,
   });
   const ms = performance.now() - started;
@@ -51,8 +66,9 @@ for (const spec of specs.length ? specs : ["typical", "medium", "large", "medium
   ];
   // People inside a car's footprint (06.4: cars stop for people crossing).
   {
-    const [length, width] = SIZES["06.2 cars"];
     let met = 0;
+    /** By kind of vehicle (06.7). */
+    const under: Record<string, number> = {};
     let walkerSamples = 0;
     for (let t = 0; t < SECONDS; t += STEP) {
       const cars = plan.cars.map((r) => poseAt(r, t, CAR_SPEED, CAR_LANE));
@@ -66,7 +82,8 @@ for (const spec of specs.length ? specs : ["typical", "medium", "large", "medium
         )
           continue;
         walkerSamples++;
-        const hit = cars.some((c) => {
+        const hit = cars.findIndex((c, i) => {
+          const [length, width] = bodyOf(null, plan.cars[i]!.look);
           const ux = c.dx ?? 1;
           const uy = c.dy ?? 0;
           const ex = p.x - c.x;
@@ -76,10 +93,17 @@ for (const spec of specs.length ? specs : ["typical", "medium", "large", "medium
             Math.abs(-ex * uy + ey * ux) < width / 2 + PERSON
           );
         });
-        if (hit) met++;
+        if (hit >= 0) {
+          met++;
+          const kind = VEHICLE_BODIES[vehicleOf(plan.cars[hit]!.look)]!.kind;
+          under[kind] = (under[kind] ?? 0) + 1;
+        }
       }
     }
-    line.push(`people under a car: ${met} of ${walkerSamples} samples`);
+    const by = Object.entries(under)
+      .map(([k, n]) => `${k} ${n}`)
+      .join(", ");
+    line.push(`people under a car: ${met} of ${walkerSamples} samples${met ? ` (${by})` : ""}`);
   }
   // Cars and people at crossings (06.5). A stop is used if someone passes in
   // front of the car's nose while it stands. A walker is crossing while inside
@@ -191,7 +215,7 @@ for (const spec of specs.length ? specs : ["typical", "medium", "large", "medium
       `stops used ${stops - empty} of ${stops} (empty car-seconds ${(emptySeconds / minutes).toFixed(1)}/min)   crossings ${(crossings / minutes).toFixed(1)}/min, in front of a standing car ${((100 * fronted) / Math.max(1, crossings)).toFixed(0)}%, wait mean ${mean.toFixed(1)} s p95 ${p95.toFixed(1)} s   abrupt speed changes ${((100 * harsh) / Math.max(1, moving)).toFixed(2)}%`,
     );
   }
-  for (const [name, [length, width]] of Object.entries(SIZES)) {
+  for (const [name, size] of Object.entries(SIZES)) {
     let samples = 0;
     let overlapping = 0;
     const kinds: Record<string, number> = {};
@@ -220,7 +244,8 @@ for (const spec of specs.length ? specs : ["typical", "medium", "large", "medium
           ][p.heading]!;
           const ux = "dx" in p ? (p as { dx: number }).dx : step[0]!;
           const uy = "dy" in p ? (p as { dy: number }).dy : step[1]!;
-          return { x: p.x, y: p.y, ux, uy, heading: p.heading, id: p.id };
+          const [length, width] = bodyOf(size, plan.cars[p.id]!.look);
+          return { x: p.x, y: p.y, ux, uy, heading: p.heading, id: p.id, length, width };
         });
       const overlaps = (a: (typeof boxes)[number], b: (typeof boxes)[number]) => {
         // Separating axes: the two axes of each rectangle.
@@ -231,8 +256,8 @@ for (const spec of specs.length ? specs : ["typical", "medium", "large", "medium
           [-b.uy, b.ux],
         ] as const) {
           const extent = (r: typeof a) =>
-            (Math.abs(ax * r.ux + ay * r.uy) * length) / 2 +
-            (Math.abs(ax * -r.uy + ay * r.ux) * width) / 2;
+            (Math.abs(ax * r.ux + ay * r.uy) * r.length) / 2 +
+            (Math.abs(ax * -r.uy + ay * r.ux) * r.width) / 2;
           const gap = Math.abs((b.x - a.x) * ax + (b.y - a.y) * ay);
           if (gap >= extent(a) + extent(b)) return false;
         }

@@ -22,6 +22,8 @@
 // than the people (scripts/art/openings.ts), and nothing else is exaggerated. Cars are
 // pak128 cars at true size and set the scale (scripts/scale/world.ts).
 
+import { type VehicleBody, VEHICLE_BODIES } from "../../src/core/life/vehicles";
+
 export type Range = readonly [number, number];
 
 export type Band = { readonly span: Range; readonly height: Range };
@@ -62,23 +64,58 @@ export type KindSpec = Spec | ((variant: number) => Spec);
 /** The side of a tile, for things that run along a tile edge or fill a tile. */
 const TILE = 8;
 
+/**
+ * A motorbike and its rider (06.7): the rider is drawn as people are (about
+ * 1.4 × life tall), so the bike under them is at the same scale, up to 1.4 ×
+ * as long as life (the pak128 bikes measure 1.2–1.4 ×), never more.
+ */
+export const RIDDEN: Band = { span: [0.9, 1.4], height: [0.9, 1.5] };
+
+/**
+ * Real sizes of the vehicles of city life, by kind (06.7), in metres. As for
+ * the 06.2 cars, a long box's height reads low above its back corner, so the
+ * lowest heights are set low and the highest ones do the checking.
+ */
+const VEHICLE_SIZES: Readonly<
+  Record<VehicleBody["kind"], { length: Range; width: Range; height: Range; band: Band }>
+> = {
+  car: { length: r(3.4, 5.2), width: r(1.45, 2), height: r(0.4, 1.9), band: TRUE },
+  // A kei van to a minivan.
+  van: { length: r(3.2, 5.2), width: r(1.4, 2), height: r(0.6, 2), band: TRUE },
+  // A kei truck to a full-size pickup.
+  pickup: { length: r(3.4, 5.9), width: r(1.45, 2.1), height: r(0.5, 2), band: TRUE },
+  // A short (type A/B) school bus.
+  bus: { length: r(6.5, 9), width: r(2.2, 2.5), height: r(1.2, 3.2), band: TRUE },
+  // A small two-axle tipper.
+  lorry: { length: r(6, 8), width: r(2.2, 2.5), height: r(1.2, 3.2), band: TRUE },
+  // With its rider, who is drawn as the walkers are (about 1.4 × life).
+  motorbike: { length: r(1.9, 2.3), width: r(0.7, 0.9), height: r(1.2, 1.7), band: RIDDEN },
+};
+
 export const DECORATION_SPECS: Readonly<Record<string, KindSpec>> = {
   // --- Vehicles and people (city life) -------------------------------------
-  car: (v) =>
-    v < 64
+  car: (v) => {
+    // Variants: look × 4 + side along the axes, then the same on the diagonals.
+    const looks = VEHICLE_BODIES.length;
+    const diagonal = v >= looks * 4;
+    const kind = VEHICLE_BODIES[Math.floor(v / 4) % looks]!.kind;
+    const size = VEHICLE_SIZES[kind];
+    return diagonal
       ? {
-          what: "car along a road",
-          span: r(box(3.4, 1.45), box(5.2, 2)), // kei truck to estate
-          height: r(0.4, 1.9),
-          band: TRUE,
-        }
-      : {
-          what: "car turning, seen along a diagonal",
-          span: r(1.5, 5.2),
+          what: `${kind} turning, seen along a diagonal`,
+          // The side across the view: its width to its length.
+          span: r(size.width[0], size.length[1]),
           height: r(0, 99),
           diagonal: true,
-          band: TRUE,
-        },
+          band: size.band,
+        }
+      : {
+          what: `${kind} along a road`,
+          span: r(box(size.length[0], size.width[0]), box(size.length[1], size.width[1])),
+          height: size.height,
+          band: size.band,
+        };
+  },
   walker: {
     what: "person",
     span: r(box(0.5, 0.3), box(0.6, 0.4)),
