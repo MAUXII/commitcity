@@ -7,6 +7,7 @@
 //   x = W/2 + u − v,   y = top + (u + v)/2 − z
 // which is the 2:1 projection: the footprint diamond comes out exactly as
 // `diamondTop` draws it, and walls, windows and roof edges follow the grid.
+import { overlayColor } from "../../src/core/assets/lights";
 import { Canvas, type Hex } from "./kit";
 
 export type Vec = readonly [number, number, number];
@@ -144,12 +145,25 @@ function shade(material: Material, n: Vec, facing: Facing): Hex {
 }
 
 /**
+ * The window pane a detail is drawing, if any: a detail that draws glass sets
+ * `key` to name the pane, so `render` can paint each pane into a lights overlay
+ * (ART_DIRECTION.md §11). Reset before every pixel.
+ */
+export const PANE: { key: string | null } = { key: null };
+
+/**
  * Draws `parts` onto `c`, whose footprint of `tiles` tiles fills the bottom of the
  * canvas. Silhouettes get a one-pixel outline in each part's darkest colour.
  * Returns, per pixel, whether a part covers it.
  */
-export function render(c: Canvas, tiles: number, parts: readonly Part[]): Uint8Array {
+export function render(
+  c: Canvas,
+  tiles: number,
+  parts: readonly Part[],
+  lights?: Canvas,
+): Uint8Array {
   const w = c.width;
+  const panes = new Map<string, number>();
   const top = c.height - (tiles * 32) / 2;
   const owner = new Int32Array(w * c.height).fill(-1);
   for (let py = 0; py < c.height; py++) {
@@ -166,8 +180,15 @@ export function render(c: Canvas, tiles: number, parts: readonly Part[]): Uint8A
       const part = parts[i]!;
       const p: Vec = [x / 2 + t / 2, -x / 2 + t / 2, -y + t / 2];
       const facing = facingOf(n);
+      PANE.key = null;
       const color = part.detail?.({ p, n, facing }) ?? shade(part.material, n, facing);
       c.set(px, py, color);
+      if (lights) {
+        let id = PANE.key === null ? 0 : panes.get(PANE.key);
+        if (id === undefined) panes.set(PANE.key!, (id = panes.size + 1));
+        lights.clear(px, py);
+        if (id) lights.set(px, py, paneHex(id));
+      }
       owner[py * w + px] = part.flat ? -2 : i;
     }
   }
@@ -185,9 +206,17 @@ export function render(c: Canvas, tiles: number, parts: readonly Part[]): Uint8A
       if (open) {
         const m = parts[i]!.material;
         c.set(px, py, m.outline ?? m.ramp[0]!);
+        lights?.clear(px, py);
       }
     }
   return Uint8Array.from(owner, (i) => (i === -1 ? 0 : 1));
+}
+
+/** The colour that marks pane `i` (from 1) in a lights overlay. */
+function paneHex(i: number): Hex {
+  return overlayColor(i)
+    .map((v) => v.toString(16).padStart(2, "0"))
+    .join("");
 }
 
 // Shapes. All take world units (16 per tile).

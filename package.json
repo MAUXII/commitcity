@@ -26,8 +26,9 @@
     "art": "tsx scripts/art/terrain.ts && tsx scripts/art/parks.ts && tsx scripts/art/models.ts && tsx scripts/art/hdmodels.ts && tsx scripts/art/ui.ts && prettier --write assets --log-level warn",
     "asset-usage": "tsx scripts/asset-usage.ts",
     "building-variety": "tsx scripts/building-variety.ts",
-    "import-assets": "tsx scripts/import/import.ts && prettier --write assets --log-level warn",
+    "import-assets": "tsx scripts/import/import.ts && tsx scripts/trace-lights.ts && prettier --write assets --log-level warn",
     "night-windows": "tsx scripts/night-windows.ts",
+    "trace-lights": "tsx scripts/trace-lights.ts",
     "traffic-overlap": "tsx scripts/traffic-overlap.ts",
     "proportion": "tsx scripts/scale/report.ts"
   },

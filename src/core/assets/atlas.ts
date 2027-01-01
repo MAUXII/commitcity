@@ -13,11 +13,21 @@ export interface AtlasFrame {
   page?: number;
   /** Sprite pixels per world pixel; 1 when absent (ART_DIRECTION.md §4.4). */
   density?: number;
+  /**
+   * The sprite has a night-lights overlay (ART_DIRECTION.md §11), at the same
+   * place on its page's lights image (`PackedAssets.lights`).
+   */
+  lit?: true;
 }
 
 export interface PackedAssets {
   /** Atlas page paths relative to the catalog file. */
   images: string[];
+  /**
+   * Per atlas page, the image of its sprites' lights overlays, laid out like
+   * the page itself (null for a page with none). Absent when no sprite has one.
+   */
+  lights?: (string | null)[];
   buildings: BuildingManifest[];
   /** Ground, road and vegetation folders. */
   tiles: TileManifest[];

@@ -5,7 +5,13 @@
 import { copyFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PNG } from "pngjs";
-import { type AtlasFrame, type PackedAssets, frameKey, packPages } from "../src/core/assets";
+import {
+  type AtlasFrame,
+  type PackedAssets,
+  type RgbaImage,
+  frameKey,
+  packPages,
+} from "../src/core/assets";
 import { readAssets } from "./lib/readAssets";
 
 const root = process.argv[2] ?? "assets";
@@ -22,11 +28,17 @@ const sprites = [
     sprites.map((s) => ({
       key: frameKey(manifest.id, s.view, s.variant),
       image: s.image,
+      lights: s.lights,
       density: manifest.density ?? 1,
     })),
   ),
   ...tiles.flatMap(({ manifest, sprites }) =>
-    sprites.map((s) => ({ key: s.textureKey, image: s.image, density: manifest.density ?? 1 })),
+    sprites.map((s) => ({
+      key: s.textureKey,
+      image: s.image,
+      lights: undefined as RgbaImage | undefined,
+      density: manifest.density ?? 1,
+    })),
   ),
 ];
 // High-detail sprites get pages of their own, so the renderer can sample them
@@ -58,9 +70,17 @@ const atlases = pages.map(({ width, height }) => {
   atlas.data.fill(0);
   return atlas;
 });
-sprites.forEach(({ key, image, density }, i) => {
+// Night-lights overlays sit on images laid out like their pages, read only
+// when night falls (src/renderer/city/assets.ts).
+const lightPages: (PNG | null)[] = pages.map(() => null);
+const blit = (from: RgbaImage, to: PNG, x: number, y: number) => {
+  for (let row = 0; row < from.height; row++) {
+    const at = row * from.width * 4;
+    to.data.set(from.data.subarray(at, at + from.width * 4), ((y + row) * to.width + x) * 4);
+  }
+};
+sprites.forEach(({ key, image, lights, density }, i) => {
   const { x, y, page } = positions[i]!;
-  const atlas = atlases[page]!;
   frames[key] = {
     x,
     y,
@@ -68,16 +88,28 @@ sprites.forEach(({ key, image, density }, i) => {
     height: image.height,
     ...(page ? { page } : {}),
     ...(density !== 1 ? { density } : {}),
+    ...(lights ? { lit: true as const } : {}),
   };
-  for (let row = 0; row < image.height; row++) {
-    const from = row * image.width * 4;
-    atlas.data.set(
-      image.data.subarray(from, from + image.width * 4),
-      ((y + row) * atlas.width + x) * 4,
-    );
+  blit(image, atlases[page]!, x, y);
+  if (lights) {
+    let sheet = lightPages[page];
+    if (!sheet) {
+      sheet = lightPages[page] = new PNG({
+        width: atlases[page]!.width,
+        height: atlases[page]!.height,
+      });
+      sheet.data.fill(0);
+    }
+    blit(lights, sheet, x, y);
   }
 });
 atlases.forEach((atlas, i) => writeFileSync(join(out, `atlas-${i}.png`), PNG.sync.write(atlas)));
+if (lightPages.some(Boolean)) {
+  catalog.lights = lightPages.map((sheet, i) => (sheet ? `lights-${i}.png` : null));
+  lightPages.forEach(
+    (sheet, i) => sheet && writeFileSync(join(out, `lights-${i}.png`), PNG.sync.write(sheet)),
+  );
+}
 writeFileSync(join(out, "catalog.json"), JSON.stringify(catalog, null, 2) + "\n");
 const uiOut = join("public", "generated", "ui");
 rmSync(uiOut, { recursive: true, force: true });
