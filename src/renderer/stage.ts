@@ -1,4 +1,4 @@
-import { Application, Container, Culler, TextureSource } from "pixi.js";
+import { Application, Container, Culler, Rectangle, TextureSource } from "pixi.js";
 
 export const MIN_ZOOM = 1;
 export const MAX_ZOOM = 8;
@@ -24,6 +24,12 @@ export class PixelStage {
   onZoomChange: (zoom: number) => void = () => {};
   /** Called on every display frame, before drawing; may call `requestRender`. */
   onFrame: ((deltaMS: number) => void) | null = null;
+  /**
+   * Called before each frame is drawn, after Pixi's culling, with the part of the
+   * world in view (1× world pixels) and the canvas rectangle (device pixels): for
+   * a layer that culls its many children itself (see `cullableChildren`).
+   */
+  onCull: ((view: Rectangle, screen: Rectangle) => void) | null = null;
   /** A tap or click, in 1× world pixels. */
   onTap: (x: number, y: number) => void = () => {};
   /** The mouse moved over the canvas (1× world pixels), or left it (null). Not for touch. */
@@ -51,6 +57,9 @@ export class PixelStage {
   private destroyed = false;
   /** Something changed since the last frame; the city is static otherwise. */
   private dirty = true;
+  private readonly view = new Rectangle();
+  /** Work to do once the next frame is on screen. */
+  private afterRender: (() => void)[] = [];
 
   /** Resolves to false if the stage was destroyed while starting. */
   async init(parent: HTMLElement): Promise<boolean> {
@@ -120,6 +129,15 @@ export class PixelStage {
   /** Removes and destroys every sprite (textures are owned by their caches). */
   /** Asks for a redraw on the next frame (call after changing any layer's sprites). */
   requestRender() {
+    this.dirty = true;
+  }
+
+  /**
+   * Runs `task` once the next frame has been drawn and the browser has had the
+   * chance to show it, so slow work that can wait does not hold that frame back.
+   */
+  afterNextRender(task: () => void) {
+    this.afterRender.push(task);
     this.dirty = true;
   }
 
@@ -235,8 +253,26 @@ export class PixelStage {
     // Transforms are measured afresh: Pixi updates cached chunks' transforms only
     // while it renders, so its own culler would test where the camera was last frame
     // and, with a frame drawn only on change, leave chunks culled that are in view.
-    Culler.shared.cull(this.app.stage, this.app.renderer.screen, false);
+    const screen = this.app.renderer.screen;
+    Culler.shared.cull(this.app.stage, screen, false);
+    if (this.onCull) {
+      const z = this.zoom;
+      this.view.x = -this.camX / z;
+      this.view.y = -this.camY / z;
+      this.view.width = screen.width / z;
+      this.view.height = screen.height / z;
+      this.onCull(this.view, screen);
+    }
     this.app.render();
+    if (this.afterRender.length) {
+      const tasks = this.afterRender;
+      this.afterRender = [];
+      // A task of its own, after this frame is presented.
+      setTimeout(() => {
+        if (this.destroyed) return;
+        for (const task of tasks) task();
+      }, 0);
+    }
   };
 
   private panStep() {
