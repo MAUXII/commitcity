@@ -66,7 +66,7 @@ Everything in the city is drawn to one scale in metres, so a bench is never as l
 | Upright | 5 sprite px per metre (density 2); a storey of 3 m. In the high-detail art, 7.5 units to a storey: 1 unit = 0.4 m. | Rule |
 | True to life | Vehicles, trees, buildings, ground: within 0.9–1.15 × a real range. | Rule |
 | Furniture | Benches, tables, lamps, play equipment: up to 1.3 × life, so the people (below) fit them. | Rule |
-| People | About 1.4 × life in height (14 sprite px, about 2.5 m) and stylised up to 2 × wide so they read at zoom 2 (Milestone 06.2). Nothing else is exaggerated more than the people. | Rule |
+| People | About 1.4 × life in height (14 sprite px; about 2.5 m read above the feet's ground contact, as the check measures) and stylised up to 2 × wide so they read at zoom 2 (Milestone 06.2). Nothing else is exaggerated more than the people. | Rule |
 | Doors, awnings, canopies | Taller than the people: front and shop doors 2.65 m to the lintel, garage doors 2.2 m, awnings and entrance canopies from 2.65 m up (`scripts/art/openings.ts`). `pnpm art` refuses a storey too low for its door; `pnpm test` holds every door above the tallest person. | Rule |
 
 Every decoration kind has its real size in `scripts/scale/specs.ts`. `pnpm test` measures every sprite (its opaque pixels, shadows on the ground left out) against it and fails on anything out of proportion, or on a new kind with no stated size. `pnpm proportion --sheet <file.png>` prints the same report and draws a line-up of each kind beside a person and a car. Write sizes in the art scripts in metres (`m()`, `mz()` in `scripts/art/parks.ts`).

@@ -65,7 +65,6 @@ const STONE: RGB = [196, 190, 176];
 const DARK_STONE: RGB = [150, 146, 138];
 const BRONZE: RGB = [82, 128, 106];
 const IRON: RGB = [52, 60, 56];
-const PARK_GREEN: RGB = [46, 88, 62];
 const WOOD: RGB = [150, 102, 60];
 const WHITE: RGB = [232, 230, 222];
 const WATER: RGB = [64, 140, 190];
@@ -238,8 +237,11 @@ function flowerbed(variant: number): Canvas {
 function bench(variant: number): Canvas {
   const side = variant % 4;
   const look = Math.floor(variant / 4);
-  const slat: RGB = look === 0 ? WOOD : PARK_GREEN;
-  const frame: RGB = look === 0 ? IRON : [40, 44, 42];
+  // The green look is a lighter painted green than the park's trim, so the
+  // bench keeps its silhouette against grass and bushes at its true size
+  // (proportion review, P2-01).
+  const slat: RGB = look === 0 ? WOOD : [74, 130, 92];
+  const frame: RGB = look === 0 ? IRON : [48, 54, 50];
   // Built facing +x (seat across v), then turned.
   const half = m(2.1) / 2;
   const v0 = 8 - half;
@@ -250,7 +252,7 @@ function bench(variant: number): Canvas {
   const seat = mz(0.52);
   const top = mz(1);
   const parts: HdPart[] = [
-    shadowOn(GRASS, back, v0, front, v1, 1),
+    shadowOn(GRASS, back + 0.3, v0, front, v1, 0.6),
     // Cast ends: a post up to the back rest behind, a front leg under the seat.
     { solid: hbox(back, v0, 0, back + leg, v0 + leg, top), paint: flat(frame) },
     { solid: hbox(back, v1 - leg, 0, back + leg, v1, top), paint: flat(frame) },
@@ -266,10 +268,11 @@ function bench(variant: number): Canvas {
       solid: hbox(back + k * sl + 0.05, v0, seat, back + (k + 1) * sl, v1, seat + 0.35),
       paint: grain(slat, `slat${look}`, 0.12, 2),
     });
+  // Back slats, the top one catching the light.
   for (let k = 0; k < 2; k++)
     parts.push({
       solid: hbox(back, v0, seat + 0.6 + k * 0.75, back + 0.3, v1, seat + 1 + k * 0.75),
-      paint: grain(slat, `back${look}`, 0.12, 2),
+      paint: grain(k === 1 ? mul(slat, 1.18) : slat, `back${look}`, 0.12, 2),
     });
   return render(parts, 4, 1, side);
 }
