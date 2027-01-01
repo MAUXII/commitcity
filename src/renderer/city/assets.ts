@@ -81,6 +81,14 @@ export class AtlasTextures {
       this.patterns.set(textureKey, made);
       return made;
     }
+    // A park's footpath (07.0) is drawn like a road: it runs on past the sides
+    // it links through and stops at the others.
+    if (textureKey.startsWith("decoration/footpath/")) {
+      const mask = (Number.parseInt(textureKey.split("/")[2] ?? "", 10) || 0) % 16;
+      const made = { texture: edgeExtended(pixels, mask), density: frame.density ?? 1 };
+      this.patterns.set(textureKey, made);
+      return made;
+    }
     const canvas = document.createElement("canvas");
     canvas.width = width;
     canvas.height = height;

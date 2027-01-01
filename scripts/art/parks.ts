@@ -143,10 +143,10 @@ function footpath(variant: number): Canvas {
   const paint = ({ p }: Pt): RGB => {
     const [u, v] = p;
     const e = 0.75;
-    const rim =
-      !inside(u + e, v) || !inside(u - e, v) || !inside(u, v + e) || !inside(u, v - e)
-        ? [u + e, u - e].some((t) => t > 0 && t < 16) && [v + e, v - e].some((t) => t > 0 && t < 16)
-        : false;
+    // An edge of the path inside the tile; where an arm runs on into the next
+    // tile there is no edge, so joined tiles read as one path.
+    const out = (a: number, b: number) => a > 0 && a < 16 && b > 0 && b < 16 && !inside(a, b);
+    const rim = out(u + e, v) || out(u - e, v) || out(u, v + e) || out(u, v - e);
     if (look === 0) {
       if (rim) return mul(gravel, 0.78);
       const n = noise("gravel", Math.floor(u * 2), Math.floor(v * 2));

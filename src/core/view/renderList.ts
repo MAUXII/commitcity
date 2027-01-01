@@ -364,6 +364,27 @@ export function buildRenderList(
     return item;
   });
 
+  // Footpaths through parks (07.0) lie on the ground like the roads, tilted
+  // with it, so a path crossing a gentle slope stays one line. Their shape is
+  // the one they show on screen, sixteen per look.
+  const footpaths = flat(model.decorations.filter((d) => d.links !== undefined));
+  footpaths.forEach(({ item: d, view }) => {
+    let links = 0;
+    for (let s = 0; s < 4; s++)
+      if (d.links! & (1 << s)) links |= 1 << rotateSide(s as Side, orientation);
+    const screen = worldToScreen(view, tile);
+    const path: RenderItem = {
+      layer: "road",
+      textureKey: `decoration/${d.kind}/${d.variant * 16 + links}`,
+      screenX: screen.x,
+      screenY: screen.y,
+      depth: roads.length,
+    };
+    const corners = cornersOf(view.x, view.y);
+    if (corners) path.corners = corners;
+    roads.push(path);
+  });
+
   // Bridge tiles and their ramps: the deck, arch or ramp under the road
   // surface, the near parapet among the objects. A deck's sprites run along the
   // bridge's view axis; a ramp's climb toward the side its bridge is on.
@@ -415,53 +436,44 @@ export function buildRenderList(
       }),
       pickId: b.repoId,
     })),
-    ...model.decorations.map((d): ObjectEntry => {
-      if (d.links !== undefined) {
-        // A footpath: its shape as it appears on screen, sixteen per look.
-        let links = 0;
-        for (let s = 0; s < 4; s++)
-          if (d.links & (1 << s)) links |= 1 << rotateSide(s as Side, orientation);
+    ...model.decorations
+      .filter((d) => d.links === undefined)
+      .map((d): ObjectEntry => {
+        if (d.axis !== undefined)
+          return {
+            id: `d:${d.x},${d.y}`,
+            footprint: rotateFootprint({ x: d.x, y: d.y, size: d.size ?? 1 }, orientation),
+            // A quarter turn swaps the axes on screen; variant 2k + axis.
+            textureKey: `decoration/${d.kind}/${d.variant * 2 + (d.axis ^ (orientation % 2))}`,
+          };
+        if (d.side !== undefined)
+          return {
+            id: `d:${d.x},${d.y}`,
+            footprint: rotateFootprint({ x: d.x, y: d.y, size: 1 }, orientation),
+            // Four sides per look: variant 4k + the side on screen.
+            textureKey: `decoration/${d.kind}/${d.variant * 4 + rotateSide(d.side, orientation)}`,
+          };
+        if (d.edge === undefined)
+          return {
+            id: `d:${d.x},${d.y}`,
+            footprint: rotateFootprint({ x: d.x, y: d.y, size: d.size ?? 1 }, orientation),
+            textureKey: `decoration/${d.kind}/${d.variant}`,
+          };
+        // A divider between two tiles stands on the one that has it on its + side
+        // in this view, drawn along that edge.
+        const a = rotateTile(d, orientation);
+        const b = rotateTile(
+          d.edge === 0 ? { x: d.x + 1, y: d.y } : { x: d.x, y: d.y + 1 },
+          orientation,
+        );
+        const on = a.x + a.y <= b.x + b.y ? a : b;
         return {
-          id: `d:${d.x},${d.y}`,
-          footprint: rotateFootprint({ x: d.x, y: d.y, size: 1 }, orientation),
-          textureKey: `decoration/${d.kind}/${d.variant * 16 + links}`,
+          id: `e:${d.x},${d.y},${d.edge}`,
+          footprint: { ...on, size: 1 },
+          // Variant 2 × look + the edge it runs along on screen.
+          textureKey: `decoration/${d.kind}/${d.variant * 2 + (a.x === b.x ? 1 : 0)}`,
         };
-      }
-      if (d.axis !== undefined)
-        return {
-          id: `d:${d.x},${d.y}`,
-          footprint: rotateFootprint({ x: d.x, y: d.y, size: d.size ?? 1 }, orientation),
-          // A quarter turn swaps the axes on screen; variant 2k + axis.
-          textureKey: `decoration/${d.kind}/${d.variant * 2 + (d.axis ^ (orientation % 2))}`,
-        };
-      if (d.side !== undefined)
-        return {
-          id: `d:${d.x},${d.y}`,
-          footprint: rotateFootprint({ x: d.x, y: d.y, size: 1 }, orientation),
-          // Four sides per look: variant 4k + the side on screen.
-          textureKey: `decoration/${d.kind}/${d.variant * 4 + rotateSide(d.side, orientation)}`,
-        };
-      if (d.edge === undefined)
-        return {
-          id: `d:${d.x},${d.y}`,
-          footprint: rotateFootprint({ x: d.x, y: d.y, size: d.size ?? 1 }, orientation),
-          textureKey: `decoration/${d.kind}/${d.variant}`,
-        };
-      // A divider between two tiles stands on the one that has it on its + side
-      // in this view, drawn along that edge.
-      const a = rotateTile(d, orientation);
-      const b = rotateTile(
-        d.edge === 0 ? { x: d.x + 1, y: d.y } : { x: d.x, y: d.y + 1 },
-        orientation,
-      );
-      const on = a.x + a.y <= b.x + b.y ? a : b;
-      return {
-        id: `e:${d.x},${d.y},${d.edge}`,
-        footprint: { ...on, size: 1 },
-        // Variant 2 × look + the edge it runs along on screen.
-        textureKey: `decoration/${d.kind}/${d.variant * 2 + (a.x === b.x ? 1 : 0)}`,
-      };
-    }),
+      }),
     ...[...structures].map(([k, s]): ObjectEntry => {
       const [x, y] = k.split(",").map(Number) as [number, number];
       return { id: `s:${k}`, footprint: { x, y, size: 1 }, textureKey: s.front };
@@ -484,9 +496,8 @@ export function buildRenderList(
     const v = groundTiles[i]!.view;
     textureOf.set(vk(v.x, v.y), g.textureKey);
   });
-  roads.forEach((r, i) =>
-    textureOf.set(vk(roadTiles[i]!.view.x, roadTiles[i]!.view.y), r.textureKey),
-  );
+  // Road tiles only: footpaths come after them in the list and are never caps.
+  roadTiles.forEach(({ view }, i) => textureOf.set(vk(view.x, view.y), roads[i]!.textureKey));
   const occupied = new Set<string>();
   for (const e of entries) {
     const f = e.footprint as Footprint;
