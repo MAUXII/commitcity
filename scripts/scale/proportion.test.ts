@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PNG } from "pngjs";
 import { describe as group, expect, it } from "vitest";
-import { checkAll, checkDecorations, describe } from "./check";
+import { checkAll, checkDecorations, checkOpenings, describe } from "./check";
 import { isShadow, measure } from "./measure";
 import { DECORATION_VARIANTS } from "@/core/assets/tiles";
 import { DECORATION_SPECS } from "./specs";
@@ -64,6 +64,15 @@ group("proportion", () => {
       true,
     );
     expect(findings.some((f) => f.sprite === "bench/variant-1.png")).toBe(false);
+  });
+
+  it("holds doors taller than the people", () => {
+    const { rows } = checkDecorations();
+    expect(checkOpenings(rows)).toEqual([]);
+    const giants = rows.map((r) =>
+      r.sprite.startsWith("walker/") ? { ...r, m: { ...r.m, height: 2.6 } } : r,
+    );
+    expect(checkOpenings(giants).map((f) => f.what)).toContain("front door");
   });
 
   it("states a size for every kind of decoration the renderer knows", () => {

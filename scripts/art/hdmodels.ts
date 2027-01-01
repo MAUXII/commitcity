@@ -7,6 +7,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PNG } from "pngjs";
 import { type Family, diamondTop } from "../../src/core/assets";
+import { DOOR_TOP, OPENINGS } from "./openings";
 import {
   type HdPart,
   type Paint,
@@ -201,6 +202,18 @@ const PLINTH = rgb("6e6a64");
 
 /** A paint for a box that is a building storey stack. */
 function facade(f: Facade): Paint {
+  // A door must fit its storey (the proportion check holds the door itself
+  // taller than the people: scripts/art/openings.ts).
+  if (f.door && f.ground !== "windows" && f.ground !== "none") {
+    const need =
+      f.ground === "garage"
+        ? OPENINGS.garage.height
+        : f.ground === "shop"
+          ? OPENINGS.shopDoor.height + OPENINGS.fascia.height
+          : DOOR_TOP;
+    if (f.storey < need)
+      throw new Error(`${f.seed}: a storey of ${f.storey} units is too low for its door (${need})`);
+  }
   const inner = facadeBase(f);
   const trim = trimOf(f.wall);
   return (s) => {
@@ -257,29 +270,37 @@ function facadeBase(f: Facade): (s: Surface) => RGB {
       const plinth = f.plinth ?? f.wall;
       if (f.ground === "shop") {
         const inset = 0.8;
-        if (sAlong > s0 + inset && sAlong < s1 - inset && zf > 0.6 && zf < f.storey - 1.6) {
+        if (
+          sAlong > s0 + inset &&
+          sAlong < s1 - inset &&
+          zf > 0.6 &&
+          zf < f.storey - OPENINGS.fascia.height
+        ) {
           const x = sAlong - s0 - inset;
           // Mullions every 2.5 units, a door on the door wall.
           if (f.door && f.door.side === side) {
             const d = s0 + (s1 - s0) * f.door.at;
-            if (Math.abs(sAlong - d) < 1.2) return zf < f.storey - 2 ? mul(DOOR, 1.1) : DARK_FRAME;
+            if (Math.abs(sAlong - d) < OPENINGS.shopDoor.halfWidth)
+              return zf < OPENINGS.shopDoor.height ? mul(DOOR, 1.1) : DARK_FRAME;
           }
           if (x % 2.5 < 0.35) return DARK_FRAME;
           return glassAt(`${f.seed}${side}${Math.floor(x / 2.5)}`, x % 2.5, zf, 2.5, f.storey, 0.5);
         }
         // Awning band above the shop window.
-        if (zf >= f.storey - 1.6 && zf < f.storey - 0.6) return f.shop ?? rgb("7a2f2a");
+        if (zf >= f.storey - OPENINGS.fascia.height && zf < f.storey - 0.3)
+          return f.shop ?? rgb("7a2f2a");
         return wallOf(plinth);
       }
       if (f.ground === "garage" && f.door && f.door.side === side) {
         const d = s0 + (s1 - s0) * f.door.at;
-        if (Math.abs(sAlong - d) < 2.4 && zf < 4.6)
+        if (Math.abs(sAlong - d) < OPENINGS.garage.halfWidth && zf < OPENINGS.garage.height)
           return mul(rgb("d8d6ce"), zf % 0.8 < 0.15 ? 0.85 : 1);
       }
       if (f.door && f.door.side === side) {
         const d = s0 + (s1 - s0) * f.door.at;
-        if (Math.abs(sAlong - d) < 1 && zf < 5)
-          return zf > 4.5 || Math.abs(sAlong - d) > 0.75 ? FRAME : DOOR;
+        const { height, frame, halfWidth, frameWidth } = OPENINGS.door;
+        if (Math.abs(sAlong - d) < halfWidth + frameWidth && zf < height + frame)
+          return zf > height || Math.abs(sAlong - d) > halfWidth ? FRAME : DOOR;
       }
       if (f.ground === "none" || (f.ground === "garage" && f.door?.side === side))
         return wallOf(plinth);
@@ -750,9 +771,13 @@ const villa: Model = {
       });
     }
     // Entrance canopy with columns.
-    parts.push({ solid: hbox(4.6, b.v1, 4.6, 8.4, b.v1 + 2, 5.1), paint: () => mul(FRAME, 0.95) });
-    parts.push({ solid: hcyl(4.9, b.v1 + 1.7, 0.25, 0, 4.6), paint: () => FRAME });
-    parts.push({ solid: hcyl(8.1, b.v1 + 1.7, 0.25, 0, 4.6), paint: () => FRAME });
+    const cz = OPENINGS.canopy.clearance;
+    parts.push({
+      solid: hbox(4.6, b.v1, cz, 8.4, b.v1 + 2, cz + 0.5),
+      paint: () => mul(FRAME, 0.95),
+    });
+    parts.push({ solid: hcyl(4.9, b.v1 + 1.7, 0.25, 0, cz), paint: () => FRAME });
+    parts.push({ solid: hcyl(8.1, b.v1 + 1.7, 0.25, 0, cz), paint: () => FRAME });
     parts.push(path(5.5, b.v1, 7.5, T, seed));
     parts.push(hedge(0.3, 0.3, 0.3 + 1.2, T - 0.3, 1.3, seed + "h"));
     parts.push(
@@ -780,7 +805,7 @@ const bungalow: Model = {
     const roof = pick(`${seed}r`, [ROOFS.brown, ROOFS.anthracite, ROOFS.terracotta]);
     const h = STOREY - 0.5 + (level - 1) * 1.5;
     const main = { u0: 2.5, v0: 2.5, u1: 13.5, v1: 8.5, z0: 0, z1: h };
-    const wing = { u0: 8, v0: 8.5, u1: 13.5, v1: 13.5, z0: 0, z1: h - 1 };
+    const wing = { u0: 8, v0: 8.5, u1: 13.5, v1: 13.5, z0: 0, z1: h };
     const win = { width: 2.6, height: 2.8, sill: 1.8, period: 4.2 };
     return [
       lawnLot(seed),
@@ -801,20 +826,20 @@ const bungalow: Model = {
         paint: roofPaint(roof, seed),
       },
       {
-        solid: hbox(wing.u0, wing.v0, 0, wing.u1, wing.v1, h - 1),
+        solid: hbox(wing.u0, wing.v0, 0, wing.u1, wing.v1, h),
         paint: facade({
           wall,
           seed: seed + "g",
           bounds: wing,
           storeys: 1,
-          storey: h - 1,
+          storey: h,
           windows: win,
           ground: variant === "c" ? "door" : "garage",
           door: { side: "left", at: 0.5 },
         }),
       },
       {
-        solid: hgable(wing.u0 - 0.5, wing.v0, wing.u1 + 0.5, wing.v1 + 0.6, h - 1, 2.6, "v"),
+        solid: hgable(wing.u0 - 0.5, wing.v0, wing.u1 + 0.5, wing.v1 + 0.6, h, 2.6, "v"),
         paint: roofPaint(roof, seed),
       },
       {
@@ -912,7 +937,14 @@ const townhouse: Model = {
     parts.push(...chimney(4, 4, z1 + 1, 4, wall, seed));
     if (shop)
       parts.push({
-        solid: hbox(b.u0, b.v1, STOREY - 1.7, b.u1, b.v1 + 1.4, STOREY - 1.2),
+        solid: hbox(
+          b.u0,
+          b.v1,
+          OPENINGS.awning.clearance,
+          b.u1,
+          b.v1 + 1.4,
+          OPENINGS.awning.clearance + 0.5,
+        ),
         paint: flat(rgb("6a2a26"), seed),
       });
     return parts;
@@ -1050,7 +1082,14 @@ const office: Model = {
       { solid: hbox(8, 8, z1, 12.5, 12.5, z1 + 3), paint: flat(mul(METAL, 0.9), seed) },
       // Entrance canopy.
       {
-        solid: hbox(5, b.v1, STOREY - 1.6, 11, b.v1 + 1.8, STOREY - 1.1),
+        solid: hbox(
+          5,
+          b.v1,
+          OPENINGS.canopy.clearance,
+          11,
+          b.v1 + 1.8,
+          OPENINGS.canopy.clearance + 0.5,
+        ),
         paint: flat(DARK_FRAME, seed),
       },
     ];
@@ -1183,11 +1222,25 @@ const cafe: Model = {
       acUnit(4, 4, b.z1),
       // Striped awnings over both street sides.
       {
-        solid: hbox(b.u0, b.v1, STOREY - 2.2, b.u1, b.v1 + 2.2, STOREY - 1.6),
+        solid: hbox(
+          b.u0,
+          b.v1,
+          OPENINGS.awning.clearance,
+          b.u1,
+          b.v1 + 2.2,
+          OPENINGS.awning.clearance + 0.6,
+        ),
         paint: (s) => (Math.floor(s.p[0]) % 2 ? awning : rgb("ece8dc")),
       },
       {
-        solid: hbox(b.u1, b.v0, STOREY - 2.2, b.u1 + 2.2, b.v1, STOREY - 1.6),
+        solid: hbox(
+          b.u1,
+          b.v0,
+          OPENINGS.awning.clearance,
+          b.u1 + 2.2,
+          b.v1,
+          OPENINGS.awning.clearance + 0.6,
+        ),
         paint: (s) => (Math.floor(s.p[1]) % 2 ? awning : rgb("ece8dc")),
       },
     ];
@@ -1531,7 +1584,14 @@ const shophouse: Model = {
         }),
       },
       {
-        solid: hbox(b.u1, b.v0, STOREY - 1.8, b.u1 + 1.6, b.v1, STOREY - 1.3),
+        solid: hbox(
+          b.u1,
+          b.v0,
+          OPENINGS.awning.clearance,
+          b.u1 + 1.6,
+          b.v1,
+          OPENINGS.awning.clearance + 0.5,
+        ),
         paint: flat(rgb("5a2a24"), seed),
       },
     ];
@@ -1544,7 +1604,14 @@ const shophouse: Model = {
           paint: (s) => (s.n[2] > 0.9 ? rgb("7a7670") : mul(wall.color, 1.15)),
         },
         {
-          solid: hbox(b.u1, b.v0 + 0.5, STOREY - 1.2, b.u1 + 2.2, b.v1 - 0.5, STOREY - 0.7),
+          solid: hbox(
+            b.u1,
+            b.v0 + 0.5,
+            OPENINGS.awning.clearance,
+            b.u1 + 2.2,
+            b.v1 - 0.5,
+            OPENINGS.awning.clearance + 0.5,
+          ),
           paint: (s) =>
             Math.floor(s.p[1] / 1.2) % 2
               ? rgb("e8e0d0")
@@ -1872,7 +1939,7 @@ const capeCottage: Model = {
       WALLS.sage,
     ]);
     const roof = pick(`${seed}r`, [ROOFS.slate, ROOFS.anthracite, ROOFS.brown, ROOFS.green]);
-    const h = 5.4;
+    const h = 7.2; // a 2.9 m wall: the door (2.65 m) and its frame fit under the eaves
     const b = { u0: 2.5, v0: 4, u1: 13.5, v1: 11, z0: 0, z1: h };
     const rise = level === 2 ? 6.8 : 5.6;
     const shutters = pick(`${seed}s`, [rgb("2f4a3a"), rgb("3a3f5a"), rgb("6a2e2a"), rgb("2f2f33")]);
@@ -2028,7 +2095,7 @@ const gambrelHouse: Model = {
       WALLS.stone,
     ]);
     const roof = pick(`${seed}r`, [ROOFS.slate, ROOFS.brown, ROOFS.green, ROOFS.anthracite]);
-    const h = level === 2 ? STOREY + 0.5 : STOREY - 1;
+    const h = level === 2 ? STOREY + 0.5 : STOREY - 0.3;
     const b = { u0: 2.5, v0: 3.5, u1: 13.5, v1: 11.5, z0: 0, z1: h };
     const [lower, upper] = hgambrel(
       b.u0 - 0.4,
@@ -2379,7 +2446,7 @@ const stoneCottage: Model = {
   parts: ({ level, seed, variant }) => {
     const wall = variant === "b" ? WALLS.white : variant === "c" ? WALLS.yellowBrick : WALLS.stone;
     const roof = pick(`${seed}r`, [ROOFS.slate, ROOFS.brown, ROOFS.terracotta]);
-    const h = level === 2 ? STOREY : 5;
+    const h = level === 2 ? STOREY : 7.2;
     const b = { u0: 2, v0: 4.5, u1: 12, v1: 10.5, z0: 0, z1: h };
     const shutters = pick(`${seed}s`, [rgb("3f5a3a"), rgb("5a3a2a"), rgb("6a2e2a")]);
     const parts: HdPart[] = [
@@ -2509,11 +2576,25 @@ const cornerShop: Model = {
       acUnit(4, 4, z1 + 0.9),
       // Awnings on both streets.
       {
-        solid: hbox(b.u0 + 0.6, b.v1, STOREY - 2.2, b.u1 - 2.8, b.v1 + 1.8, STOREY - 1.7),
+        solid: hbox(
+          b.u0 + 0.6,
+          b.v1,
+          OPENINGS.awning.clearance,
+          b.u1 - 2.8,
+          b.v1 + 1.8,
+          OPENINGS.awning.clearance + 0.5,
+        ),
         paint: (s) => (Math.floor(s.p[0] / 1.2) % 2 ? awning : rgb("ece6d8")),
       },
       {
-        solid: hbox(b.u1, b.v0 + 0.6, STOREY - 2.2, b.u1 + 1.8, b.v1 - 2.8, STOREY - 1.7),
+        solid: hbox(
+          b.u1,
+          b.v0 + 0.6,
+          OPENINGS.awning.clearance,
+          b.u1 + 1.8,
+          b.v1 - 2.8,
+          OPENINGS.awning.clearance + 0.5,
+        ),
         paint: (s) => (Math.floor(s.p[1] / 1.2) % 2 ? awning : rgb("ece6d8")),
       },
     ];
@@ -2755,7 +2836,7 @@ const ranchHouse: Model = {
       WALLS.grey,
     ]);
     const roof = pick(`${seed}r`, [ROOFS.brown, ROOFS.anthracite, ROOFS.slate]);
-    const h = STOREY - 1.5 + (level - 1) * 1.2;
+    const h = STOREY - 0.3 + (level - 1) * 1.2;
     const b = { u0: 0.5, v0: 3, u1: 11, v1: 10, z0: 0, z1: h };
     const g = { u0: 11, v0: 4, u1: 15.5, v1: 12.5, z0: 0, z1: h - 0.6 };
     const parts: HdPart[] = [

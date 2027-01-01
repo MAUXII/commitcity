@@ -15,10 +15,11 @@
 // - Sizes include what the sprite draws on the ground with the thing (a
 //   sandpit's frame, a lorry's loading bay), but never its shadow.
 //
-// How far from life: `band` multiplies the range. People are drawn 1.2 times
-// life and stylised wide so they read at zoom 2 (Milestone 06.2, agreed with
-// the owner); furniture people use may be drawn up to 1.3 times life so it
-// stays beside them, and nothing else is exaggerated more than that. Cars are
+// How far from life: `band` multiplies the range. People are drawn about 1.4
+// times life (14 sprite px, about 2.5 m) and stylised wide so they read at
+// zoom 2 (Milestone 06.2, agreed with the owner); furniture people use may be
+// drawn up to 1.3 times life so it stays beside them, doors are held taller
+// than the people (scripts/art/openings.ts), and nothing else is exaggerated. Cars are
 // pak128 cars at true size and set the scale (scripts/scale/world.ts).
 
 export type Range = readonly [number, number];
@@ -48,8 +49,8 @@ export type Spec = {
 export const TRUE: Band = { span: [0.9, 1.15], height: [0.9, 1.15] };
 /** Furniture, lamps, play equipment: may be a little larger so people fit. */
 export const FURNITURE: Band = { span: [0.8, 1.3], height: [0.8, 1.3] };
-/** People: 1.2 × life in height, stylised up to 2 × wide (06.2). */
-export const PEOPLE: Band = { span: [1, 2], height: [1.05, 1.35] };
+/** People: about 1.4 × life in height, stylised up to 2 × wide (06.2). */
+export const PEOPLE: Band = { span: [1, 2], height: [1.2, 1.5] };
 
 const r = (a: number, b = a): Range => [a, b];
 export const box = (l: number, w: number): number => l + w;

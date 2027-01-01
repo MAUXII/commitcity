@@ -3,6 +3,7 @@
 // the PNGs in assets/ and nothing else.
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { DOOR_TOP, OPENINGS } from "../art/openings";
 import { type Measure, measure, measureDiagonal, readSprite } from "./measure";
 import {
   BUILDING_CEILINGS,
@@ -170,9 +171,36 @@ export function checkBuildings(root = ROOT): Finding[] {
   return findings;
 }
 
+/**
+ * Doors on the high-detail buildings (scripts/art/openings.ts): a front or
+ * shop door taller than the tallest person the city draws, with 10 cm to
+ * spare; a garage door above a car's roof; a canopy clear of the door frame.
+ */
+export function checkOpenings(rows: Row[]): Finding[] {
+  const people = rows.filter((r) => r.sprite.startsWith("walker/")).map((r) => r.m.height);
+  const tallest = Math.max(0, ...people);
+  const up = UNITS_PER_METRE.up;
+  const checks: [string, number, number][] = [
+    ["front door", OPENINGS.door.height / up, tallest + 0.1],
+    ["shop door", OPENINGS.shopDoor.height / up, tallest + 0.1],
+    ["garage door", OPENINGS.garage.height / up, 2],
+    ["entrance canopy", OPENINGS.canopy.clearance / up, DOOR_TOP / up],
+  ];
+  return checks
+    .filter(([, got, min]) => got < min)
+    .map(([what, got, min]) => ({
+      sprite: "scripts/art/openings.ts",
+      what,
+      measure: "height",
+      got,
+      allowed: [min, Infinity] as const,
+      factor: got / min,
+    }));
+}
+
 export function checkAll(root = ROOT): { rows: Row[]; findings: Finding[] } {
   const { rows, findings } = checkDecorations(root);
-  return { rows, findings: [...findings, ...checkBuildings(root)] };
+  return { rows, findings: [...findings, ...checkBuildings(root), ...checkOpenings(rows)] };
 }
 
 export function describe(f: Finding): string {
