@@ -46,7 +46,7 @@ import {
   styleMisfit,
 } from "./districts";
 import { MAIN_STREET_BLOCK, packBuildings } from "./packing";
-import { isParkBlock, parkBlock } from "./parks";
+import { type ParkStyle, isParkBlock, parkBlock, parkStyle, styleFits } from "./parks";
 import { LAND_GROUND, type Land, fieldsOf, landscapeMargin } from "./landscape";
 import { GRADE, HIGH, farmable, terrainFor } from "./terrain";
 import {
@@ -190,7 +190,7 @@ const SMALL_TOWN = 40;
 const LANDMARK_RADIUS = 14;
 /** Ground under each kind of countryside. */
 
-/** No two parks within this many blocks of each other (Chebyshev). */
+/** Parks within one block more than this of each other are different kinds (Chebyshev). */
 const PARK_SPACING = 2;
 /** Built blocks a town needs for a main street of shops, and for a core of towers. */
 const TOWN_BLOCKS = 3;
@@ -531,36 +531,49 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
     -1,
     ...used.filter((b) => b.index !== MAIN_STREET_BLOCK).map((b) => b.index),
   );
-  // A park shows once the town has grown round it: at least three of the four
-  // blocks beside it are built, so no park or plaza stands alone at the edge,
-  // and no other park is within two blocks, so ponds and plazas do not cluster.
+  // A park shows once the town has grown round it: at least two of the four
+  // blocks beside it are built, so no park or plaza stands alone at the edge.
+  // Blocks kept for a park never hold buildings, so one that never opened was
+  // an empty lot inside the streets; since 07.0 every kept block opens. Parks
+  // near each other are different kinds of place: each passes over the styles
+  // of the earlier candidates within PARK_SPACING + 1 blocks, shown or not, so
+  // a park's style never changes as the town grows.
   const builtAt = new Set(used.map((b) => `${b.rect.block.x},${b.rect.block.y}`));
-  const surrounded = (b: (typeof blocks)[number]) => {
+  const beside = (b: (typeof blocks)[number]) => {
     const { x, y } = b.rect.block;
-    const beside = [
-      [1, 0],
-      [-1, 0],
-      [0, 1],
-      [0, -1],
-    ] as const;
-    return beside.filter(([dx, dy]) => builtAt.has(`${x + dx},${y + dy}`)).length >= 3;
+    return (
+      [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ] as const
+    ).filter(([dx, dy]) => builtAt.has(`${x + dx},${y + dy}`)).length;
   };
-  // Spacing is checked against every earlier candidate, shown or not, so a park
-  // never disappears as the town grows.
-  const candidates: (typeof blocks)[number][] = [];
-  const parkBlocks: (typeof blocks)[number][] = [];
+  const candidates: { b: (typeof blocks)[number]; style: ParkStyle }[] = [];
+  const parkBlocks: { b: (typeof blocks)[number]; style: ParkStyle }[] = [];
   for (const b of blocks) {
-    if (b.index >= last || !isParkBlock(owner, b.index) || blockUse(b.index) !== "build") continue;
+    if (b.index >= last) continue;
+    const kept = isParkBlock(owner, b.index) && blockUse(b.index) === "build";
+    // A wood or meadow the town has grown all round becomes a wooded park.
+    const wood = green(b.index) && styleFits("woods", b.rect);
+    if (!kept && !wood) continue;
     const { x, y } = b.rect.block;
-    const close = candidates.some(
-      (p) => Math.max(Math.abs(p.rect.block.x - x), Math.abs(p.rect.block.y - y)) <= PARK_SPACING,
-    );
-    candidates.push(b);
-    if (!close && surrounded(b)) parkBlocks.push(b);
+    const avoid = candidates
+      .filter(
+        (p) =>
+          Math.max(Math.abs(p.b.rect.block.x - x), Math.abs(p.b.rect.block.y - y)) <=
+          PARK_SPACING + 1,
+      )
+      .map((p) => p.style);
+    const style = wood ? "woods" : parkStyle(owner, b.rect, b.index, avoid);
+    candidates.push({ b, style });
+    if (beside(b) >= (wood ? 3 : 2)) parkBlocks.push({ b, style });
   }
-  const parks = parkBlocks.map((b) => ({
+  const parks = parkBlocks.map(({ b, style }) => ({
     rect: b.rect,
-    layout: parkBlock(owner, b.rect, b.index),
+    index: b.index,
+    layout: parkBlock(owner, b.rect, b.index, style),
   }));
   const sides = [0, 1, 2, 3] as const;
   const pieces = [
@@ -574,12 +587,12 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
   // hill, over it: the edges of the hillside blocks it skipped.
   // Woods and meadows left between neighbourhoods are crossed the same way.
   // So are blocks kept for a park that has not opened yet (too few neighbours).
-  const parked = new Set(parkBlocks.map((b) => b.index));
+  const parked = new Set(parkBlocks.map((p) => p.b.index));
   const climbs = blocks.filter(
     (b) =>
       b.index < last &&
       (steep(b.index) ||
-        green(b.index) ||
+        (green(b.index) && !parked.has(b.index)) ||
         (isParkBlock(owner, b.index) && blockUse(b.index) === "build" && !parked.has(b.index))),
   );
   const edges = [...used, ...parks, ...climbs]
@@ -893,7 +906,7 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
       kinds.set(key(t.x, t.y), "water");
       variants.set(key(t.x, t.y), WATER_BODIES.indexOf("pond"));
     }
-    for (const t of p.layout.pavement) kinds.set(key(t.x, t.y), "pavement");
+    for (const t of p.layout.ground) kinds.set(key(t.x, t.y), t.kind);
   }
   for (const b of buildings)
     for (const t of dirtAround(b)) if (!kinds.has(key(t.x, t.y))) kinds.set(key(t.x, t.y), "dirt");

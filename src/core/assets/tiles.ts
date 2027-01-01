@@ -57,6 +57,16 @@ export const DECORATION_VARIANTS: Readonly<Record<string, number>> = {
   // (ten outfits in two palettes) and four frames of a step.
   car: 128,
   walker: 320,
+  // Parks and squares (07.0): a footpath in each of sixteen shapes in two looks,
+  // benches facing each side in two looks, playground pieces either way round,
+  // ball courts in two looks along either axis, and a football pitch likewise.
+  footpath: 32,
+  bench: 8,
+  playground: 8,
+  court: 4,
+  pitch: 2,
+  picnic: 2,
+  pavilion: 2,
 };
 export const ROAD_SHAPE_COUNT = 16;
 /**
@@ -79,6 +89,8 @@ const TILE_IDS: Record<TileKind, readonly string[] | null> = {
     "sand",
     // Concrete hardstanding round works (04.5).
     "yard",
+    // Stone paving of a town square (07.0).
+    "plaza",
   ],
   road: null,
   water: ["water"],
@@ -116,6 +128,16 @@ const TILE_IDS: Record<TileKind, readonly string[] | null> = {
     "fountain",
     "bench",
     "lamp",
+    // Parks and squares (07.0): paths, beds, monuments, a gazebo or bandstand,
+    // playground pieces, picnic tables, ball courts (2 × 2) and a pitch (4 × 4).
+    "footpath",
+    "flowerbed",
+    "statue",
+    "pavilion",
+    "playground",
+    "picnic",
+    "court",
+    "pitch",
     // Farm buildings stand on more than one tile (`footprint` in their manifests).
     "farmhouse",
     "farmstead",

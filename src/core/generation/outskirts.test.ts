@@ -60,7 +60,10 @@ describe("generateOutskirts", () => {
       const city = cityOf(owner);
       const around = generateOutskirts(owner, city);
       const kinds = new Map(around.ground.map((g) => [`${g.x},${g.y}`, g.kind]));
-      const large = [...city.decorations, ...around.decorations].filter((d) => d.size);
+      // Farm buildings, not the pitches and courts of parks (07.0).
+      const large = [...city.decorations, ...around.decorations].filter(
+        (d) => d.size && (d.kind === "farmhouse" || d.kind === "farmstead"),
+      );
       farms += large.length;
       for (const d of large)
         for (let dx = 0; dx < d.size!; dx++)

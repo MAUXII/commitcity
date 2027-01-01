@@ -416,10 +416,21 @@ export function buildRenderList(
       pickId: b.repoId,
     })),
     ...model.decorations.map((d): ObjectEntry => {
-      if (d.axis !== undefined)
+      if (d.links !== undefined) {
+        // A footpath: its shape as it appears on screen, sixteen per look.
+        let links = 0;
+        for (let s = 0; s < 4; s++)
+          if (d.links & (1 << s)) links |= 1 << rotateSide(s as Side, orientation);
         return {
           id: `d:${d.x},${d.y}`,
           footprint: rotateFootprint({ x: d.x, y: d.y, size: 1 }, orientation),
+          textureKey: `decoration/${d.kind}/${d.variant * 16 + links}`,
+        };
+      }
+      if (d.axis !== undefined)
+        return {
+          id: `d:${d.x},${d.y}`,
+          footprint: rotateFootprint({ x: d.x, y: d.y, size: d.size ?? 1 }, orientation),
           // A quarter turn swaps the axes on screen; variant 2k + axis.
           textureKey: `decoration/${d.kind}/${d.variant * 2 + (d.axis ^ (orientation % 2))}`,
         };

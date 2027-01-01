@@ -1,24 +1,46 @@
 import { DECORATION_VARIANT_COUNT } from "@/core/assets";
-import type { Decoration } from "@/core/model";
+import type { Decoration, GroundKind } from "@/core/model";
 import { hash53 } from "@/core/random";
 import type { BlockRect } from "./grid";
 import { noiseField } from "./landscape";
 import { MAIN_STREET_BLOCK } from "./packing";
 
 // Parks (ARCHITECTURE.md §6.6): now and then a whole block holds no repository
-// and becomes a park, so the city reads as a city and not as a grid of lots.
-// Everything here comes from position hashes, not from repository streams, so a
-// park never shifts the buildings or decorations of a repository.
+// and becomes a public space, so the city reads as a city and not as a grid of
+// lots. Everything here comes from position hashes, not from repository
+// streams, so a park never shifts the buildings or decorations of a repository.
+//
+// Since 07.0 a park is one of six kinds of place, each laid out like the real
+// thing: footpaths from the streets to what the park is for, benches that face
+// the paths or the water, lamps along the way, trees in groves rather than
+// scattered, and furniture of its own (a statue, a gazebo, swings, a court).
 
-/** What a park adds to the city: water tiles, paved tiles and decorations. */
+/** What a park adds to the city: water tiles, ground and decorations. */
 export interface ParkLayout {
   water: { x: number; y: number }[];
-  pavement: { x: number; y: number }[];
+  ground: { x: number; y: number; kind: GroundKind }[];
   decorations: Decoration[];
 }
 
-export type ParkStyle = "pond" | "plaza" | "garden";
-const STYLES: readonly ParkStyle[] = ["pond", "plaza", "garden", "pond"];
+/**
+ * - pond: water in a lawn with a promenade round it
+ * - plaza: a paved town square round a statue or fountain (small blocks only)
+ * - garden: a formal garden of flowerbeds and clipped hedges round a centrepiece
+ * - playground: swings, a slide and a climbing frame on sand, benches round it
+ * - sports: a football pitch or ball courts
+ * - woods: a wooded park with a winding path (a green gap the town grew round)
+ */
+export type ParkStyle = "pond" | "plaza" | "garden" | "playground" | "sports" | "woods";
+/** Built styles in the order of the roll, twice for ponds and squares. */
+const STYLES: readonly ParkStyle[] = [
+  "pond",
+  "garden",
+  "plaza",
+  "playground",
+  "sports",
+  "pond",
+  "plaza",
+];
 
 const roll = (key: string, n: number) => hash53(key) % n;
 
@@ -38,83 +60,681 @@ export function isParkBlock(owner: string, blockIndex: number): boolean {
 /** Repository id used for decorations of the park in the given block. */
 export const parkId = (blockIndex: number) => `park:${blockIndex}`;
 
-/** Small blocks can be plazas; ponds need room for a shore. */
-export function parkStyle(owner: string, rect: BlockRect, blockIndex: number): ParkStyle {
-  const styles = STYLES.filter(
-    (s) =>
-      (s !== "plaza" || rect.w * rect.h <= 42) && (s !== "pond" || (rect.w >= 5 && rect.h >= 5)),
-  );
+/** Whether a style fits the block: squares stay small, ponds and sports need room. */
+export function styleFits(style: ParkStyle, rect: { w: number; h: number }): boolean {
+  const small = Math.min(rect.w, rect.h);
+  switch (style) {
+    case "plaza":
+      return rect.w * rect.h <= 42;
+    case "pond":
+      return small >= 5;
+    case "playground":
+      return small >= 4 && rect.w * rect.h <= 64;
+    case "sports":
+      return small >= 4;
+    case "garden":
+      return small >= 4;
+    case "woods":
+      return small >= 4;
+  }
+}
+
+/**
+ * The park's style, rolled from the block; styles in `avoid` (those of the
+ * parks nearby) are passed over while another one fits, so two neighbouring
+ * parks are different places.
+ */
+export function parkStyle(
+  owner: string,
+  rect: { w: number; h: number },
+  blockIndex: number,
+  avoid: readonly ParkStyle[] = [],
+): ParkStyle {
+  const fits = STYLES.filter((s) => styleFits(s, rect));
+  const fresh = fits.filter((s) => !avoid.includes(s));
+  const styles = fresh.length ? fresh : fits.length ? fits : (["garden"] as const);
   return styles[roll(`${owner}:park-style:${blockIndex}`, styles.length)]!;
 }
 
-/** A park filling a whole block. */
-export function parkBlock(owner: string, rect: BlockRect, blockIndex: number): ParkLayout {
-  const style = parkStyle(owner, rect, blockIndex);
-  const id = parkId(blockIndex);
-  const water: { x: number; y: number }[] = [];
-  const pavement: { x: number; y: number }[] = [];
-  const decorations: Decoration[] = [];
-  const key = (x: number, y: number) => `${owner}:park:${blockIndex}:${x},${y}`;
-  const put = (x: number, y: number, kind: string, variant?: number) =>
-    decorations.push({
+const SIDES = [
+  { x: 1, y: 0 },
+  { x: 0, y: 1 },
+  { x: -1, y: 0 },
+  { x: 0, y: -1 },
+] as const;
+
+/** The furniture of one park, placed tile by tile so nothing overlaps. */
+class Plan {
+  readonly decorations: Decoration[] = [];
+  readonly water: { x: number; y: number }[] = [];
+  private readonly ground = new Map<string, { x: number; y: number; kind: GroundKind }>();
+  private readonly taken = new Set<string>();
+  /** Footpath tiles and their look; hubs join paths without a path drawn. */
+  private readonly paths = new Map<string, { x: number; y: number; look: number }>();
+  private readonly hubs = new Set<string>();
+  /** Path tiles on the park's edge, open toward the street on that side. */
+  private readonly gates = new Map<string, number>();
+  readonly id: string;
+
+  constructor(
+    readonly owner: string,
+    readonly rect: BlockRect,
+    readonly blockIndex: number,
+  ) {
+    this.id = parkId(blockIndex);
+  }
+
+  key = (x: number, y: number) => `${x},${y}`;
+  inside = (x: number, y: number) =>
+    x >= this.rect.x &&
+    y >= this.rect.y &&
+    x < this.rect.x + this.rect.w &&
+    y < this.rect.y + this.rect.h;
+  edge = (x: number, y: number) =>
+    x === this.rect.x ||
+    y === this.rect.y ||
+    x === this.rect.x + this.rect.w - 1 ||
+    y === this.rect.y + this.rect.h - 1;
+  free = (x: number, y: number) => this.inside(x, y) && !this.taken.has(this.key(x, y));
+  isPath = (x: number, y: number) => this.paths.has(this.key(x, y));
+  /** A value in [0, n) from the tile and a salt. */
+  r = (x: number, y: number, n: number, salt = "pick") =>
+    roll(`${this.owner}:park:${this.blockIndex}:${x},${y}:${salt}`, n);
+  /** A value in [0, n) for the whole park. */
+  pick = (salt: string, n: number) => roll(`${this.owner}:park:${this.blockIndex}:${salt}`, n);
+
+  put(x: number, y: number, kind: string, variant?: number, extra: Partial<Decoration> = {}) {
+    if (!this.free(x, y)) return false;
+    const size = extra.size ?? 1;
+    for (let dx = 0; dx < size; dx++)
+      for (let dy = 0; dy < size; dy++) if (!this.free(x + dx, y + dy)) return false;
+    for (let dx = 0; dx < size; dx++)
+      for (let dy = 0; dy < size; dy++) this.taken.add(this.key(x + dx, y + dy));
+    this.decorations.push({
       x,
       y,
       kind,
-      variant: variant ?? roll(key(x, y), DECORATION_VARIANT_COUNT),
-      repoId: id,
+      variant: variant ?? this.r(x, y, DECORATION_VARIANT_COUNT, "variant"),
+      repoId: this.id,
+      ...extra,
     });
-  const r = (x: number, y: number, n: number) => roll(`${key(x, y)}:pick`, n);
-  // Flowering trees in a park all bloom in one colour.
-  const bloom = roll(`${owner}:park:${blockIndex}:bloom`, DECORATION_VARIANT_COUNT);
+    return true;
+  }
 
-  const { x: x0, y: y0, w, h } = rect;
-  const shore = noiseField(`${owner}:pond:${blockIndex}`, 2.5);
-  const cx = x0 + Math.floor((w - 1) / 2);
-  const cy = y0 + Math.floor((h - 1) / 2);
-  for (let y = y0; y < y0 + h; y++) {
-    for (let x = x0; x < x0 + w; x++) {
-      const edgeX = x === x0 || x === x0 + w - 1;
-      const edgeY = y === y0 || y === y0 + h - 1;
-      const edge = edgeX || edgeY;
-      const corner = edgeX && edgeY;
-      // Benches on the edges look along the edge, toward the park.
-      const bench = edgeX ? 1 : 0;
-      if (style === "pond") {
-        // An oval pond with a ragged shore, inside at least one tile of bank.
-        const ex = (x - (x0 + (w - 1) / 2)) / ((w - 2) / 2);
-        const ey = (y - (y0 + (h - 1) / 2)) / ((h - 2) / 2);
-        if (!edge && ex * ex + ey * ey < 0.75 + 0.55 * shore(x, y)) water.push({ x, y });
-        else if (corner) put(x, y, "tree");
-        else if (!edge && r(x, y, 3) === 0) put(x, y, "reeds");
-        else {
-          const pick = r(x, y, 9);
-          if (pick === 0) put(x, y, "bench", bench);
-          else if (pick <= 2) put(x, y, "tree");
-          else if (pick === 3) put(x, y, "bush");
-          else if (pick === 4) put(x, y, "flowers");
-          else if (pick === 5) put(x, y, "hedge", 1);
-        }
-      } else if (style === "plaza") {
-        pavement.push({ x, y });
-        if (x === cx && y === cy) put(x, y, "fountain", 2);
-        else if (corner) put(x, y, "lamp", 0);
-        else if (edge && r(x, y, 4) === 0) put(x, y, "bench", bench);
-        else if (edge && r(x, y, 5) === 0) put(x, y, "blossom", bloom);
-      } else {
-        // Clipped hedges line the edges, topiaries and autumn trees stand inside.
-        const pick = r(x, y, 10);
-        if (x === cx && y === cy) put(x, y, "fountain", 0);
-        else if (corner) put(x, y, "lamp", 2);
-        else if (pick === 1) put(x, y, "blossom", bloom);
-        else if (pick === 2) put(x, y, "tree");
-        else if (pick === 3) put(x, y, edge ? "tree" : "autumn");
-        else if (pick === 4) put(x, y, "flowers");
-        else if (pick === 5) put(x, y, "bush");
-        else if (pick === 6 && edge) put(x, y, "bench", bench);
-        else if (pick >= 7 && edge) put(x, y, "hedge", 0);
-        else if (pick === 9) put(x, y, "hedge", 1 + r(x, y + 1, 2));
-      }
+  setGround(x: number, y: number, kind: GroundKind) {
+    if (this.inside(x, y)) this.ground.set(this.key(x, y), { x, y, kind });
+  }
+
+  addWater(x: number, y: number) {
+    if (!this.free(x, y)) return;
+    this.taken.add(this.key(x, y));
+    this.water.push({ x, y });
+  }
+
+  /** Lays path on a tile; a tile already taken by something else is left alone. */
+  path(x: number, y: number, look: number) {
+    const k = this.key(x, y);
+    if (this.paths.has(k) || this.hubs.has(k)) return;
+    if (!this.free(x, y)) return;
+    this.taken.add(k);
+    this.paths.set(k, { x, y, look });
+  }
+
+  /** A tile the paths lead into without a path drawn on it (a fountain, a gazebo). */
+  hub(x: number, y: number) {
+    this.hubs.add(this.key(x, y));
+  }
+
+  /** A straight run of path from (x0, y0) to (x1, y1), along x first, then y. */
+  line(x0: number, y0: number, x1: number, y1: number, look: number) {
+    const sx = Math.sign(x1 - x0);
+    const sy = Math.sign(y1 - y0);
+    let x = x0;
+    let y = y0;
+    this.path(x, y, look);
+    while (x !== x1) {
+      x += sx;
+      this.path(x, y, look);
+    }
+    while (y !== y1) {
+      y += sy;
+      this.path(x, y, look);
     }
   }
-  return { water, pavement, decorations };
+
+  /** The middle tile of the park's side `side`, as the start of a path in. */
+  gate(side: number, look: number) {
+    const t = this.gateTile(side);
+    this.path(t.x, t.y, look);
+    if (this.isPath(t.x, t.y)) this.gates.set(this.key(t.x, t.y), side);
+    return t;
+  }
+
+  /** Opens an edge tile's path toward the street on `side`. */
+  gateAt(x: number, y: number, side: number) {
+    if (this.isPath(x, y) && this.edge(x, y)) this.gates.set(this.key(x, y), side);
+  }
+
+  /** Walks from a gate inward until it meets a path or a taken tile. */
+  walkIn(from: { x: number; y: number }, side: number, look: number, max = 99) {
+    const d = SIDES[(side + 2) % 4]!;
+    let { x, y } = from;
+    for (let i = 0; i < max; i++) {
+      const nx = x + d.x;
+      const ny = y + d.y;
+      if (!this.inside(nx, ny) || this.edge(nx, ny)) break;
+      const k = this.key(nx, ny);
+      if (this.paths.has(k) || this.hubs.has(k)) break;
+      if (!this.free(nx, ny)) break;
+      this.path(nx, ny, look);
+      x = nx;
+      y = ny;
+    }
+    return { x, y };
+  }
+
+  /**
+   * A path from the gate on `side` to the nearest free tile where `goal` holds
+   * (beside what the park is for), the shortest way over free tiles inside the
+   * edge. Without a way from that side, the next side is tried.
+   */
+  connect(side: number, look: number, goal: (x: number, y: number) => boolean) {
+    for (let i = 0; i < 4; i++) if (this.connectFrom((side + i) % 4, look, goal)) return;
+  }
+
+  private connectFrom(side: number, look: number, goal: (x: number, y: number) => boolean) {
+    const g = this.gateTile(side);
+    if (!this.free(g.x, g.y)) return false;
+    const prev = new Map<string, string | null>([[this.key(g.x, g.y), null]]);
+    const queue: { x: number; y: number }[] = [g];
+    let end: { x: number; y: number } | null = goal(g.x, g.y) ? g : null;
+    while (queue.length && !end) {
+      const t = queue.shift()!;
+      for (const d of SIDES) {
+        const x = t.x + d.x;
+        const y = t.y + d.y;
+        const k = this.key(x, y);
+        if (prev.has(k) || !this.free(x, y) || this.edge(x, y)) continue;
+        prev.set(k, this.key(t.x, t.y));
+        if (goal(x, y)) {
+          end = { x, y };
+          break;
+        }
+        queue.push({ x, y });
+      }
+    }
+    if (!end) return false;
+    const way: string[] = [];
+    for (let k: string | null = this.key(end.x, end.y); k; k = prev.get(k) ?? null) way.push(k);
+    for (const k of way.reverse()) {
+      const [x, y] = k.split(",").map(Number) as [number, number];
+      this.path(x, y, look);
+    }
+    this.gates.set(this.key(g.x, g.y), side);
+    return true;
+  }
+
+  /** The middle tile of the park's side `side`. */
+  gateTile(side: number) {
+    const { x: x0, y: y0, w, h } = this.rect;
+    const mx = x0 + Math.floor((w - 1) / 2);
+    const my = y0 + Math.floor((h - 1) / 2);
+    return side === 0
+      ? { x: x0 + w - 1, y: my }
+      : side === 1
+        ? { x: mx, y: y0 + h - 1 }
+        : side === 2
+          ? { x: x0, y: my }
+          : { x: mx, y: y0 };
+  }
+
+  /** Whether a tile has a taken tile of the given set beside it. */
+  besideAny(x: number, y: number, set: ReadonlySet<string>) {
+    return SIDES.some((d) => set.has(this.key(x + d.x, y + d.y)));
+  }
+
+  /** The side from (x, y) toward the nearest path tile beside it, if any. */
+  towardPath(x: number, y: number): number | null {
+    for (let s = 0; s < 4; s++) if (this.isPath(x + SIDES[s]!.x, y + SIDES[s]!.y)) return s;
+    return null;
+  }
+
+  /** Tiles beside a path, free, in a stable order. */
+  besidePath(): { x: number; y: number; side: number }[] {
+    const out: { x: number; y: number; side: number }[] = [];
+    const { x: x0, y: y0, w, h } = this.rect;
+    for (let y = y0; y < y0 + h; y++)
+      for (let x = x0; x < x0 + w; x++) {
+        if (!this.free(x, y)) continue;
+        const side = this.towardPath(x, y);
+        if (side !== null) out.push({ x, y, side });
+      }
+    return out;
+  }
+
+  /**
+   * Benches every few tiles beside the paths, facing them, and lamps between,
+   * away from the park's edge where the street lamps stand.
+   */
+  furnishPaths(benchLook: number, lampLook: number, every = 3) {
+    const spots = this.besidePath().filter((t) => !this.edge(t.x, t.y));
+    let n = this.pick("furnish", every);
+    for (const t of spots) {
+      n++;
+      if (n % every === 0) this.put(t.x, t.y, "bench", benchLook * 4 + t.side);
+      else if (n % (every * 2) === 1) this.put(t.x, t.y, "lamp", lampLook);
+    }
+  }
+
+  /** Trees in one or two groves round corners of the park, on free tiles. */
+  groves(kinds: readonly string[], count: number, reach: number, edgeOnly = false) {
+    const { x: x0, y: y0, w, h } = this.rect;
+    const corners = [
+      [x0, y0],
+      [x0 + w - 1, y0],
+      [x0, y0 + h - 1],
+      [x0 + w - 1, y0 + h - 1],
+    ] as const;
+    const first = this.pick("grove", 4);
+    const chosen = [corners[first]!, corners[3 - first]!].slice(0, count);
+    for (let y = y0; y < y0 + h; y++)
+      for (let x = x0; x < x0 + w; x++) {
+        if (edgeOnly && !this.edge(x, y)) continue;
+        const d = Math.min(...chosen.map(([cx, cy]) => Math.hypot(x - cx, y - cy)));
+        if (d + this.r(x, y, 100, "grove") / 100 <= reach) {
+          const kind = kinds[this.r(x, y, kinds.length, "kind")]!;
+          this.put(x, y, kind);
+        }
+      }
+  }
+
+  layout(): ParkLayout {
+    // Footpaths link to path, hub and gate neighbours.
+    const joins = (x: number, y: number) =>
+      this.paths.has(this.key(x, y)) || this.hubs.has(this.key(x, y));
+    for (const p of this.paths.values()) {
+      let links = 0;
+      SIDES.forEach((d, s) => {
+        if (joins(p.x + d.x, p.y + d.y)) links |= 1 << s;
+      });
+      const gate = this.gates.get(this.key(p.x, p.y));
+      if (gate !== undefined) links |= 1 << gate;
+      this.decorations.push({
+        x: p.x,
+        y: p.y,
+        kind: "footpath",
+        variant: p.look,
+        repoId: this.id,
+        links,
+      });
+    }
+    const wet = new Set(this.water.map((t) => this.key(t.x, t.y)));
+    const ground = [...this.ground.values()].filter((t) => !wet.has(this.key(t.x, t.y)));
+    return { water: this.water, ground, decorations: this.decorations };
+  }
+}
+
+/** A park filling a whole block, in the given style (by default rolled from the block). */
+export function parkBlock(
+  owner: string,
+  rect: BlockRect,
+  blockIndex: number,
+  style: ParkStyle = parkStyle(owner, rect, blockIndex),
+): ParkLayout {
+  const plan = new Plan(owner, rect, blockIndex);
+  switch (style) {
+    case "pond":
+      pond(plan);
+      break;
+    case "plaza":
+      plaza(plan);
+      break;
+    case "garden":
+      garden(plan);
+      break;
+    case "playground":
+      playground(plan);
+      break;
+    case "sports":
+      sports(plan);
+      break;
+    case "woods":
+      woods(plan);
+      break;
+  }
+  return plan.layout();
+}
+
+const centre = (rect: BlockRect) => ({
+  cx: rect.x + Math.floor((rect.w - 1) / 2),
+  cy: rect.y + Math.floor((rect.h - 1) / 2),
+});
+
+/** Water in a lawn: a promenade round it in a large park, a path to the shore in a small one. */
+function pond(plan: Plan) {
+  const { rect, owner, blockIndex } = plan;
+  const { x: x0, y: y0, w, h } = rect;
+  const big = Math.min(w, h) >= 7;
+  const shore = noiseField(`${owner}:pond:${blockIndex}`, 2.5);
+  const inset = big ? 2 : 1;
+  const mx = x0 + (w - 1) / 2;
+  const my = y0 + (h - 1) / 2;
+  const look = plan.pick("look", 2);
+  for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) plan.setGround(x, y, "lawn");
+  if (big) {
+    // The promenade: a ring one tile in from the street.
+    plan.line(x0 + 1, y0 + 1, x0 + w - 2, y0 + 1, look);
+    plan.line(x0 + w - 2, y0 + 1, x0 + w - 2, y0 + h - 2, look);
+    plan.line(x0 + 1, y0 + 1, x0 + 1, y0 + h - 2, look);
+    plan.line(x0 + 1, y0 + h - 2, x0 + w - 2, y0 + h - 2, look);
+  }
+  for (let y = y0 + inset; y < y0 + h - inset; y++)
+    for (let x = x0 + inset; x < x0 + w - inset; x++) {
+      const ex = (x - mx) / ((w - 2 * inset) / 2);
+      const ey = (y - my) / ((h - 2 * inset) / 2);
+      if (ex * ex + ey * ey < 0.7 + 0.5 * shore(x, y)) plan.addWater(x, y);
+    }
+  const wet = new Set(plan.water.map((t) => `${t.x},${t.y}`));
+  const nearWater = (x: number, y: number) => SIDES.some((d) => wet.has(`${x + d.x},${y + d.y}`));
+  // Gates on two opposite sides, or all four in a big park.
+  const sides = big && Math.min(w, h) >= 9 ? [0, 1, 2, 3] : plan.pick("gates", 2) ? [0, 2] : [1, 3];
+  for (const s of sides) {
+    const g = plan.gate(s, look);
+    plan.walkIn(g, s, look);
+  }
+  // Benches between the path and the water, facing the pond; reeds at the shore.
+  for (let y = y0 + 1; y < y0 + h - 1; y++)
+    for (let x = x0 + 1; x < x0 + w - 1; x++) {
+      if (!plan.free(x, y)) continue;
+      const toPath = plan.towardPath(x, y);
+      if (toPath !== null && (x + y) % 2 === 0) {
+        plan.put(x, y, "bench", plan.pick("bench", 2) * 4 + ((toPath + 2) % 4));
+        continue;
+      }
+      if (nearWater(x, y) && plan.r(x, y, 2) === 1) plan.put(x, y, "reeds");
+    }
+  // Along the street: a row of trees with a lamp now and then, thicker in two groves.
+  plan.groves(["tree", "tree", "birch", "bush"], 2, big ? 2.2 : 1.6, true);
+  for (let y = y0; y < y0 + h; y++)
+    for (let x = x0; x < x0 + w; x++) {
+      if (!plan.edge(x, y)) continue;
+      const n = (x - x0 + y - y0) % 4;
+      if (n === 0) plan.put(x, y, plan.r(x, y, 3) ? "tree" : "birch");
+      else if (n === 2 && big) plan.put(x, y, "lamp", 0);
+      else if (plan.r(x, y, 5, "fill") === 0) plan.put(x, y, "bush");
+    }
+  for (let y = y0; y < y0 + h; y++)
+    for (let x = x0; x < x0 + w; x++)
+      if (plan.r(x, y, 8, "flowers") === 0) plan.put(x, y, "flowers");
+}
+
+/** A paved town square round a monument, trees in a row round it, a café on one side. */
+function plaza(plan: Plan) {
+  const { rect } = plan;
+  const { x: x0, y: y0, w, h } = rect;
+  const { cx, cy } = centre(rect);
+  for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) plan.setGround(x, y, "plaza");
+  const monument = plan.pick("monument", 4);
+  if (monument === 3) plan.put(cx, cy, "fountain", 2);
+  else plan.put(cx, cy, "statue", monument);
+  // Benches round the monument facing it, flowerbeds on its diagonals.
+  if (Math.min(w, h) >= 5) {
+    const bed = plan.pick("bed", 3);
+    SIDES.forEach((d, s) =>
+      plan.put(cx + d.x, cy + d.y, "bench", plan.pick("bench", 2) * 4 + ((s + 2) % 4)),
+    );
+    for (const [dx, dy] of [
+      [1, 1],
+      [-1, 1],
+      [1, -1],
+      [-1, -1],
+    ] as const)
+      plan.put(cx + dx, cy + dy, "flowerbed", bed);
+  }
+  // A café with tables under parasols along one long side.
+  const long = w >= h ? "x" : "y";
+  const cafe = plan.pick("cafe", 2);
+  const bloom = plan.pick("bloom", DECORATION_VARIANT_COUNT);
+  const tree = plan.pick("tree", 2) ? "tree" : "blossom";
+  for (let y = y0; y < y0 + h; y++)
+    for (let x = x0; x < x0 + w; x++) {
+      if (!plan.edge(x, y)) continue;
+      const corner = (x === x0 || x === x0 + w - 1) && (y === y0 || y === y0 + h - 1);
+      if (corner) {
+        plan.put(x, y, "lamp", 1);
+        continue;
+      }
+      const onCafeSide =
+        long === "x" ? y === (cafe ? y0 : y0 + h - 1) : x === (cafe ? x0 : x0 + w - 1);
+      if (onCafeSide) plan.put(x, y, "patio");
+      else if ((x + y) % 2 === 0) plan.put(x, y, tree, tree === "blossom" ? bloom : undefined);
+    }
+}
+
+/** A formal garden: a cross of paths, flowerbeds along them, clipped hedges, a centrepiece. */
+function garden(plan: Plan) {
+  const { rect } = plan;
+  const { x: x0, y: y0, w, h } = rect;
+  const { cx, cy } = centre(rect);
+  const look = plan.pick("look", 2);
+  for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) plan.setGround(x, y, "lawn");
+  const piece = plan.pick("piece", 4);
+  if (piece === 0) plan.put(cx, cy, "pavilion", 0);
+  else if (piece === 1) plan.put(cx, cy, "pavilion", 1);
+  else plan.put(cx, cy, "fountain", piece === 2 ? 1 : 0);
+  plan.hub(cx, cy);
+  for (const s of [0, 1, 2, 3]) {
+    const g = plan.gate(s, look);
+    plan.walkIn(g, s, look);
+  }
+  const bed = plan.pick("bed", 3);
+  const bloom = plan.pick("bloom", DECORATION_VARIANT_COUNT);
+  // Symmetric planting: beds along the paths, benches facing the middle, box
+  // hedges along the street, blossom trees in the corners, topiaries inside.
+  for (let y = y0; y < y0 + h; y++)
+    for (let x = x0; x < x0 + w; x++) {
+      if (!plan.free(x, y)) continue;
+      const dx = Math.abs(x - cx);
+      const dy = Math.abs(y - cy);
+      const side = plan.towardPath(x, y);
+      const corner = (x === x0 || x === x0 + w - 1) && (y === y0 || y === y0 + h - 1);
+      if (corner) plan.put(x, y, "blossom", bloom);
+      else if (plan.edge(x, y)) {
+        if (side !== null) plan.put(x, y, "lamp", 2);
+        else plan.put(x, y, "hedge", 0);
+      } else if (side !== null && Math.max(dx, dy) === 2 && Math.min(dx, dy) === 1)
+        plan.put(x, y, "bench", plan.pick("bench", 2) * 4 + side);
+      else if (side !== null) plan.put(x, y, "flowerbed", bed);
+      else if ((dx + dy) % 2 === 0) plan.put(x, y, "hedge", 1 + ((dx + dy) % 4 === 0 ? 0 : 1));
+      else plan.put(x, y, "flowers");
+    }
+}
+
+/** Play equipment on a patch of sand, benches round it, picnic tables and trees. */
+function playground(plan: Plan) {
+  const { rect } = plan;
+  const { x: x0, y: y0, w, h } = rect;
+  const { cx, cy } = centre(rect);
+  for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) plan.setGround(x, y, "lawn");
+  // The sand: 2 × 2 in the middle, 3 wide along a long side when there is room.
+  const sw = w >= 7 ? 3 : 2;
+  const sh = h >= 7 && w < 7 ? 3 : 2;
+  const sx = cx - Math.floor((sw - 1) / 2);
+  const sy = cy - Math.floor((sh - 1) / 2);
+  const pieces = [0, 1, 2, 3, 0, 2];
+  const first = plan.pick("pieces", 4);
+  let i = 0;
+  for (let y = sy; y < sy + sh; y++)
+    for (let x = sx; x < sx + sw; x++) {
+      plan.setGround(x, y, "sand");
+      const look = pieces[(first + i++) % pieces.length]!;
+      plan.put(x, y, "playground", look + 4 * plan.r(x, y, 2, "turn"));
+    }
+  const look = plan.pick("look", 2);
+  const sand = new Set<string>();
+  for (let y = sy; y < sy + sh; y++) for (let x = sx; x < sx + sw; x++) sand.add(`${x},${y}`);
+  const s = plan.pick("gate", 4);
+  plan.connect(s, look, (x, y) => plan.besideAny(x, y, sand));
+  // Benches round the sand, facing it.
+  for (let y = sy - 1; y <= sy + sh; y++)
+    for (let x = sx - 1; x <= sx + sw; x++) {
+      if (plan.edge(x, y) || !plan.free(x, y)) continue;
+      const toSand = x < sx ? 0 : x >= sx + sw ? 2 : y < sy ? 1 : y >= sy + sh ? 3 : -1;
+      if (toSand >= 0 && (x === sx - 1 || x === sx + sw) !== (y === sy - 1 || y === sy + sh))
+        if (plan.r(x, y, 2) === 0) plan.put(x, y, "bench", plan.pick("bench", 2) * 4 + toSand);
+    }
+  // Shade round the edge: trees every other tile, shrubs between.
+  const bloom = plan.pick("bloom", DECORATION_VARIANT_COUNT);
+  for (let y = y0; y < y0 + h; y++)
+    for (let x = x0; x < x0 + w; x++) {
+      if (!plan.edge(x, y)) continue;
+      if ((x + y) % 2 === 0) {
+        const k = plan.r(x, y, 4, "kind");
+        plan.put(
+          x,
+          y,
+          k === 0 ? "blossom" : k === 1 ? "birch" : "tree",
+          k === 0 ? bloom : undefined,
+        );
+      } else if (plan.r(x, y, 3, "fill") === 0) plan.put(x, y, "bush");
+    }
+  let tables = 0;
+  for (let y = y0 + 1; y < y0 + h - 1 && tables < 3; y++)
+    for (let x = x0 + 1; x < x0 + w - 1 && tables < 3; x++)
+      if (plan.r(x, y, 4, "table") === 0 && plan.put(x, y, "picnic", plan.r(x, y, 2, "t")))
+        tables++;
+  plan.furnishPaths(plan.pick("bench", 2), 2, 3);
+  for (let y = y0; y < y0 + h; y++)
+    for (let x = x0; x < x0 + w; x++) {
+      const n = plan.r(x, y, 5, "fill2");
+      if (n === 0) plan.put(x, y, "flowers");
+      else if (n === 1 && !plan.edge(x, y)) plan.put(x, y, "tree");
+    }
+}
+
+/** A football pitch in a big block, ball courts in a smaller one, trees and benches round it. */
+function sports(plan: Plan) {
+  const { rect } = plan;
+  const { x: x0, y: y0, w, h } = rect;
+  for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) plan.setGround(x, y, "lawn");
+  const axis = (w >= h ? 0 : 1) as 0 | 1;
+  let field: { x: number; y: number; w: number; h: number };
+  if (Math.min(w, h) >= 6) {
+    // The pitch toward one end of a long block, ball courts at the other.
+    const long = axis === 0 ? w : h;
+    const room = long >= 8;
+    const shift = room ? 1 - Math.floor((long - 4) / 2) : 0;
+    const gap = long >= 10 ? 5 : 4;
+    const fx = x0 + Math.floor((w - 4) / 2) + (axis === 0 ? shift : 0);
+    const fy = y0 + Math.floor((h - 4) / 2) + (axis === 1 ? shift : 0);
+    plan.put(fx, fy, "pitch", 0, { size: 4, axis });
+    field = { x: fx, y: fy, w: 4, h: 4 };
+    if (room) {
+      const look = plan.pick("court", 2);
+      const across = axis === 0 ? h : w;
+      const n = across - 2 >= 4 ? 2 : 1;
+      for (let k = 0; k < n; k++) {
+        const cx = axis === 0 ? fx + gap : x0 + 1 + (across - 2 - 2 * n) / 2 + 2 * k;
+        const cy = axis === 0 ? y0 + 1 + Math.floor((across - 2 - 2 * n) / 2) + 2 * k : fy + gap;
+        plan.put(Math.floor(cx), Math.floor(cy), "court", look, { size: 2, axis });
+      }
+    }
+  } else {
+    // One or two 2 × 2 courts in a row along the long side.
+    const long = axis === 0 ? w : h;
+    const n = long >= 7 ? 2 : 1;
+    const look = plan.pick("court", 2);
+    const span = n * 2;
+    const fx = axis === 0 ? x0 + Math.floor((w - span) / 2) : x0 + Math.floor((w - 2) / 2);
+    const fy = axis === 0 ? y0 + Math.floor((h - 2) / 2) : y0 + Math.floor((h - span) / 2);
+    for (let k = 0; k < n; k++)
+      plan.put(axis === 0 ? fx + 2 * k : fx, axis === 0 ? fy : fy + 2 * k, "court", look, {
+        size: 2,
+        axis: (1 - axis) as 0 | 1,
+      });
+    field = { x: fx, y: fy, w: axis === 0 ? span : 2, h: axis === 0 ? 2 : span };
+  }
+  const fieldTiles = new Set<string>();
+  for (let dy = 0; dy < field.h; dy++)
+    for (let dx = 0; dx < field.w; dx++) fieldTiles.add(`${field.x + dx},${field.y + dy}`);
+  const look = plan.pick("look", 2);
+  plan.connect(plan.pick("gate", 4), look, (x, y) => plan.besideAny(x, y, fieldTiles));
+  // Floodlights at the field's corners, benches along one side facing it.
+  for (const [x, y] of [
+    [field.x - 1, field.y - 1],
+    [field.x + field.w, field.y - 1],
+    [field.x - 1, field.y + field.h],
+    [field.x + field.w, field.y + field.h],
+  ] as const)
+    plan.put(x, y, "lamp", 0);
+  const benchSide = plan.pick("benches", 2);
+  for (let k = 0; k < Math.max(field.w, field.h); k++) {
+    const [x, y, face] =
+      axis === 0
+        ? benchSide
+          ? [field.x + k, field.y - 1, 1]
+          : [field.x + k, field.y + field.h, 3]
+        : benchSide
+          ? [field.x - 1, field.y + k, 0]
+          : [field.x + field.w, field.y + k, 2];
+    if (k % 2 === 0 && !plan.edge(x, y)) plan.put(x, y, "bench", plan.pick("bench", 2) * 4 + face);
+  }
+  // A row of trees along the street on the long sides.
+  for (let y = y0; y < y0 + h; y++)
+    for (let x = x0; x < x0 + w; x++) {
+      const onLong = axis === 0 ? y === y0 || y === y0 + h - 1 : x === x0 || x === x0 + w - 1;
+      if (onLong && (x + y) % 2 === 0) plan.put(x, y, plan.r(x, y, 3) ? "tree" : "birch");
+      else if (plan.edge(x, y) && plan.r(x, y, 4) === 0) plan.put(x, y, "bush");
+    }
+}
+
+/** A wooded park: groves of mixed trees, a winding path across, benches and picnic tables on it. */
+function woods(plan: Plan) {
+  const { rect, owner, blockIndex } = plan;
+  const { x: x0, y: y0, w, h } = rect;
+  const along = w >= h ? 0 : 1;
+  // The path wanders across the long way, one tile at a time.
+  const look = 0;
+  const from = plan.gate(along === 0 ? 2 : 3, look);
+  let { x, y } = from;
+  const lateralMax = along === 0 ? y0 + h - 2 : x0 + w - 2;
+  const lateralMin = along === 0 ? y0 + 1 : x0 + 1;
+  let sidestep = false;
+  for (let step = 0; step < 200; step++) {
+    const atEnd = along === 0 ? x === x0 + w - 1 : y === y0 + h - 1;
+    if (atEnd) break;
+    const turn = plan.r(x, y, 5, "wander");
+    const lat = along === 0 ? y : x;
+    // A sidestep always follows a step forward, so the path never doubles back.
+    const canTurn: boolean = !plan.edge(x, y) && step > 0 && !sidestep;
+    sidestep = canTurn && ((turn === 0 && lat > lateralMin) || (turn === 1 && lat < lateralMax));
+    if (canTurn && turn === 0 && lat > lateralMin) {
+      if (along === 0) y--;
+      else x--;
+    } else if (canTurn && turn === 1 && lat < lateralMax) {
+      if (along === 0) y++;
+      else x++;
+    } else if (along === 0) x++;
+    else y++;
+    plan.path(x, y, look);
+  }
+  // Mark the far end as a gate toward the street on that side.
+  const far = along === 0 ? 0 : 1;
+  plan.gateAt(x, y, far);
+  plan.furnishPaths(0, 2, 4);
+  let tables = 0;
+  for (const t of plan.besidePath())
+    if (tables < 2 && !plan.edge(t.x, t.y) && plan.r(t.x, t.y, 6, "table") === 0)
+      if (plan.put(t.x, t.y, "picnic", plan.r(t.x, t.y, 2, "t"))) tables++;
+  // Trees by noise in stands, with clearings of meadow and wild flowers.
+  const stand = noiseField(`${owner}:woods:${blockIndex}`, 3);
+  const kinds = ["tree", "tree", "birch", "pine", "autumn", "tree"];
+  for (let yy = y0; yy < y0 + h; yy++)
+    for (let xx = x0; xx < x0 + w; xx++) {
+      plan.setGround(xx, yy, "meadow");
+      const n = stand(xx, yy);
+      if (n > 0.42) plan.put(xx, yy, kinds[plan.r(xx, yy, kinds.length, "kind")]!);
+      else if (n > 0.34) plan.put(xx, yy, "bush");
+      else if (plan.r(xx, yy, 4, "fill") === 0) plan.put(xx, yy, "flowers");
+    }
 }
