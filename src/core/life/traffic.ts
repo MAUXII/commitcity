@@ -414,7 +414,13 @@ export function planLife(roads: readonly RoadTile[], options: PlanOptions): Life
     };
     // One car's loop from a random start, its waits and the phase that meets
     // the cars before it least: the meetings (half steps sharing a tile).
-    const attempt = (random: ReturnType<typeof createRandom>, look: number, odd: boolean) => {
+    const attempt = (
+      random: ReturnType<typeof createRandom>,
+      look: number,
+      odd: boolean,
+      /** Meetings of the best loop so far: a phase must beat it to count, so a worse loop stops early. */
+      bound: number,
+    ) => {
       const start = starts[Math.floor(random.next() * starts.length)]!;
       const tiles = loop(start, net, random);
       if (tiles.length < 2) return null;
@@ -462,7 +468,7 @@ export function planLife(roads: readonly RoadTile[], options: PlanOptions): Life
       // Half steps from the start of the trip to try, spread round it.
       const first = Math.floor((phase / n) * half);
       let best = first;
-      let fewest = Infinity;
+      let fewest = bound;
       for (let j = 0; j < PHASE_TRIES && fewest > 0; j++) {
         const off = (first + Math.floor((j * half) / PHASE_TRIES)) % half;
         let meets = 0;
@@ -489,7 +495,7 @@ export function planLife(roads: readonly RoadTile[], options: PlanOptions): Life
         const seed = a
           ? `${options.seed}:life:${salt}:${i}:${a}`
           : `${options.seed}:life:${salt}:${i}`;
-        const got = attempt(createRandom(seed), look, odd);
+        const got = attempt(createRandom(seed), look, odd, chosen ? chosen.fewest : Infinity);
         if (got && (!chosen || got.fewest < chosen.fewest)) chosen = got;
         if (chosen && chosen.fewest <= CLEAR) break;
       }
