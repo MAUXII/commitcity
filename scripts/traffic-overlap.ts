@@ -20,9 +20,13 @@ const catalog = createCatalog(withPlaceholders(packed.buildings));
 /** As in life.ts. */
 const CAR_SPEED = 0.9;
 const CAR_LANE = 0.16;
+const WALKER_SPEED = 0.3;
+const WALKER_LANE = 0.41;
+/** A person's radius, in tiles, for meeting a car (06.4). */
+const PERSON = 0.06;
 /** Footprints in tiles (length, width): the 05.0 box cars and the pak128 city cars. */
 const SIZES = { "05.0 cars": [0.45, 0.225], "06.2 cars": [0.54, 0.24] } as const;
-const SECONDS = 600;
+const SECONDS = Number(process.env.SECONDS_SAMPLED ?? 600);
 const STEP = 0.25;
 
 const specs = process.argv.slice(2);
@@ -34,13 +38,49 @@ for (const spec of specs.length ? specs : ["typical", "medium", "large", "medium
   const model = generateCity(input, catalog);
   const { bounds } = model;
   const roads = [...model.roads, ...generateOutskirts(input.owner, model).roads];
+  const started = performance.now();
   const plan = planLife(roads, {
     seed: `${bounds.minX},${bounds.minY},${bounds.maxX},${bounds.maxY}:${model.roads.length}`,
     bounds,
     carLooks: 16,
     walkerLooks: 20,
   });
-  const line = [`${spec.padEnd(22)} ${String(plan.cars.length).padStart(4)} cars`];
+  const ms = performance.now() - started;
+  const line = [
+    `${spec.padEnd(22)} ${String(plan.cars.length).padStart(4)} cars ${String(plan.walkers.length).padStart(4)} walkers, planned in ${ms.toFixed(0)} ms`,
+  ];
+  // People inside a car's footprint (06.4: cars stop for people crossing).
+  {
+    const [length, width] = SIZES["06.2 cars"];
+    let met = 0;
+    let walkerSamples = 0;
+    for (let t = 0; t < SECONDS; t += STEP) {
+      const cars = plan.cars.map((r) => poseAt(r, t, CAR_SPEED, CAR_LANE));
+      for (const w of plan.walkers) {
+        const p = poseAt(w, t, WALKER_SPEED, WALKER_LANE);
+        if (
+          p.tile.x < bounds.minX ||
+          p.tile.x > bounds.maxX ||
+          p.tile.y < bounds.minY ||
+          p.tile.y > bounds.maxY
+        )
+          continue;
+        walkerSamples++;
+        const hit = cars.some((c) => {
+          const ux = c.dx ?? 1;
+          const uy = c.dy ?? 0;
+          const ex = p.x - c.x;
+          const ey = p.y - c.y;
+          return (
+            Math.abs(ex * ux + ey * uy) < length / 2 + PERSON &&
+            Math.abs(-ex * uy + ey * ux) < width / 2 + PERSON
+          );
+        });
+        if (hit) met++;
+      }
+    }
+    line.push(`people under a car: ${met} of ${walkerSamples} samples`);
+  }
   for (const [name, [length, width]] of Object.entries(SIZES)) {
     let samples = 0;
     let overlapping = 0;

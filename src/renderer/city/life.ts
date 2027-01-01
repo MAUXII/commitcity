@@ -1,6 +1,15 @@
 import { Container, Graphics, GraphicsContext, Sprite } from "pixi.js";
 import type { CityModel, RoadTile } from "@/core/model";
-import { type LifePlan, type Route, planLife, poseAt } from "@/core/life";
+import {
+  CAR_LANE,
+  CAR_SPEED,
+  type LifePlan,
+  type Route,
+  WALKER_LANE,
+  WALKER_SPEED,
+  planLife,
+  poseAt,
+} from "@/core/life";
 import {
   type Orientation,
   type RenderList,
@@ -30,12 +39,6 @@ const OCTANT_STEP: readonly (readonly [number, number])[] = Array.from({ length:
 const WALKER_LOOKS = 20;
 /** Frames of a walker's step: contact, passing, the other contact, passing. */
 const WALKER_FRAMES = 4;
-/** Tiles a second: a car a little under one, a walker at a stroll. */
-const CAR_SPEED = 0.9;
-const WALKER_SPEED = 0.3;
-/** Distance right of the road's centre line, in tiles: a car's lane, a pavement. */
-const CAR_LANE = 0.16;
-const WALKER_LANE = 0.41;
 /** Frames a second of a walker's step (ART_DIRECTION.md §11: 4–8 fps). */
 const STEP_RATE = 5;
 /** World pixels from the top of a walker's sprite to the ground under its feet. */
