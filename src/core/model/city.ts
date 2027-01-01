@@ -85,6 +85,8 @@ export type GroundKind =
   | "forest"
   | "dirt"
   | "pavement"
+  /** Stone paving of a town square (07.0). */
+  | "plaza"
   /** Concrete hardstanding of an industrial yard (04.5). */
   | "yard"
   | "water"
@@ -140,6 +142,12 @@ export interface Decoration {
    * The view picks the drawing for the side as it appears on screen.
    */
   side?: Facing;
+  /**
+   * For a footpath through a park (07.0): the sides of its tile the path goes on
+   * through, as bits 1 << side (0 +x, 1 +y, 2 −x, 3 −y). The view turns them with
+   * the map and picks the drawing for that shape.
+   */
+  links?: number;
 }
 
 export interface Aggregate {
