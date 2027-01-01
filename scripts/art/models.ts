@@ -22,6 +22,7 @@ import {
   type Part,
   type Solid,
   type Vec,
+  PANE,
   box,
   cylinder,
   dome,
@@ -110,6 +111,7 @@ function windows(w: Windows): Detail {
     const inFloor = (z - w.from) % w.storey;
     if (inCol >= w.width || inFloor < w.sill || inFloor >= w.sill + w.height) return null;
     const n = noise(w.seed, spot.side, col, floor);
+    if (!w.abandoned) PANE.key = `${w.seed}:${spot.side}:${col}:${floor}`;
     if (w.abandoned) return n < 0.5 ? (inFloor === w.sill + 1 ? "45293f" : COLORS.board) : "2e222f";
     if (n < (w.lit ?? 0.25)) return COLORS.litWindow;
     return spot.side === "left"
@@ -3325,19 +3327,27 @@ const MODELS: Model[] = [
   },
 ];
 
-function draw(model: Model, level: number, scheme: string, abandoned: boolean): Canvas {
+/** The sprite, and its night-lights overlay (ART_DIRECTION.md §11) unless abandoned or windowless. */
+function draw(
+  model: Model,
+  level: number,
+  scheme: string,
+  abandoned: boolean,
+): { sprite: Canvas; lights: Canvas | null } {
   const tiles = model.footprint;
   const c = new Canvas(tiles * 32, tiles * 16 + 240);
+  const lights = new Canvas(c.width, c.height);
   const seed = `${model.name}:${level}:${scheme}`;
   drawLot(c, model.lot, abandoned, seed);
-  const covered = render(c, tiles, model.parts({ level, scheme, abandoned, seed }));
+  const covered = render(c, tiles, model.parts({ level, scheme, abandoned, seed }), lights);
   if (abandoned)
     for (let y = 0; y < c.height; y++)
       for (let x = 0; x < c.width; x++) {
         const now = c.get(x, y);
         if (now && covered[y * c.width + x]) c.set(x, y, fade(now));
       }
-  return c.cropTop(tiles * 16);
+  const lit = lights.cropTop(tiles * 16, c);
+  return { sprite: c.cropTop(tiles * 16), lights: abandoned || lit.isEmpty() ? null : lit };
 }
 
 const root = join("assets", "buildings");
@@ -3365,10 +3375,14 @@ for (const model of MODELS.filter((m) => m.family === "village")) {
           variants: ["default", "abandoned"],
           ...CREDITS,
         },
-        files: {
-          "view-0.png": draw(model, level, scheme, false),
-          "view-0.abandoned.png": draw(model, level, scheme, true),
-        },
+        files: (() => {
+          const { sprite, lights } = draw(model, level, scheme, false);
+          return {
+            "view-0.png": sprite,
+            "view-0.abandoned.png": draw(model, level, scheme, true).sprite,
+            ...(lights ? { "view-0.lights.png": lights } : {}),
+          };
+        })(),
       });
       shapes.add(model.name);
       count++;
