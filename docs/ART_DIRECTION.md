@@ -55,6 +55,21 @@ screenY = (x + y) * (TILE_HEIGHT / 2)
 
 **Why 32 × 16 (and not 64 × 32)?** A 32 × 16 tile matches the dense, small-scale look of the reference and keeps the art effort per building low, which matters for a project without a dedicated artist yet. 64 × 32 allows more detail but roughly quadruples the pixels per building. Milestone 1.1 rendered both sizes with placeholder art, and 32 × 16 was confirmed on 2026-10-09 ([report](reports/milestone-1.1-rendering-spike.md)).
 
+### 3.1 Real-world scale
+
+Everything in the city is drawn to one scale in metres, so a bench is never as long as a car. **Rule** (owner, January 2027, after the 07.0 benches came out as long as the cars beside them).
+
+| Item | Specification | Status |
+|---|---|---|
+| Tile | **8 m** on a side. A pak128 saloon (4.4 × 1.8 m) spans 26 sprite pixels across, as it should. | Rule |
+| Along the map | 4 sprite px per metre (density 2): a box L × W m standing square to the grid is (L + W) × 4 px wide. In the high-detail art, 16 units per tile side: 1 unit = 0.5 m. | Rule |
+| Upright | 5 sprite px per metre (density 2); a storey of 3 m. In the high-detail art, 7.5 units to a storey: 1 unit = 0.4 m. | Rule |
+| True to life | Vehicles, trees, buildings, ground: within 0.9–1.15 × a real range. | Rule |
+| Furniture | Benches, tables, lamps, play equipment: up to 1.3 × life, so the people (below) fit them. | Rule |
+| People | 1.2 × life in height and stylised up to 2 × wide so they read at zoom 2 (Milestone 06.2). Nothing else is exaggerated more than the people. | Rule |
+
+Every decoration kind has its real size in `scripts/scale/specs.ts`. `pnpm test` measures every sprite (its opaque pixels, shadows on the ground left out) against it and fails on anything out of proportion, or on a new kind with no stated size. `pnpm proportion --sheet <file.png>` prints the same report and draws a line-up of each kind beside a person and a car. Write sizes in the art scripts in metres (`m()`, `mz()` in `scripts/art/parks.ts`).
+
 ## 4. Sprite specification
 
 ### 4.1 Footprints
@@ -281,6 +296,8 @@ A road set's manifest may set `"overlay": true`: its tiles leave ground showing 
 - occupancy: nothing drawn below the footprint's lower edges, beyond a 2 px overhang (§4.1);
 - hard alpha and palette colors (§4.3, §6).
 
+`pnpm test` also holds every decoration sprite and building to its real size (§3.1, `scripts/scale/`).
+
 `pnpm pack-assets` (run automatically by `pnpm dev` and `pnpm build`) packs valid buildings and tile sets into an atlas, and the dev city at `/dev/city` uses them right away. A footprint keeps its placeholders until real art covers it in both variants.
 
 ## 13. Placeholder art
@@ -398,6 +415,7 @@ Menus, panels, buttons and cursors share the city's palette and hard pixels, in 
 | Rejected: a different asphalt tone per road category (visible seams at junctions) | Rejected by the owner, December 2026 |
 | Rejected: tall retaining walls around whole blocks and ponds; grass banks instead, walls only between hard surfaces | Rejected December 2026 |
 | Lights overlay for night | Proposal (later) |
+| One real-world scale (8 m tiles, 3 m storeys), checked in `pnpm test` against stated sizes (§3.1) | Rule, January 2027 |
 
 ## 18. Open questions
 
