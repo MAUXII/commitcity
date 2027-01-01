@@ -171,12 +171,16 @@ export function carView(sheet: Img, dat: string, octant: number): Img {
  */
 /**
  * Cars whose paint still outshone the street after the usual grading (06.7
- * review: the school bus's yellow, the full-size pickup's red): saturation of
- * strongly coloured paint, instead of the usual 0.86.
+ * review: the school bus's yellow, the full-size pickup's red). Their paint is
+ * the colour the lamp test keeps, so it goes for all their strongly coloured
+ * pixels: saturation (instead of 0.86) and light.
  */
-const CALMER: Readonly<Record<string, number>> = { school_bus_0: 0.72, pmnv_pickup_2: 0.7 };
+const CALMER: Readonly<Record<string, { sat: number; light: number }>> = {
+  school_bus_0: { sat: 0.8, light: 0.95 },
+  pmnv_pickup_2: { sat: 0.72, light: 0.9 },
+};
 
-export function gradeCar(img: Img, calmer?: number): Img {
+export function gradeCar(img: Img, calmer?: { sat: number; light: number }): Img {
   const data = img.data.slice();
   for (let i = 0; i < data.length; i += 4) {
     if (data[i + 3] === 0) continue;
@@ -187,10 +191,13 @@ export function gradeCar(img: Img, calmer?: number): Img {
     const min = Math.min(r, g, b);
     const sat = max === 0 ? 0 : (max - min) / max;
     const lamp = (r > 200 && g < 90 && b < 90) || (r > 230 && g > 220 && b < 140);
-    if (lamp || max < 60) continue;
+    if ((lamp && !calmer) || max < 60) continue;
     let k = 1;
     let s = 1;
-    if (sat > 0.45) s = calmer ?? 0.86;
+    if (sat > 0.45) {
+      s = calmer?.sat ?? 0.86;
+      k = calmer?.light ?? 1;
+    }
     if (sat < 0.15 && max > 215) k = 0.93;
     const mean = (r + g + b) / 3;
     for (let c = 0; c < 3; c++) {
