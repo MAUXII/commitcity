@@ -37,7 +37,7 @@ made by fading their colours.
 ## Simutrans pak128 city cars
 
 - Source: https://github.com/simutrans/pak128
-- Authors: MHz, Patrick, Propermike
+- Authors: MHz, Patrick, Propermike, Raven, S. Kroytor
 - Licence: Artistic-2.0 (https://opensource.org/license/artistic-2-0)
 - Assets: `vegetation/car`, `vegetation/driveway`
 

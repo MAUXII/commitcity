@@ -87,6 +87,42 @@ describe("poseAt", () => {
     expect(p.y).toBeCloseTo(0.66);
   });
 
+  it("cuts a long body's left bend in toward the corner, on time (06.7)", () => {
+    // East into tile (0, 0), then north (−y) out of it: a left turn round the corner (0, 0).
+    const tiles = [
+      { x: -1, y: 0 },
+      { x: 0, y: 0 },
+      { x: 0, y: -1 },
+    ];
+    const plain = poseAt({ tiles, phase: 0, look: 0 }, 1.5, 1, CAR_LANE);
+    const long = poseAt({ tiles, phase: 0, look: 0, hug: 0.1 }, 1.5, 1, CAR_LANE);
+    expect(Math.hypot(plain.x, plain.y)).toBeCloseTo(0.5 + CAR_LANE);
+    expect(Math.hypot(long.x, long.y)).toBeCloseTo(0.5 + CAR_LANE - 0.1);
+    expect([long.dx, long.dy]).toEqual([plain.dx, plain.dy]);
+    // In and out of the bend on the lane, as before.
+    for (const t of [1, 2]) {
+      const p = poseAt({ tiles, phase: 0, look: 0, hug: 0.1 }, t, 1, CAR_LANE);
+      const q = poseAt({ tiles, phase: 0, look: 0 }, t, 1, CAR_LANE);
+      expect(p.x).toBeCloseTo(q.x);
+      expect(p.y).toBeCloseTo(q.y);
+    }
+  });
+
+  it("has longer bodies cut their left bends further (06.7)", () => {
+    const long = planLife(model.roads, {
+      ...options,
+      carNose: (look) => (look % 2 ? 0.42 : 0.27),
+      carHalfWidth: (look) => (look % 2 ? 0.14 : 0.12),
+    });
+    const hugs = (odd: number) =>
+      new Set(long.cars.filter((r) => r.look % 2 === odd).map((r) => r.hug ?? 0));
+    const [everyday, bus] = [[...hugs(0)], [...hugs(1)]];
+    expect(everyday).toHaveLength(1);
+    expect(bus).toHaveLength(1);
+    expect(bus[0]).toBeGreaterThan(everyday[0]! + 0.05);
+    expect(bus[0]).toBeLessThan(0.15);
+  });
+
   it("swings through a bend on the diagonal (06.3)", () => {
     // East into tile (0, 0), then south (+y) out of it: a right turn.
     const route = {
@@ -192,6 +228,54 @@ describe("people crossing the road (06.4)", () => {
       const b = poseAt(route, 50 + TRAFFIC_PERIOD / CAR_SPEED, WALKER_SPEED, WALKER_LANE);
       expect(b.x).toBeCloseTo(a.x, 3);
       expect(b.y).toBeCloseTo(a.y, 3);
+    }
+  });
+});
+
+describe("cars changing speed (06.5)", () => {
+  it("brakes into a stop and pulls away gradually", () => {
+    let stops = 0;
+    const dt = 0.1;
+    for (const route of plan.cars) {
+      const n = route.tiles.length;
+      // Not through a dead end's U-turn, whose curve is not drawn at an even pace.
+      const uturns = new Set(
+        route.tiles
+          .filter((_, i) => {
+            const a = route.tiles[(i - 1 + n) % n]!;
+            const b = route.tiles[(i + 1) % n]!;
+            return a.x === b.x && a.y === b.y;
+          })
+          .map((t) => `${t.x},${t.y}`),
+      );
+      const seconds = route.clock![n]! / CAR_SPEED;
+      let a = poseAt(route, 0, CAR_SPEED, CAR_LANE);
+      let b = poseAt(route, dt, CAR_SPEED, CAR_LANE);
+      for (let t = 2 * dt; t < seconds; t += dt) {
+        const c = poseAt(route, t, CAR_SPEED, CAR_LANE);
+        const v0 = Math.hypot(b.x - a.x, b.y - a.y) / dt;
+        const v1 = Math.hypot(c.x - b.x, c.y - b.y) / dt;
+        const near = [a, b, c].some((p) => uturns.has(`${p.tile.x},${p.tile.y}`));
+        // Never more than a fifth of full speed gained or lost in a tenth of a second.
+        if (!near) expect(Math.abs(v1 - v0)).toBeLessThan(CAR_SPEED / 5);
+        if (v1 < 0.01 && v0 >= 0.01) stops++;
+        a = b;
+        b = c;
+      }
+    }
+    expect(stops).toBeGreaterThan(0);
+  });
+
+  it("stops for people only at junctions people walk through, a couple per car", () => {
+    const walked = new Set(plan.walkers.flatMap((w) => w.tiles.map((t) => `${t.x},${t.y}`)));
+    for (const route of plan.cars) {
+      const n = route.tiles.length;
+      const long = route.waits!.map((w, i) => (w >= 4 ? i : -1)).filter((i) => i >= 0);
+      expect(long.length).toBeLessThanOrEqual(2);
+      for (const i of long) {
+        const c = route.tiles[(i + 1) % n]!;
+        expect(walked.has(`${c.x},${c.y}`)).toBe(true);
+      }
     }
   });
 });

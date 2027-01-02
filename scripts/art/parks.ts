@@ -310,11 +310,14 @@ function lamp(variant: number): Canvas {
     }
     return render(parts, 32);
   }
-  const parts: HdPart[] = [{ solid: hcyl(8, 8, 0.45, 0, 0.6), paint: flat(POST) }];
+  // A bollard is about 0.3 m across, its foot too (06.7 follow-up: people true to life).
+  const parts: HdPart[] = [
+    { solid: hcyl(8, 8, variant === 2 ? 0.32 : 0.45, 0, 0.6), paint: flat(POST) },
+  ];
   if (variant === 2) {
-    parts.push({ solid: hcyl(8, 8, 0.35, 0.6, mz(0.6)), paint: flat(POST) });
-    parts.push({ solid: hcyl(8, 8, 0.33, mz(0.6), mz(0.85)), paint: flat(GLASS) });
-    parts.push({ solid: hcyl(8, 8, 0.42, mz(0.85), mz(1)), paint: flat(POST) });
+    parts.push({ solid: hcyl(8, 8, 0.26, 0.6, mz(0.6)), paint: flat(POST) });
+    parts.push({ solid: hcyl(8, 8, 0.25, mz(0.6), mz(0.85)), paint: flat(GLASS) });
+    parts.push({ solid: hcyl(8, 8, 0.3, mz(0.85), mz(1)), paint: flat(POST) });
   } else if (variant === 0) {
     const h = mz(3.3);
     parts.push({ solid: hcyl(8, 8, 0.25, 0.6, h), paint: flat(POST) });
