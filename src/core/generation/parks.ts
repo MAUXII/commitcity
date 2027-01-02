@@ -1,5 +1,5 @@
 import { DECORATION_VARIANT_COUNT } from "@/core/assets";
-import type { Decoration, GroundKind } from "@/core/model";
+import type { Decoration, Facing, GroundKind } from "@/core/model";
 import { hash53 } from "@/core/random";
 import type { BlockRect } from "./grid";
 import { noiseField } from "./landscape";
@@ -41,6 +41,9 @@ const STYLES: readonly ParkStyle[] = [
   "pond",
   "plaza",
 ];
+
+/** Park lamps along a walk stand at least this far apart, in tiles (07.1). */
+const LAMP_GAP = 2.9;
 
 const roll = (key: string, n: number) => hash53(key) % n;
 
@@ -109,6 +112,8 @@ class Plan {
   readonly water: { x: number; y: number }[] = [];
   private readonly ground = new Map<string, { x: number; y: number; kind: GroundKind }>();
   private readonly taken = new Set<string>();
+  /** Where the park's lamps stand, for spacing them along the walks. */
+  private readonly lamps: { x: number; y: number }[] = [];
   /** Footpath tiles and their look; hubs join paths without a path drawn. */
   private readonly paths = new Map<string, { x: number; y: number; look: number }>();
   private readonly hubs = new Set<string>();
@@ -159,6 +164,30 @@ class Plan {
       ...extra,
     });
     return true;
+  }
+
+  /**
+   * A bench in look `look` facing side `side` (0 +x, 1 +y, 2 −x, 3 −y). The side
+   * is kept apart from the look, so the view turns the bench with the map.
+   */
+  bench(x: number, y: number, look: number, side: number) {
+    return this.put(x, y, "bench", look, { side: side as Facing });
+  }
+
+  /**
+   * A park lamp in look `look` standing against side `side` of its tile: at the
+   * edge of the path beside it, or facing what it lights (Milestone 07.1), so
+   * its light falls on the walk and not on the grass a tile away.
+   */
+  lamp(x: number, y: number, look: number, side: number) {
+    if (!this.put(x, y, "lamp", look, { side: side as Facing })) return false;
+    this.lamps.push({ x, y });
+    return true;
+  }
+
+  /** Whether a park lamp stands within `reach` tiles of (x, y). */
+  lampNear(x: number, y: number, reach: number) {
+    return this.lamps.some((l) => Math.hypot(l.x - x, l.y - y) < reach);
   }
 
   /** Keeps a tile clear of furniture and planting. */
@@ -305,6 +334,19 @@ class Plan {
     return SIDES.some((d) => set.has(this.key(x + d.x, y + d.y)));
   }
 
+  /** The sides a path tile goes on through (as `layout` will link them), as bits 1 << side. */
+  pathLinks(x: number, y: number) {
+    if (!this.isPath(x, y)) return 0;
+    let links = 0;
+    SIDES.forEach((d, s) => {
+      const k = this.key(x + d.x, y + d.y);
+      if (this.paths.has(k) || this.hubs.has(k)) links |= 1 << s;
+    });
+    const gate = this.gates.get(this.key(x, y));
+    if (gate !== undefined) links |= 1 << gate;
+    return links;
+  }
+
   /** The side from (x, y) toward the nearest path tile beside it, if any. */
   towardPath(x: number, y: number): number | null {
     for (let s = 0; s < 4; s++) if (this.isPath(x + SIDES[s]!.x, y + SIDES[s]!.y)) return s;
@@ -330,11 +372,42 @@ class Plan {
    */
   furnishPaths(benchLook: number, lampLook: number, every = 3, onEdge = false) {
     const spots = this.besidePath().filter((t) => onEdge || !this.edge(t.x, t.y));
-    let n = this.pick("furnish", every);
+    // Lamps first, spaced along the walk so every stretch of it is lit at night
+    // (Milestone 07.1: before, the count along a short path could leave a pond
+    // or a wood with none), then benches between them.
+    // Lamps stand on the path's own tiles, on the grass verge beside the walk,
+    // spaced along it, so each one lights the path (07.1: beside it, a tile off,
+    // a lamp could stand a whole tile from a bend's quarter ring).
+    const tiles = [...this.paths.values()].sort((p, q) => p.y - q.y || p.x - q.x);
+    const start = this.pick("furnish", Math.max(1, tiles.length));
+    for (let i = 0; i < tiles.length; i++) {
+      const p = tiles[(start + i) % tiles.length]!;
+      const links = this.pathLinks(p.x, p.y);
+      let ways = 0;
+      for (let q = 0; q < 4; q++) if (links & (1 << q)) ways++;
+      // Not at a junction or an end, nor on a verge toward the street.
+      if (ways !== 2 || this.lampNear(p.x, p.y, LAMP_GAP)) continue;
+      const verges = [0, 1, 2, 3].filter((q) => {
+        if (links & (1 << q)) return false;
+        const d = SIDES[q]!;
+        return onEdge || this.inside(p.x + d.x, p.y + d.y);
+      });
+      if (!verges.length) continue;
+      const side = verges[this.r(p.x, p.y, verges.length, "verge")]!;
+      this.decorations.push({
+        x: p.x,
+        y: p.y,
+        kind: "lamp",
+        variant: lampLook,
+        repoId: this.id,
+        side: side as Facing,
+      });
+      this.lamps.push({ x: p.x, y: p.y });
+    }
+    let n = this.pick("furnish-bench", every);
     for (const t of spots) {
       n++;
-      if (n % every === 0) this.put(t.x, t.y, "bench", benchLook * 4 + t.side);
-      else if (n % (every * 2) === 1) this.put(t.x, t.y, "lamp", lampLook);
+      if (n % every === 0) this.bench(t.x, t.y, benchLook, t.side);
     }
   }
 
@@ -522,9 +595,7 @@ function plaza(plan: Plan) {
   // Benches round the monument facing it, flowerbeds on its diagonals.
   if (Math.min(w, h) >= 5) {
     const bed = plan.pick("bed", 3);
-    SIDES.forEach((d, s) =>
-      plan.put(cx + d.x, cy + d.y, "bench", plan.pick("bench", 2) * 4 + ((s + 2) % 4)),
-    );
+    SIDES.forEach((d, s) => plan.bench(cx + d.x, cy + d.y, plan.pick("bench", 2), (s + 2) % 4));
     for (const [dx, dy] of [
       [1, 1],
       [-1, 1],
@@ -545,7 +616,8 @@ function plaza(plan: Plan) {
       if (!plan.edge(x, y)) continue;
       const corner = (x === x0 || x === x0 + w - 1) && (y === y0 || y === y0 + h - 1);
       if (corner) {
-        plan.put(x, y, "lamp", 1);
+        // Against the side toward the square's long middle.
+        plan.lamp(x, y, 1, long === "x" ? (x === x0 ? 0 : 2) : y === y0 ? 1 : 3);
         continue;
       }
       const onCafeSide =
@@ -597,10 +669,10 @@ function garden(plan: Plan) {
       const corner = (x === x0 || x === x0 + w - 1) && (y === y0 || y === y0 + h - 1);
       if (corner) plan.put(x, y, "blossom", bloom);
       else if (plan.edge(x, y)) {
-        if (side !== null) plan.put(x, y, "lamp", 2);
+        if (side !== null) plan.lamp(x, y, 2, side);
         else plan.put(x, y, "hedge", 0);
       } else if (side !== null && Math.max(dx, dy) === 2 && Math.min(dx, dy) === 1)
-        plan.put(x, y, "bench", plan.pick("bench", 2) * 4 + side);
+        plan.bench(x, y, plan.pick("bench", 2), side);
       else if (side !== null) plan.put(x, y, "flowerbed", bed);
       else if ((dx + dy) % 2 === 0) plan.put(x, y, "hedge", 1 + ((dx + dy) % 4 === 0 ? 0 : 1));
       else plan.put(x, y, "flowers");
@@ -647,7 +719,7 @@ function playground(plan: Plan) {
       if (plan.edge(x, y) || !plan.free(x, y)) continue;
       const toSand = x < sx ? 0 : x >= sx + sw ? 2 : y < sy ? 1 : y >= sy + sh ? 3 : -1;
       if (toSand >= 0 && (x === sx - 1 || x === sx + sw) !== (y === sy - 1 || y === sy + sh))
-        if (plan.r(x, y, 2) === 0) plan.put(x, y, "bench", plan.pick("bench", 2) * 4 + toSand);
+        if (plan.r(x, y, 2) === 0) plan.bench(x, y, plan.pick("bench", 2), toSand);
     }
   // Shade round the edge: trees every other tile, shrubs between.
   const bloom = plan.pick("bloom", DECORATION_VARIANT_COUNT);
@@ -774,7 +846,7 @@ function sports(plan: Plan) {
     const face = long === 0 ? (benchSide ? 1 : 3) : benchSide ? 0 : 2;
     for (let k = 0; k < span; k += 2) {
       const [x, y] = long === 0 ? [field.x + k, at + out] : [at + out, field.y + k];
-      if (!plan.edge(x, y)) plan.put(x, y, "bench", plan.pick("bench", 2) * 4 + face);
+      if (!plan.edge(x, y)) plan.bench(x, y, plan.pick("bench", 2), face);
     }
   } else plan.connect(plan.pick("gate", 4), look, (x, y) => plan.besideAny(x, y, fieldTiles));
   // Floodlights at the field's corners, where the walk leaves room.
@@ -784,7 +856,8 @@ function sports(plan: Plan) {
     [field.x - 1, field.y + field.h],
     [field.x + field.w, field.y + field.h],
   ] as const)
-    plan.put(x, y, "lamp", 3);
+    // Each mast faces along the field's long axis.
+    plan.lamp(x, y, 3, axis === 0 ? (x < field.x ? 0 : 2) : y < field.y ? 1 : 3);
   // A row of trees along the street on the long sides.
   for (let y = y0; y < y0 + h; y++)
     for (let x = x0; x < x0 + w; x++) {
@@ -831,7 +904,7 @@ function woods(plan: Plan) {
   // Mark the far end as a gate toward the street on that side.
   const far = along === 0 ? 0 : 1;
   plan.gateAt(x, y, far);
-  plan.furnishPaths(0, 2, 4);
+  plan.furnishPaths(0, 0, 4);
   let tables = 0;
   for (const t of plan.besidePath())
     if (tables < 2 && !plan.edge(t.x, t.y) && plan.r(t.x, t.y, 6, "table") === 0)

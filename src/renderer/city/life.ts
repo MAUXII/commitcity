@@ -9,8 +9,11 @@ import {
   VEHICLE_BODIES,
   VEHICLE_SLOTS,
   WALKER_SPEED,
+  type Stroll,
   planLife,
+  planStrolls,
   poseAt,
+  strollAt,
   vehicleHalfWidth,
   vehicleNose,
   vehicleOf,
@@ -18,6 +21,7 @@ import {
 import {
   type Orientation,
   type RenderList,
+  type Side,
   type TileSize,
   depthSlots,
   rotatePoint,
@@ -46,6 +50,10 @@ const WALKER_LOOKS = 20;
 const WALKER_FRAMES = 4;
 /** Frames a second of a walker's step (ART_DIRECTION.md §11: 4–8 fps). */
 const STEP_RATE = 5;
+/** The frame of a step with the feet together, for someone standing still (07.1). */
+const STAND_FRAME = 1;
+/** Steps of a stroller in a park: slower than on the pavement, as it walks slower (07.1). */
+const STROLL_STEP_RATE = 4;
 /** World pixels from the top of a walker's sprite to the ground under its feet. */
 const WALKER_FEET = 8;
 /**
@@ -78,6 +86,8 @@ const BEAM_ALPHA = 0.055;
 
 interface Agent {
   route: Route;
+  /** A stroller's walk through a park (07.1); `route` is then unused. */
+  stroll: Stroll | null;
   sprite: Sprite;
   /** A car's headlights on the road ahead, shown at night. */
   beam: Graphics | null;
@@ -85,7 +95,7 @@ interface Agent {
   lamps: Graphics | null;
   /** A soft shadow on the ground under the car or the person. */
   shadow: Graphics;
-  kind: "car" | "walker";
+  kind: "car" | "walker" | "stroller";
   /** The drawing: a car's body (`vehicleOf` its route's look), a walker's clothes. */
   look: number;
   slot: Container | null;
@@ -112,6 +122,7 @@ export class CityLife {
   private tile: TileSize = { width: 32, height: 16 };
   private bounds = { minX: 0, minY: 0, maxX: 0, maxY: 0 };
   private plan: LifePlan | null = null;
+  private strolls: Stroll[] = [];
   /** Headlight pools toward each view octant, shared by every car. */
   private beams = new Map<number, GraphicsContext>();
   private lampShapes = new Map<number, GraphicsContext>();
@@ -156,12 +167,24 @@ export class CityLife {
         carHalfWidth: vehicleHalfWidth,
         walkerLooks: WALKER_LOOKS,
       });
+      this.strolls = planStrolls(
+        model.decorations,
+        roads,
+        { seed, walkerLooks: WALKER_LOOKS },
+        model.ground.filter((g) => g.kind === "plaza"),
+      );
       this.planned = model;
     }
     this.corners.clear();
     for (const r of list.roads) {
       const v = screenToWorld({ x: r.screenX, y: r.screenY }, tile);
       this.corners.set(`${Math.round(v.x)},${Math.round(v.y)}`, r.corners ?? null);
+    }
+    // A square's paving, where people stroll too (07.1).
+    for (const g of list.ground) {
+      if (!g.textureKey.startsWith("ground/plaza/")) continue;
+      const v = screenToWorld({ x: g.screenX, y: g.screenY }, tile);
+      this.corners.set(`${Math.round(v.x)},${Math.round(v.y)}`, g.corners ?? null);
     }
     const slotOf = depthSlots(list.objects.map((o) => o.footprint));
     this.slotOf = slotOf;
@@ -179,7 +202,7 @@ export class CityLife {
       this.slots.set(index, slot);
       this.slotSet.add(slot);
     }
-    const make = (route: Route, kind: Agent["kind"]) => {
+    const make = (route: Route, kind: Agent["kind"], stroll: Stroll | null = null) => {
       const look = kind === "car" ? vehicleOf(route.look) : route.look;
       const key = kind === "car" ? `decoration/car/${carVariant(look, 0)}` : `decoration/walker/0`;
       const sprite = new Sprite(textures.texture(key));
@@ -198,10 +221,23 @@ export class CityLife {
       const shadow = new Graphics(this.shadowContext(kind === "car" ? 0 : -1, look));
       shadow.cullable = true;
       const rank = (this.agents.length * 0.6180339887) % 1;
-      this.agents.push({ route, sprite, beam, lamps, shadow, kind, look, slot: null, rank });
+      this.agents.push({
+        route,
+        stroll,
+        sprite,
+        beam,
+        lamps,
+        shadow,
+        kind,
+        look,
+        slot: null,
+        rank,
+      });
     };
     for (const route of this.plan!.cars) make(route, "car");
     for (const route of this.plan!.walkers) make(route, "walker");
+    for (const stroll of this.strolls)
+      make({ tiles: [], phase: 0, look: stroll.look }, "stroller", stroll);
   }
 
   /**
@@ -329,14 +365,41 @@ export class CityLife {
     const { orientation, tile, bounds } = this;
     for (const agent of this.agents) {
       const car = agent.kind === "car";
-      const pose = poseAt(
-        agent.route,
-        t,
-        car ? CAR_SPEED : WALKER_SPEED,
-        car ? CAR_LANE : WALKER_LANE,
-      );
+      let standing = false;
+      let away = false;
+      let pose: {
+        x: number;
+        y: number;
+        heading: Side;
+        facing: number;
+        dx: number;
+        dy: number;
+        tile: { x: number; y: number };
+      };
+      if (agent.stroll) {
+        const p = strollAt(agent.stroll, t);
+        const step = [
+          [1, 0],
+          [0, 1],
+          [-1, 0],
+          [0, -1],
+        ][p.heading]!;
+        pose = {
+          x: p.x,
+          y: p.y,
+          heading: p.heading,
+          facing: p.heading * 2,
+          dx: step[0]!,
+          dy: step[1]!,
+          tile: { x: Math.floor(p.x), y: Math.floor(p.y) },
+        };
+        standing = !p.moving;
+        away = p.away;
+      } else
+        pose = poseAt(agent.route, t, car ? CAR_SPEED : WALKER_SPEED, car ? CAR_LANE : WALKER_LANE);
       const { sprite } = agent;
       const out =
+        away ||
         agent.rank >= (car ? this.share.cars : this.share.people) ||
         pose.tile.x < bounds.minX ||
         pose.tile.x > bounds.maxX ||
@@ -368,7 +431,7 @@ export class CityLife {
       const look = agent.look;
       const key = car
         ? `decoration/car/${carVariant(look, octant)}`
-        : `decoration/walker/${(look * 4 + heading) * WALKER_FRAMES + (Math.floor(t * STEP_RATE + look) % WALKER_FRAMES)}`;
+        : `decoration/walker/${(look * 4 + heading) * WALKER_FRAMES + (standing ? STAND_FRAME : Math.floor(t * (agent.stroll ? STROLL_STEP_RATE : STEP_RATE) + look) % WALKER_FRAMES)}`;
       const texture = textures.texture(key);
       if (sprite.texture !== texture) sprite.texture = texture;
       const density = textures.density(key);

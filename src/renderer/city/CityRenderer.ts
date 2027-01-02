@@ -596,7 +596,8 @@ export class CityRenderer {
       } else if (item.textureKey.startsWith("decoration/lamp/")) {
         const mask = textures.mask(item.textureKey);
         const origin = spriteOrigin(item, mask.width, mask.height);
-        // The lamp's head: the middle of its topmost opaque row.
+        // The lamp's head: the middle of its topmost opaque row; its foot: the
+        // lowest opaque row, where the post meets the ground.
         let top = 0;
         let left = -1;
         let right = -1;
@@ -607,16 +608,35 @@ export class CityRenderer {
               right = x;
             }
         if (left < 0) return;
+        top--;
+        let foot = mask.height - 1;
+        while (
+          foot > top &&
+          !mask.opaque.subarray(foot * mask.width, (foot + 1) * mask.width).some(Boolean)
+        )
+          foot--;
         const head = new Graphics()
           .rect(origin.x + left, origin.y + top, right - left + 1, 2)
           .fill(0xfff0b0);
+        // A faint halo round the lantern, so the light reads from afar.
+        head
+          .ellipse(origin.x + (left + right + 1) / 2, origin.y + top + 1, 3, 2.5)
+          .fill({ color: 0xffe8a0, alpha: 0.18 });
         after.set(sprite, [head, 0.1]);
-        // The lamp's pool, brightest under it and fading in steps.
-        for (let k = 0; k < 4; k++) {
-          const r = 0.5 - k * 0.1;
+        // The pool of light on the ground round the lamp's foot: the taller the
+        // lamp, the wider it reaches, in many faint rings that add up to a soft
+        // fall-off, warm in the middle (07.1: it was four hard rings from the
+        // tile's middle, a tile away from a lamp at the path's edge).
+        const look = Math.floor(Number(item.textureKey.split("/")[2]) / 4);
+        const reach = look === 3 ? 1.5 : look === 2 ? 0.32 : look === 1 ? 0.62 : 0.55;
+        const cx = origin.x + (left + right + 1) / 2;
+        const cy = origin.y + foot;
+        const RINGS = 8;
+        for (let k = 0; k < RINGS; k++) {
+          const r = reach * (1 - k / RINGS);
           pools
-            .ellipse(item.screenX, item.screenY - tile.height / 2, tile.width * r, tile.height * r)
-            .fill({ color: 0xffd890, alpha: 0.07 });
+            .ellipse(cx, cy, tile.width * r, tile.height * r)
+            .fill({ color: k < RINGS / 2 ? 0xffd890 : 0xffe4a8, alpha: 0.03 });
         }
       }
     });

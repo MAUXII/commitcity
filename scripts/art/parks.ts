@@ -282,7 +282,16 @@ function bench(variant: number): Canvas {
 
 function lamp(variant: number): Canvas {
   // Park lamps: a lantern post about 4 m tall, a double post a little taller,
-  // a bollard 1 m, and a floodlight mast of 12 m over a sports ground.
+  // a bollard 1 m, and a floodlight mast of 12 m over a sports ground. Four
+  // drawings per look, one against each side of the tile (variant 4 × look +
+  // side), so the post stands at the edge of the path it lights (07.1).
+  const look = Math.floor(variant / 4);
+  const side = variant % 4;
+  const EDGE = 4.6;
+  const cu = 8 + (side === 0 ? EDGE : side === 2 ? -EDGE : 0);
+  const cv = 8 + (side === 1 ? EDGE : side === 3 ? -EDGE : 0);
+  // Arms and bars run along the path, across the side the lamp stands against.
+  const acrossU = side === 1 || side === 3;
   const lantern = (u: number, v: number, z: number): HdPart[] => [
     { solid: hbox(u - 0.5, v - 0.5, z, u + 0.5, v + 0.5, z + mz(0.55)), paint: flat(GLASS) },
     {
@@ -294,37 +303,51 @@ function lamp(variant: number): Canvas {
   // Park posts are slim and a softer green-grey than the street's iron, so
   // they stand beside a path without dominating it (07.0 review, P2-01).
   const POST: RGB = [86, 98, 92];
-  if (variant === 3) {
+  if (look === 3) {
     // A floodlight mast for a sports ground: a tall lattice-grey pole with a
-    // bar of four lamps angled toward the field.
+    // bar of four lamps, the bar square to the side the field is on.
     const h = 26;
+    const grey: RGB = [120, 126, 124];
     const parts: HdPart[] = [
       { solid: hcyl(8, 8, 1.1, 0, 1), paint: flat(DARK_STONE) },
-      { solid: hcyl(8, 8, 0.45, 1, h), paint: flat([120, 126, 124]) },
-      { solid: hbox(4.5, 7.4, h, 11.5, 8.6, h + 0.8), paint: flat([120, 126, 124]) },
+      { solid: hcyl(8, 8, 0.45, 1, h), paint: flat(grey) },
     ];
+    const box = (a0: number, b0: number, z0: number, a1: number, b1: number, z1: number) =>
+      acrossU ? hbox(a0, b0, z0, a1, b1, z1) : hbox(b0, a0, z0, b1, a1, z1);
+    parts.push({ solid: box(4.5, 7.4, h, 11.5, 8.6, h + 0.8), paint: flat(grey) });
     for (let k = 0; k < 4; k++) {
-      const u = 5 + k * 2;
-      parts.push({ solid: hbox(u - 0.8, 7, h + 0.8, u + 0.8, 9, h + 2.6), paint: flat(GLASS) });
-      parts.push({ solid: hbox(u - 0.9, 6.9, h + 2.6, u + 0.9, 9.1, h + 3.1), paint: flat(IRON) });
+      const a = 5 + k * 2;
+      parts.push({ solid: box(a - 0.8, 7, h + 0.8, a + 0.8, 9, h + 2.6), paint: flat(GLASS) });
+      parts.push({ solid: box(a - 0.9, 6.9, h + 2.6, a + 0.9, 9.1, h + 3.1), paint: flat(IRON) });
     }
     return render(parts, 32);
   }
-  const parts: HdPart[] = [{ solid: hcyl(8, 8, 0.45, 0, 0.6), paint: flat(POST) }];
-  if (variant === 2) {
-    parts.push({ solid: hcyl(8, 8, 0.35, 0.6, mz(0.6)), paint: flat(POST) });
-    parts.push({ solid: hcyl(8, 8, 0.33, mz(0.6), mz(0.85)), paint: flat(GLASS) });
-    parts.push({ solid: hcyl(8, 8, 0.42, mz(0.85), mz(1)), paint: flat(POST) });
-  } else if (variant === 0) {
+  const parts: HdPart[] = [{ solid: hcyl(cu, cv, 0.45, 0, 0.6), paint: flat(POST) }];
+  if (look === 2) {
+    parts.push({ solid: hcyl(cu, cv, 0.35, 0.6, mz(0.6)), paint: flat(POST) });
+    parts.push({ solid: hcyl(cu, cv, 0.33, mz(0.6), mz(0.85)), paint: flat(GLASS) });
+    parts.push({ solid: hcyl(cu, cv, 0.42, mz(0.85), mz(1)), paint: flat(POST) });
+  } else if (look === 0) {
     const h = mz(3.3);
-    parts.push({ solid: hcyl(8, 8, 0.25, 0.6, h), paint: flat(POST) });
-    parts.push(...lantern(8, 8, h));
+    parts.push({ solid: hcyl(cu, cv, 0.25, 0.6, h), paint: flat(POST) });
+    parts.push(...lantern(cu, cv, h));
   } else {
     const h = mz(4.1);
     const arm = m(0.75);
-    parts.push({ solid: hcyl(8, 8, 0.25, 0.6, h + 0.6), paint: flat(POST) });
-    parts.push({ solid: hbox(8 - arm, 7.8, h, 8 + arm, 8.2, h + 0.4), paint: flat(POST) });
-    parts.push(...lantern(8 - arm, 8, h - mz(0.75)), ...lantern(8 + arm, 8, h - mz(0.75)));
+    parts.push({ solid: hcyl(cu, cv, 0.25, 0.6, h + 0.6), paint: flat(POST) });
+    if (acrossU) {
+      parts.push({
+        solid: hbox(cu - arm, cv - 0.2, h, cu + arm, cv + 0.2, h + 0.4),
+        paint: flat(POST),
+      });
+      parts.push(...lantern(cu - arm, cv, h - mz(0.75)), ...lantern(cu + arm, cv, h - mz(0.75)));
+    } else {
+      parts.push({
+        solid: hbox(cu - 0.2, cv - arm, h, cu + 0.2, cv + arm, h + 0.4),
+        paint: flat(POST),
+      });
+      parts.push(...lantern(cu, cv - arm, h - mz(0.75)), ...lantern(cu, cv + arm, h - mz(0.75)));
+    }
   }
   return render(parts, 12);
 }
@@ -885,7 +908,7 @@ const sets: [string, number, (v: number) => Canvas, number?][] = [
   ["footpath", 16 * FOOTPATH_LOOKS, footpath],
   ["flowerbed", 3, flowerbed],
   ["bench", 8, bench],
-  ["lamp", 4, lamp],
+  ["lamp", 16, lamp],
   ["fountain", 3, fountain],
   ["statue", 3, statue],
   ["pavilion", 2, pavilion],

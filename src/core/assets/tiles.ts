@@ -67,8 +67,9 @@ export const DECORATION_VARIANTS: Readonly<Record<string, number>> = {
   pitch: 2,
   picnic: 2,
   pavilion: 2,
-  // Park lamps: a lantern post, a double post, a bollard and a floodlight mast.
-  lamp: 4,
+  // Park lamps: a lantern post, a double post, a bollard and a floodlight mast,
+  // each against one of the four sides of its tile (07.1).
+  lamp: 16,
 };
 export const ROAD_SHAPE_COUNT = 16;
 /**
