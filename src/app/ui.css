@@ -615,8 +615,8 @@
   position: absolute;
   top: 8px;
   left: 8px;
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: auto auto;
   gap: 0 calc(6 * var(--px));
   align-items: baseline;
   max-width: calc(100% - 16px);
@@ -637,8 +637,14 @@
 .city-bar h1 {
   font-size: 20px;
   font-weight: normal;
-  min-width: 0;
   overflow-wrap: anywhere;
+}
+
+/* On the narrowest phones the name goes under the brand instead of breaking. */
+@media (max-width: 359px) {
+  .city-bar h1 {
+    grid-column: 1 / -1;
+  }
 }
 
 .city-bar h1 a {
@@ -647,7 +653,7 @@
 
 .city-meta,
 .city-hint {
-  flex-basis: 100%;
+  grid-column: 1 / -1;
   color: #ab947a;
 }
 
@@ -716,9 +722,14 @@
 }
 
 .city-share-actions {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
   gap: calc(2 * var(--px));
+}
+
+/* Copy link · Share on the first row, Save picture across the second. */
+.city-share-actions > :nth-child(3) {
+  grid-column: 1 / -1;
 }
 
 .city-card-head {
