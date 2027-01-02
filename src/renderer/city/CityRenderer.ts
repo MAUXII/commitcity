@@ -1,6 +1,7 @@
 import {
   Bounds,
   Container,
+  Culler,
   Graphics,
   MeshSimple,
   Rectangle,
@@ -77,6 +78,16 @@ export class CityRenderer {
   /** Night lights in the object layer, each with the strength of night at which it comes on. */
   private lights = new Map<Container, number>();
   private skyKey = "";
+  /** Each object's rectangle in the world, measured once (cullObjects). */
+  private objectRects = new WeakMap<Container, Rectangle>();
+  /**
+   * What the night lights of the scene are made from, until night first comes:
+   * finding the windows of every building takes a large city hundreds of
+   * milliseconds, which a city seen by day never needs.
+   */
+  private pendingLights: Parameters<CityRenderer["addLights"]> | null = null;
+  /** Counts scenes, so the cars and people of a replaced scene are never added. */
+  private sceneId = 0;
 
   /** The repository under the mouse changed (null when none). */
   onHoverChange: (repoId: string | null) => void = () => {};
@@ -101,7 +112,11 @@ export class CityRenderer {
       this.onHoverChange(repoId);
     };
     this.stage.onFrame = (deltaMS) => this.stepLife(deltaMS);
-    return this.stage.init(parent);
+    this.stage.onCull = (view, screen) => this.cullObjects(view, screen);
+    const ok = await this.stage.init(parent);
+    // The objects are culled here (cullObjects), not by Pixi.
+    this.stage.objectLayer.cullableChildren = false;
+    return ok;
   }
 
   /**
@@ -141,6 +156,11 @@ export class CityRenderer {
     const key = `${sky.tint.map(q).join(",")}|${Math.round(sky.lights * 50)}|${Math.round(busy.cars * 40)},${Math.round(busy.people * 40)}`;
     if (key === this.skyKey) return;
     this.skyKey = key;
+    if (sky.lights > 0 && this.pendingLights) {
+      const args = this.pendingLights;
+      this.pendingLights = null;
+      this.addLights(...args);
+    }
     const hex = (c: readonly number[]) => (q(c[0]!) << 16) | (q(c[1]!) << 8) | q(c[2]!);
     const tint = hex(sky.tint);
     // Cars and people are lit by the street lamps, a little brighter than the rest.
@@ -162,6 +182,32 @@ export class CityRenderer {
     }
     this.life.setSky(lifeTint, sky.lights, busy);
     this.stage.requestRender();
+  }
+
+  /**
+   * Hides the objects out of view. Pixi's culler measures each object through
+   * all its parents on every frame, thousands of them in a large city; these
+   * objects never move, so each one's rectangle is measured once. The slots of
+   * the moving cars and people are left to Pixi.
+   */
+  private cullObjects(view: Rectangle, screen: Rectangle) {
+    const right = view.x + view.width;
+    const bottom = view.y + view.height;
+    for (const child of this.stage.objectLayer.children) {
+      if (this.life.isSlot(child)) {
+        Culler.shared.cull(child, screen, false);
+        continue;
+      }
+      if (!child.cullable) continue;
+      let r = this.objectRects.get(child);
+      if (!r) {
+        child.updateLocalTransform();
+        r = getLocalBounds(child, new Bounds(), child.localTransform).rectangle.clone();
+        this.objectRects.set(child, r);
+      }
+      child.culled =
+        r.x >= right || r.y >= bottom || r.x + r.width <= view.x || r.y + r.height <= view.y;
+    }
   }
 
   private stepLife(deltaMS: number) {
@@ -253,6 +299,7 @@ export class CityRenderer {
     // Sprites go first: they reference the textures that may be replaced below.
     this.life.destroy();
     this.stage.clear();
+    this.objectRects = new WeakMap();
     for (const texture of this.shoreTextures) texture.destroy(true);
     this.shoreTextures = [];
     if (
@@ -528,22 +575,34 @@ export class CityRenderer {
       objectSprites.push(sprite);
     }
     this.objects = list.objects;
-    const { bounds } = scene.model;
-    this.life.build(
-      this.stage.objectLayer,
-      scene.model,
-      [...scene.model.roads, ...(scene.surroundings?.roads ?? [])],
-      list,
-      scene.orientation,
-      tile,
-      textures,
-      `${bounds.minX},${bounds.minY},${bounds.maxX},${bounds.maxY}:${scene.model.roads.length}`,
-    );
-    this.addLights(list.objects, objectSprites, textures, tile, list.roads);
+    this.pendingLights = null;
     this.skyKey = "";
     this.applySky();
-    this.placeLife();
     this.drawOverlay();
+    // The city is shown first; its cars and people (planning their routes takes
+    // a large city over half a second) come on right after that frame, and the
+    // night lights when night first does.
+    const id = ++this.sceneId;
+    this.stage.afterNextRender(() => {
+      if (id !== this.sceneId) return;
+      const { bounds } = scene.model;
+      this.life.build(
+        this.stage.objectLayer,
+        scene.model,
+        [...scene.model.roads, ...(scene.surroundings?.roads ?? [])],
+        list,
+        scene.orientation,
+        tile,
+        textures,
+        `${bounds.minX},${bounds.minY},${bounds.maxX},${bounds.maxY}:${scene.model.roads.length}`,
+      );
+      // Lights go in after the cars' places in the draw order, which count the
+      // objects as they were listed.
+      this.pendingLights = [list.objects, objectSprites, textures, tile, list.roads];
+      this.skyKey = "";
+      this.applySky();
+      this.placeLife();
+    });
 
     const { minX, minY, maxX, maxY } = scene.model.bounds;
     const center = worldToScreen(
@@ -724,6 +783,7 @@ export class CityRenderer {
   }
 
   destroy() {
+    this.sceneId++;
     this.life.destroy();
     this.stage.destroy();
     for (const texture of this.shoreTextures) texture.destroy(true);
@@ -780,6 +840,14 @@ function fixBounds(chunk: Container, left: number, top: number) {
   const x1 = Math.min(own.right, Math.ceil(content.right));
   const y1 = Math.min(own.bottom, Math.ceil(content.bottom));
   chunk.boundsArea = new Rectangle(x0, y0, Math.max(0, x1 - x0), Math.max(0, y1 - y0));
+  // Pixi asks a cached chunk for its bounds on every frame until it has drawn
+  // the cache, which for a chunk out of view is never: its own measure walks all
+  // of the chunk's tiles to see whether one changed first, so a large city spent
+  // most of each panning frame there. The bounds are fixed, so say them at once
+  // (a fresh copy each time: the caller rounds it in place).
+  const w = Math.max(0, x1 - x0);
+  const h = Math.max(0, y1 - y0);
+  chunk.getLocalBounds = () => new Bounds(x0, y0, x0 + w, y0 + h);
   chunk.cullableChildren = false;
   // Nothing in a chunk is picked: hit tests skip its thousand tiles.
   chunk.eventMode = "none";

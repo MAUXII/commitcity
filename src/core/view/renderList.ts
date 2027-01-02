@@ -95,6 +95,10 @@ const SIDE_OFFSETS: readonly { x: number; y: number }[] = [
  * CityModel + orientation → sorted render list. Pure: the renderer only creates
  * sprites for these items and never sorts or projects anything itself.
  */
+/** Tile keys are numbers: x and y offset into [0, KEY_SPAN). */
+const KEY_OFFSET = 8192;
+const KEY_SPAN = 16384;
+
 export function buildRenderList(
   model: CityModel,
   orientation: Orientation,
@@ -116,25 +120,27 @@ export function buildRenderList(
       .map(({ view }) => `${view.x},${view.y}`),
   );
   const waterSet: TileSet = { has: (k) => !land.has(k) };
+  // Tiles by number (vk): this function looks them up hundreds of thousands of
+  // times in a large city, and building a string key each time was most of its cost.
+  const vk = (x: number, y: number) => (x + KEY_OFFSET) * KEY_SPAN + (y + KEY_OFFSET);
+  const unkey = (k: number) =>
+    [Math.floor(k / KEY_SPAN) - KEY_OFFSET, (k % KEY_SPAN) - KEY_OFFSET] as const;
   const waterTiles = new Set(
-    groundTiles
-      .filter(({ item }) => item.kind === "water")
-      .map(({ view }) => `${view.x},${view.y}`),
+    groundTiles.filter(({ item }) => item.kind === "water").map(({ view }) => vk(view.x, view.y)),
   );
   // Heights. Natural ground slopes: a corner of it is as high as the average of
   // the tiles that share it. A terrace (a lot, a park) is flat at its own level,
   // and a road is level across and climbs along its length: a corner of it is
   // the average of the road tiles that share it. Where two tiles then disagree
   // along their common edge, a retaining wall fills the step.
-  const vk = (x: number, y: number) => `${x},${y}`;
-  const heights = new Map<string, number>();
-  const level = new Set<string>();
+  const heights = new Map<number, number>();
+  const level = new Set<number>();
   for (const { item, view } of groundTiles) {
     if (item.h) heights.set(vk(view.x, view.y), item.h);
     if (item.level) level.add(vk(view.x, view.y));
   }
   const allRoads = around?.roads ? [...model.roads, ...around.roads] : model.roads;
-  const roadHeights = new Map<string, number>();
+  const roadHeights = new Map<number, number>();
   for (const r of allRoads) {
     const v = rotateTile(r, orientation);
     roadHeights.set(vk(v.x, v.y), r.h ?? 0);
@@ -209,10 +215,10 @@ export function buildRenderList(
   };
   // The road on a bank ramps up onto a bridge's deck: where it climbs exactly
   // as high as the bridge sprites draw it, it is drawn as the bridge's ramp.
-  const ramps = new Map<string, { side: number; base: number }>();
+  const ramps = new Map<number, { side: number; base: number }>();
   for (const k of roadHeights.keys()) {
     if (bridges.has(k)) continue;
-    const [x, y] = k.split(",").map(Number) as [number, number];
+    const [x, y] = unkey(k);
     const axis = straightAxis(x, y);
     if (axis === null) continue;
     SIDE_OFFSETS.forEach((o, side) => {
@@ -223,7 +229,7 @@ export function buildRenderList(
     });
   }
   const anyHeight = heights.size > 0 || [...roadHeights.values()].some((h) => h !== 0);
-  const cornerCache = new Map<string, [number, number, number, number] | null>();
+  const cornerCache = new Map<number, [number, number, number, number] | null>();
   const cornersOf = (x: number, y: number): [number, number, number, number] | null => {
     if (!anyHeight) return null;
     const k = vk(x, y);
@@ -389,8 +395,8 @@ export function buildRenderList(
   // surface, the near parapet among the objects. A deck's sprites run along the
   // bridge's view axis; a ramp's climb toward the side its bridge is on.
   const bridgeAxis = (x: number, y: number) =>
-    roadSet.has(vk(x + 1, y)) || roadSet.has(vk(x - 1, y)) ? 0 : 1;
-  const structures = new Map<string, { back: string; front: string; base: number }>();
+    roadSet.has(`${x + 1},${y}`) || roadSet.has(`${x - 1},${y}`) ? 0 : 1;
+  const structures = new Map<number, { back: string; front: string; base: number }>();
   for (const { view } of roadTiles) {
     const k = vk(view.x, view.y);
     const ramp = ramps.get(k);
@@ -409,7 +415,7 @@ export function buildRenderList(
       });
   }
   const under = [...structures].map(([k, s], depth): RenderItem => {
-    const [x, y] = k.split(",").map(Number) as [number, number];
+    const [x, y] = unkey(k);
     const anchor = footprintAnchor({ x, y, size: 1 }, tile);
     return {
       layer: "road",
@@ -475,8 +481,8 @@ export function buildRenderList(
         };
       }),
     ...[...structures].map(([k, s]): ObjectEntry => {
-      const [x, y] = k.split(",").map(Number) as [number, number];
-      return { id: `s:${k}`, footprint: { x, y, size: 1 }, textureKey: s.front };
+      const [x, y] = unkey(k);
+      return { id: `s:${x},${y}`, footprint: { x, y, size: 1 }, textureKey: s.front };
     }),
   ];
   // Things on a hillside stand on the ground under their footprint's center; a
@@ -491,20 +497,20 @@ export function buildRenderList(
   // Raised ground in front of a building hides its foot: such tiles are drawn
   // again among the objects, after the building. A tile k steps in front is
   // drawn k - 1 half tiles lower on screen, so it must be that much higher.
-  const textureOf = new Map<string, string>();
+  const textureOf = new Map<number, string>();
   ground.forEach((g, i) => {
     const v = groundTiles[i]!.view;
     textureOf.set(vk(v.x, v.y), g.textureKey);
   });
   // Road tiles only: footpaths come after them in the list and are never caps.
   roadTiles.forEach(({ view }, i) => textureOf.set(vk(view.x, view.y), roads[i]!.textureKey));
-  const occupied = new Set<string>();
+  const occupied = new Set<number>();
   for (const e of entries) {
     const f = e.footprint as Footprint;
     for (let dx = 0; dx < f.size; dx++)
       for (let dy = 0; dy < f.size; dy++) occupied.add(vk(f.x + dx, f.y + dy));
   }
-  const caps = new Map<string, ObjectEntry>();
+  const caps = new Map<number, ObjectEntry>();
   for (const e of entries) {
     if (!e.id.startsWith("b:")) continue;
     const f = e.footprint as Footprint;
@@ -519,7 +525,7 @@ export function buildRenderList(
         const c = cornersOf(x, y);
         if (!c || Math.max(...c) - base <= (tile.height / 2) * (k - 1) + 1) continue;
         caps.set(key, {
-          id: `c:${key}`,
+          id: `c:${x},${y}`,
           footprint: { x, y, size: 1 },
           textureKey: textureOf.get(key)!,
         });

@@ -28,6 +28,7 @@ A layer imports only from layers below it. `src/core` must not import React, Nex
 | `pnpm lint`, `pnpm typecheck`, `pnpm format:check` | Before every commit; CI runs all of them plus `pnpm build` |
 | `pnpm validate-assets` | After any change in `assets/` |
 | `pnpm art` | After changing the code-drawn art in `scripts/art/` |
+| `pnpm qa:city --base <ref>` | After any visual change, before screenshots go to review: audit, captures in four orientations, close-ups of findings, before/after diff (`docs/VISUAL_QA.md`) |
 
 ## Conventions
 
@@ -40,6 +41,24 @@ A layer imports only from layers below it. `src/core` must not import React, Nex
 - **Art** follows `docs/ART_DIRECTION.md` exactly: the 2:1 grid, palette colors only, hard alpha, light from the upper left. Run `pnpm validate-assets`, then look at the result in `/dev/city`. For drawing art in code, use the skill in `.claude/skills/isometric-pixel-sprites/`.
 - **Say how AI was used** in the pull request description, and set `"aiAssisted": true` in the manifest of any AI-assisted art.
 - **Visual review.** After every significant visual milestone, run the independent visual review in `docs/VISUAL_QA.md` (screenshots, severities P0–P3, at most three rounds, then escalate to the owner) and record it in `docs/visual-reviews/`. The review conversation's address is personal: keep it in local settings, never in the repository.
+
+## Saving usage: hand repetitive work to cheaper models
+
+Reading many files, long logs and full test output fills the main model's context, and that context is paid for again on every later turn. Hand that kind of work to a cheaper helper in `.claude/agents/`, which reads it in its own context and returns a short answer. This is for Claude Code; this section is also your permission to start these helpers without asking.
+
+| Helper | Model | Use it for |
+|---|---|---|
+| `scout` | Haiku | Finding where something lives; a question across three or more files; a file over ~400 lines; a long diff, log or CI output |
+| `checks` | Haiku | Running `pnpm test`, `lint`, `typecheck`, `format:check`, `validate-assets` or `build` and getting back only what failed |
+| `mechanic` | Sonnet | Mechanical edits with an exact spec: a rename across files, one small edit repeated in many places, fixtures, doc tables, tests copied from an existing pattern |
+
+Keep on the main model, never hand off: generation and layout design, art and palette decisions, renderer and performance work, reading screenshots and visual review (`docs/VISUAL_QA.md`), code review, and the final check of anything a helper wrote.
+
+- Give a helper a complete, self-contained task: it does not see this conversation. Name the files or folder, the question, and the shape of the answer you want.
+- Before using a line number, name or value from `scout` in an edit, read those few lines yourself (`Read` with `offset` and `limit`). Helpers can be wrong.
+- After `mechanic`, read its `git diff` before committing. Run `checks` once at the end, not after every small step.
+- Don't hand off a read of one or two short files: starting a helper costs more than that.
+- If the named helpers are not offered in your session, use the Agent tool with `subagent_type: "Explore"` and `model: "haiku"` for `scout`, `subagent_type: "general-purpose"` and `model: "haiku"` for `checks` (Explore refuses to run commands), or `subagent_type: "general-purpose"` and `model: "sonnet"` for `mechanic`, and paste the rules from the helper's file into the prompt.
 
 <!-- BEGIN:nextjs-agent-rules -->
 

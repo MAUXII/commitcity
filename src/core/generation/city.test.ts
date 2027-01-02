@@ -517,26 +517,49 @@ describe("generateCity", () => {
     }
   });
 
-  // The budget is per tile of the map: 50 ms for the 10 464 tiles (96 × 109)
-  // this fixture covered up to generator version 20. Since version 21 the city
-  // follows its valley and the map is larger, so the budget grows with it while
-  // the cost per tile stays the same as before (docs/visual-reviews/04.1.md).
-  it("generates the 320-repository fixture within 50 ms per 10 464 tiles of map", () => {
+  // The budget is per tile of the map: the 10 464 tiles (96 × 109) this fixture
+  // covered up to generator version 20. Since version 21 the city follows its
+  // valley and the map is larger, so the budget grows with it while the cost
+  // per tile stays the same as before (docs/visual-reviews/04.1.md).
+  //
+  // It is counted in runs of a fixed piece of plain JavaScript (`yardstick`),
+  // timed just before and after each generation, not in milliseconds: a busy
+  // CI machine, with the other test files running at the same time, slowed
+  // generation from about 50 ms to 90–150 ms and failed the old 50 ms budget
+  // with no change to generation at all, while the yardstick slowed down with
+  // it. The median of seven runs, in yardsticks, was 1.6–1.85 on an idle
+  // laptop and 1.85–2.1 with every core busy; the budget, 1.7 per 10 464 tiles
+  // (2.9 here), keeps the 1.7 times headroom the 50 ms budget had on that
+  // laptop, so a real slowdown of generation still fails it.
+  it("generates the 320-repository fixture within 1.7 yardsticks per 10 464 tiles of map", () => {
     const input = FIXTURES.large!;
     let model = generateCity(input, PLACEHOLDER_CATALOG);
-    for (let i = 0; i < 2; i++) model = generateCity(input, PLACEHOLDER_CATALOG);
-    const times: number[] = [];
-    for (let i = 0; i < 5; i++) {
-      const start = performance.now();
-      generateCity(input, PLACEHOLDER_CATALOG);
-      times.push(performance.now() - start);
+    for (let i = 0; i < 2; i++) {
+      model = generateCity(input, PLACEHOLDER_CATALOG);
+      yardstick();
     }
-    times.sort((a, b) => a - b);
+    const ratios: number[] = [];
+    const times: number[] = [];
+    for (let i = 0; i < 7; i++) {
+      let start = performance.now();
+      yardstick();
+      const before = performance.now() - start;
+      start = performance.now();
+      generateCity(input, PLACEHOLDER_CATALOG);
+      const time = performance.now() - start;
+      start = performance.now();
+      yardstick();
+      const after = performance.now() - start;
+      times.push(time);
+      ratios.push(time / ((before + after) / 2));
+    }
+    ratios.sort((a, b) => a - b);
     const { minX, minY, maxX, maxY } = model.bounds;
     const tiles = (maxX - minX + 1) * (maxY - minY + 1);
-    expect(times[2], `runs: ${times.map((t) => t.toFixed(1)).join(", ")} ms`).toBeLessThan(
-      (50 * tiles) / 10_464,
-    );
+    expect(
+      ratios[3],
+      `runs: ${times.map((t) => t.toFixed(1)).join(", ")} ms; in yardsticks: ${ratios.map((r) => r.toFixed(2)).join(", ")}`,
+    ).toBeLessThan((1.7 * tiles) / 10_464);
   });
 
   it("changes only a minority of buildings when a manifest is added", () => {
@@ -602,3 +625,28 @@ describe("generateCity", () => {
     expect(model.ground.length).toBeGreaterThan(0);
   });
 });
+
+/**
+ * A fixed amount of plain JavaScript work of the kinds generation does (a
+ * typed array filled and sorted, a Map keyed by strings, small objects), about
+ * 30 ms on a laptop: a measure of how fast this machine runs right now.
+ */
+function yardstick(): number {
+  let total = 0;
+  // Three rounds, so a single pause of the machine weighs less.
+  for (let round = 0; round < 3; round++) total += yardstickRound(round);
+  return total;
+}
+
+function yardstickRound(seed: number): number {
+  let x = 12345 + seed;
+  const values = new Float64Array(60_000);
+  for (let i = 0; i < values.length; i++) values[i] = x = (x * 48271) % 2147483647;
+  values.sort();
+  const map = new Map<string, { x: number; y: number }>();
+  for (let i = 0; i < 40_000; i++)
+    map.set(`${i % 211},${(i * 7) % 197}`, { x: i, y: values[i % values.length]! });
+  let sum = 0;
+  for (const v of map.values()) sum += v.x;
+  return sum + values[100]!;
+}
