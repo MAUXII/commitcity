@@ -176,6 +176,8 @@ export class AtlasTextures {
    * white. `pattern` (0–3) picks which panes, so a street of one design is not
    * lit alike; higher patterns light more of them. Null when it has no windows.
    */
+  private glass = new Map<string, { texture: Texture; x: number; y: number } | null>();
+
   lights(textureKey: string, pattern: number): Texture | null {
     const frame = this.frame(textureKey);
     const atlas = frame && this.assets.atlases[frame.page ?? 0];
@@ -266,6 +268,54 @@ export class AtlasTextures {
       made.source.scaleMode = "nearest";
     }
     this.lit.set(cacheKey, made);
+    return made;
+  }
+
+  /**
+   * A lamp's glass lit at night (07.1): the warm glass pixels of its drawing
+   * (scripts/art/parks.ts GLASS, shaded), brighter, everything else left out,
+   * so the frame and the cap round the glass stay dark. Null if it has none.
+   */
+  lampGlass(textureKey: string): { texture: Texture; x: number; y: number } | null {
+    const frame = this.frame(textureKey);
+    const atlas = frame && this.assets.atlases[frame.page ?? 0];
+    if (!frame || !atlas) return null;
+    const hit = this.glass.get(frame.key);
+    if (hit !== undefined) return hit;
+    const { x, y, width, height } = frame;
+    const out = new ImageData(width, height);
+    let n = 0;
+    let sx = 0;
+    let sy = 0;
+    for (let row = 0; row < height; row++)
+      for (let col = 0; col < width; col++) {
+        const o = ((y + row) * atlas.width + x + col) * 4;
+        const [r, g, b, a] = [
+          atlas.data[o]!,
+          atlas.data[o + 1]!,
+          atlas.data[o + 2]!,
+          atlas.data[o + 3]!,
+        ];
+        if (a === 0 || r < 140 || r < g || r - b < 20) continue;
+        // Keep the glass's own shading: its lighter side brightest.
+        const k = Math.min(1.1, 0.82 + (r - 140) / 400);
+        out.data.set([255 * k, 236 * k, 170 * k, 255], (row * width + col) * 4);
+        n++;
+        sx += col;
+        sy += row;
+      }
+    let made: { texture: Texture; x: number; y: number } | null = null;
+    if (n) {
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      canvas.getContext("2d")!.putImageData(out, 0, 0);
+      const texture = Texture.from(canvas);
+      texture.source.scaleMode = "nearest";
+      const d = frame.density ?? 1;
+      made = { texture, x: sx / n / d, y: sy / n / d };
+    }
+    this.glass.set(frame.key, made);
     return made;
   }
 

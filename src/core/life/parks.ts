@@ -30,7 +30,7 @@ const TILES_PER_STROLLER = 2;
 const MAX_PER_PARK = 8;
 const MAX_STROLLERS = 160;
 /** How far right of the path's middle a stroller keeps, in tiles, at most (the path is 0.375 wide). */
-const MAX_LANE = 0.07;
+const MAX_LANE = 0.1;
 /** Tiles walked at random before heading back to the start. */
 const WANDER = 24;
 /** Seconds stopped at a view (water, sand, a square), and away in the street, at least and at most. */
@@ -174,20 +174,59 @@ export function planStrolls(
       MAX_PER_PARK,
       Math.max(1, Math.round(group.length / TILES_PER_STROLLER)),
     );
+    const here: Stroll[] = [];
     for (let i = 0; i < count && strolls.length < MAX_STROLLERS; i++) {
       const random = createRandom(`${options.seed}:park:${p}:${i}`);
       const start = group[random.int(0, group.length - 1)]!;
-      strolls.push(
-        stroll(start, random, options.walkerLooks, {
-          paths,
-          onward,
-          ends,
-          gate: (d, s) => roadSet.has(key(d.x + STEP[s]!.x, d.y + STEP[s]!.y)),
-        }),
-      );
+      const walk = stroll(start, random, options.walkerLooks, {
+        paths,
+        onward,
+        ends,
+        gate: (d, s) => roadSet.has(key(d.x + STEP[s]!.x, d.y + STEP[s]!.y)),
+      });
+      spread(walk, here);
+      here.push(walk);
+      strolls.push(walk);
     }
   });
   return strolls;
+}
+
+/** Phases tried for each stroller, and how close two may come without counting as overlapping, in tiles. */
+const PHASE_TRIES = 8;
+const APART = 0.14;
+/** Seconds sampled, every SAMPLE seconds, when spreading strollers apart. */
+const SPAN = 240;
+const SAMPLE = 1;
+
+/**
+ * Picks the stroller's phase among a few spread round its loop as the one that
+ * brings it within APART of the park's earlier strollers least often (07.1
+ * review, P2-03: two people could walk merged into one wide figure).
+ */
+function spread(walk: Stroll, others: readonly Stroll[]) {
+  if (!others.length) return;
+  const trip = walk.clock[walk.clock.length - 1]!;
+  let best = walk.phase;
+  let fewest = Infinity;
+  for (let k = 0; k < PHASE_TRIES; k++) {
+    const phase = (walk.phase + (k * trip) / PHASE_TRIES) % trip;
+    const at = { ...walk, phase };
+    let hits = 0;
+    for (let t = 0; t < SPAN && hits < fewest; t += SAMPLE) {
+      const p = strollAt(at, t);
+      if (p.away) continue;
+      for (const o of others) {
+        const q = strollAt(o, t);
+        if (!q.away && Math.hypot(p.x - q.x, p.y - q.y) < APART) hits++;
+      }
+    }
+    if (hits < fewest) {
+      fewest = hits;
+      best = phase;
+    }
+  }
+  walk.phase = best;
 }
 
 interface Network {
@@ -272,7 +311,7 @@ function stroll(
     if (ends.length) stops.push({ tile: start, end: random.pick(ends) });
   }
 
-  const lane = MAX_LANE * (0.3 + 0.7 * random.next()) * (random.chance(0.5) ? 1 : -1);
+  const lane = MAX_LANE * (0.75 + 0.25 * random.next());
   const legs: Leg[] = [];
   const n = stops.length;
   /** The side from tile a toward tile b, or the end's side. */

@@ -35,6 +35,10 @@ export class CityTextures {
   }
 
   /** A building's lit windows at night (see AtlasTextures.lights), or null. */
+  lampGlass(textureKey: string): { texture: Texture; x: number; y: number } | null {
+    return this.atlas?.lampGlass(textureKey) ?? null;
+  }
+
   lights(textureKey: string, pattern: number): Texture | null {
     return this.atlas?.lights(textureKey, pattern) ?? null;
   }

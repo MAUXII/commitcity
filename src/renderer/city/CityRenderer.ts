@@ -615,22 +615,42 @@ export class CityRenderer {
           !mask.opaque.subarray(foot * mask.width, (foot + 1) * mask.width).some(Boolean)
         )
           foot--;
-        const head = new Graphics()
-          .rect(origin.x + left, origin.y + top, right - left + 1, 2)
-          .fill(0xfff0b0);
-        // A faint halo round the lantern, so the light reads from afar.
-        head
-          .ellipse(origin.x + (left + right + 1) / 2, origin.y + top + 1, 3, 2.5)
-          .fill({ color: 0xffe8a0, alpha: 0.18 });
+        // The lit glass itself, so the frame and cap stay dark round it (07.1
+        // review, P2-02), with a faint halo; a plain head where no glass shows.
+        const glass = textures.lampGlass(item.textureKey);
+        const head = new Container();
+        const halo = new Graphics();
+        const hx = glass ? origin.x + glass.x : origin.x + (left + right + 1) / 2;
+        const hy = glass ? origin.y + glass.y : origin.y + top + 1;
+        halo.ellipse(hx, hy, 2.5, 2).fill({ color: 0xffe8a0, alpha: 0.12 });
+        head.addChild(halo);
+        if (glass) {
+          const lit = new Sprite(glass.texture);
+          lit.scale.copyFrom((sprite as Sprite).scale);
+          lit.position.copyFrom(sprite.position);
+          head.addChild(lit);
+        } else
+          head.addChild(
+            new Graphics()
+              .rect(origin.x + left, origin.y + top, right - left + 1, 2)
+              .fill(0xfff0b0),
+          );
         after.set(sprite, [head, 0.1]);
         // The pool of light on the ground round the lamp's foot: the taller the
         // lamp, the wider it reaches, in many faint rings that add up to a soft
         // fall-off, warm in the middle (07.1: it was four hard rings from the
         // tile's middle, a tile away from a lamp at the path's edge).
-        const look = Math.floor(Number(item.textureKey.split("/")[2]) / 4);
+        const variant = Number(item.textureKey.split("/")[2]);
+        const look = Math.floor(variant / 4);
         const reach = look === 3 ? 1.5 : look === 2 ? 0.32 : look === 1 ? 0.62 : 0.55;
-        const cx = origin.x + (left + right + 1) / 2;
-        const cy = origin.y + foot;
+        // A path lamp stands on the verge against a side of its tile; its pool
+        // leans back toward the walk in the middle (07.1 review, P2-01).
+        const lean = look === 3 ? 0 : 0.12;
+        const side = variant % 4;
+        const sx = side === 0 || side === 3 ? 1 : -1;
+        const sy = side === 0 || side === 1 ? 1 : -1;
+        const cx = origin.x + (left + right + 1) / 2 - (sx * lean * tile.width) / 2;
+        const cy = origin.y + foot - (sy * lean * tile.height) / 2;
         const RINGS = 8;
         for (let k = 0; k < RINGS; k++) {
           const r = reach * (1 - k / RINGS);
