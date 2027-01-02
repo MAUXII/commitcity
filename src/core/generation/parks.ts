@@ -57,6 +57,47 @@ export function isParkBlock(owner: string, blockIndex: number): boolean {
   return true;
 }
 
+/** Blocks of the growth order that may be the town square: those round the main street. */
+const SQUARE_FIRST = 2;
+const SQUARE_LAST = 6;
+
+interface SquareOption {
+  use: string;
+  block: { x: number; y: number };
+  rect: { w: number; h: number };
+}
+
+/**
+ * The town square: one block beside the main street kept for a public square,
+ * so a small town has a heart and not only a street of houses (rolled parks
+ * come later, at about one block in ten). It is the first block of the growth
+ * order that touches a main-street block and is small enough for a paved
+ * square; failing that, the smallest such block, which becomes a formal
+ * garden. It depends only on the owner's grid and terrain, never on the
+ * repositories, so it is the same block at every size and the town grows
+ * round it.
+ */
+export function townSquare(
+  at: (k: number) => SquareOption,
+): { index: number; style: ParkStyle } | undefined {
+  const heart = [at(0).block, at(MAIN_STREET_BLOCK).block];
+  const touches = (p: { x: number; y: number }) =>
+    heart.some((h) => Math.abs(h.x - p.x) + Math.abs(h.y - p.y) === 1);
+  const options: { index: number; area: number; rect: { w: number; h: number } }[] = [];
+  for (let k = SQUARE_FIRST; k <= SQUARE_LAST; k++) {
+    const { use, block, rect } = at(k);
+    if (use !== "build" || Math.min(rect.w, rect.h) < 4 || !touches(block)) continue;
+    options.push({ index: k, area: rect.w * rect.h, rect });
+  }
+  const paved = options.find((o) => styleFits("plaza", o.rect));
+  if (paved) return { index: paved.index, style: "plaza" };
+  const smallest = options.reduce<(typeof options)[number] | undefined>(
+    (best, o) => (!best || o.area < best.area ? o : best),
+    undefined,
+  );
+  return smallest && { index: smallest.index, style: "garden" };
+}
+
 /** Repository id used for decorations of the park in the given block. */
 export const parkId = (blockIndex: number) => `park:${blockIndex}`;
 
