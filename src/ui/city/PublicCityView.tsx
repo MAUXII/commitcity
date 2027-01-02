@@ -82,7 +82,12 @@ export function PublicCityView({ input, initial }: { input: CityInput; initial: 
         <IconButton icon="rotate-right" label="Rotate right (E)" onClick={() => rotate(1)} />
         <IconButton icon="minus" label="Zoom out (-)" onClick={() => setZoom(zoom - 1)} />
         <IconButton icon="plus" label="Zoom in (+)" onClick={() => setZoom(zoom + 1)} />
-        <IconButton icon="share" label="Share this city" onClick={() => setSharing((s) => !s)} />
+        <IconButton
+          icon="share"
+          label="Share this city"
+          expanded={sharing}
+          onClick={() => setSharing((s) => !s)}
+        />
         <SoundToggle />
       </nav>
       <div
@@ -115,10 +120,13 @@ export function PublicCityView({ input, initial }: { input: CityInput; initial: 
 function IconButton({
   icon,
   label,
+  expanded,
   onClick,
 }: {
   icon: string;
   label: string;
+  /** For a button that opens a card: whether the card is open. */
+  expanded?: boolean;
   onClick: () => void;
 }) {
   return (
@@ -127,6 +135,7 @@ function IconButton({
       className="ui-button ui-button--icon"
       onClick={onClick}
       aria-label={label}
+      aria-expanded={expanded}
       title={label}
       data-cuelume-tap
     >
