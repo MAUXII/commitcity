@@ -3,7 +3,7 @@ import medium from "../../../fixtures/medium.json";
 import { PLACEHOLDER_CATALOG } from "@/core/assets";
 import { generateCity } from "@/core/generation/city";
 import { parseCityInput } from "@/core/model";
-import { buildRenderList, depthSlots, TILE_32 } from "@/core/view";
+import { buildRenderList, depthSlots, screenToWorld, surfaceHeight, TILE_32 } from "@/core/view";
 import {
   CAR_LANE,
   CAR_ROADS,
@@ -268,15 +268,23 @@ describe("cars changing speed (06.5)", () => {
 
   it("stops for people only at junctions people walk through, a couple per car", () => {
     const walked = new Set(plan.walkers.flatMap((w) => w.tiles.map((t) => `${t.x},${t.y}`)));
+    let stops = 0;
+    let empty = 0;
     for (const route of plan.cars) {
       const n = route.tiles.length;
       const long = route.waits!.map((w, i) => (w >= 4 ? i : -1)).filter((i) => i >= 0);
       expect(long.length).toBeLessThanOrEqual(2);
       for (const i of long) {
         const c = route.tiles[(i + 1) % n]!;
-        expect(walked.has(`${c.x},${c.y}`)).toBe(true);
+        stops++;
+        if (!walked.has(`${c.x},${c.y}`)) empty++;
       }
     }
+    // 08.0: a walker whose first loop would keep it at a kerb for over a
+    // minute takes another, even if a crossing a car stops at is then left
+    // with no one going over it (here 3 of 23 stops).
+    expect(stops).toBeGreaterThan(20);
+    expect(empty / stops).toBeLessThanOrEqual(0.15);
   });
 });
 
@@ -461,5 +469,42 @@ describe("movement fixes (08.0)", () => {
     // Before 08.0 a car there went before its own road's cap, which hid it.
     expect(depthSlots(footprints)(2, 2).index).toBe(1);
     expect(depthSlots(footprints, cap)(2, 2).index).toBe(2);
+  });
+
+  it("keeps cars on the road surface, rising and falling smoothly on slopes and bridges", async () => {
+    // demo7 has bridges and ramps; heights as the renderer takes them, from
+    // each road tile's corners, where the car is at every 1/60 s.
+    const large = (await import("../../../fixtures/large.json")).default;
+    const { generateOutskirts } = await import("@/core/generation");
+    const m = generateCity({ ...parseCityInput(large), owner: "demo7" }, PLACEHOLDER_CATALOG);
+    const around = generateOutskirts("demo7", m);
+    const roads = [...m.roads, ...around.roads];
+    const list = buildRenderList(m, 0, TILE_32, around);
+    const corners = new Map<string, [number, number, number, number] | null>();
+    for (const r of list.roads) {
+      const v = screenToWorld({ x: r.screenX, y: r.screenY }, TILE_32);
+      corners.set(`${Math.round(v.x)},${Math.round(v.y)}`, r.corners ?? null);
+    }
+    const heightAt = (x: number, y: number) => {
+      const c = corners.get(`${Math.floor(x)},${Math.floor(y)}`);
+      return c ? surfaceHeight(c, x - Math.floor(x), y - Math.floor(y)) : 0;
+    };
+    const p = planLife(roads, { ...options, bounds: m.bounds });
+    const frame = 1 / 60;
+    let climbing = 0;
+    for (const route of p.cars) {
+      let last = poseAt(route, 0, CAR_SPEED, CAR_LANE);
+      let h0 = heightAt(last.x, last.y);
+      for (let t = frame; t < 120; t += frame) {
+        const q = poseAt(route, t, CAR_SPEED, CAR_LANE);
+        const h = heightAt(q.x, q.y);
+        // Steepest road: one 4 px height step over a tile at 0.9 tiles a second.
+        expect(Math.abs(h - h0)).toBeLessThanOrEqual(0.2);
+        if (Math.abs(h - h0) > 1e-3) climbing++;
+        h0 = h;
+        last = q;
+      }
+    }
+    expect(climbing).toBeGreaterThan(0);
   });
 });

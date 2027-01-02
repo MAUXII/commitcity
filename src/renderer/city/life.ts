@@ -28,6 +28,7 @@ import {
   rotatePoint,
   rotateSide,
   screenToWorld,
+  surfaceHeight,
   worldToScreen,
 } from "@/core/view";
 import type { CityTextures } from "./textures";
@@ -442,12 +443,7 @@ export class CityLife {
       const vy = Math.floor(view.y);
       const c = this.corners.get(`${vx},${vy}`);
       let h = 0;
-      if (c) {
-        const fx = view.x - vx;
-        const fy = view.y - vy;
-        h =
-          c[0] * (1 - fx) * (1 - fy) + c[1] * fx * (1 - fy) + c[2] * fx * fy + c[3] * (1 - fx) * fy;
-      }
+      if (c) h = surfaceHeight(c, view.x - vx, view.y - vy);
       const heading = rotateSide(pose.heading, orientation);
       // Cars face one of eight ways in view space: a turn of the view is two eighths.
       const octant = (pose.facing + orientation * 2) % 8;

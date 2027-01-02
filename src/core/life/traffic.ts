@@ -210,8 +210,13 @@ const WALK_SPARE_STOP = 2;
  * Loops tried for a walker that would stand still longer than WALK_CLEAR, in
  * tiles of walker time (about 30 s), keeping the one with the shortest stand (08.0).
  */
-const WALK_TRIES = 6;
+const WALK_TRIES = 8;
 const WALK_CLEAR = 9;
+/**
+ * A walker's longest wait (tiles of walker time, about a minute) past which it takes another loop even
+ * if a crossing the cars stop at is then left with no one going over it.
+ */
+const WALK_STUCK = 18;
 /** Kerb wait a walker's pace leaves room for, on average, in tiles of walker time (08.0). */
 const KERB_GUESS = 1.5;
 /** The slowest a walker walks, as a share of WALKER_SPEED (08.0). */
@@ -430,6 +435,25 @@ export function planLife(roads: readonly RoadTile[], options: PlanOptions): Life
   // whatever the traffic (only its waits at kerbs change), so it is known
   // before the cars are planned, and cars stop only where people cross.
   const demand = new Map<string, number>();
+  /** The crossings of one loop, with how often it goes over each. */
+  const crossingsOf = (tiles: readonly TilePoint[]) => {
+    const out = new Map<string, number>();
+    const n = tiles.length;
+    if (n < 2) return out;
+    tiles.forEach((t, j) => {
+      for (const c of footCrossings(
+        tiles[(j - 1 + n) % n]!,
+        t,
+        tiles[(j + 1) % n]!,
+        roadKeys,
+        WALKER_LANE,
+      ))
+        out.set(c.key, (out.get(c.key) ?? 0) + 1);
+    });
+    return out;
+  };
+  /** Each walker's first loop's crossings, the ones counted in `demand`. */
+  const firstCrossings: Map<string, number>[] = [];
   {
     const net = roadNetwork(sorted, onFoot, false);
     const starts = startsOf(sorted, net, inside);
@@ -437,19 +461,9 @@ export function planLife(roads: readonly RoadTile[], options: PlanOptions): Life
     for (let i = 0; i < count; i++) {
       const random = createRandom(`${options.seed}:life:walker:${i}`);
       const start = starts[Math.floor(random.next() * starts.length)]!;
-      const tiles = loop(start, net, random);
-      const n = tiles.length;
-      if (n < 2) continue;
-      tiles.forEach((t, j) => {
-        for (const c of footCrossings(
-          tiles[(j - 1 + n) % n]!,
-          t,
-          tiles[(j + 1) % n]!,
-          roadKeys,
-          WALKER_LANE,
-        ))
-          demand.set(c.key, (demand.get(c.key) ?? 0) + 1);
-      });
+      const own = crossingsOf(loop(start, net, random));
+      firstCrossings[i] = own;
+      for (const [k, m] of own) demand.set(k, (demand.get(k) ?? 0) + m);
     }
   }
   const plan = (
@@ -612,21 +626,45 @@ export function planLife(roads: readonly RoadTile[], options: PlanOptions): Life
       route.phase = best / 2;
       return { route, fewest, trace: traced };
     };
+    const keepsDemand = (i: number, tiles: readonly TilePoint[]) => {
+      const first = firstCrossings[i];
+      if (!first) return true;
+      const next = crossingsOf(tiles);
+      for (const [k, m] of first) if (demand.get(k)! - m + (next.get(k) ?? 0) <= 0) return false;
+      return true;
+    };
     for (let i = 0; i < count; i++) {
       const look = hash53(`${options.seed}:${salt}-look:${i}`) % looks;
       const odd = routes.length % 2 === 1;
       // A car whose best phase still meets others takes another loop, up to
       // LOOP_TRIES in all, and drives the one meeting them least (06.3).
-      let chosen: ReturnType<typeof attempt> = null;
-      for (let a = 0; a < (walkers ? WALK_TRIES : LOOP_TRIES); a++) {
+      type Chosen = NonNullable<ReturnType<typeof attempt>> & { a: number };
+      let chosen: Chosen | null = null;
+      // Walkers (08.0): the best loop that keeps every crossing the cars stop
+      // at for the first one with someone going over it (`demand`), and the
+      // best of all, taken only if the first would stand over a minute.
+      let any: Chosen | null = null;
+      const tries = walkers ? WALK_TRIES : LOOP_TRIES;
+      for (let a = 0; a < tries; a++) {
         const seed = a
           ? `${options.seed}:life:${salt}:${i}:${a}`
           : `${options.seed}:life:${salt}:${i}`;
-        const got = attempt(createRandom(seed), look, odd, chosen ? chosen.fewest : Infinity);
-        if (got && (!chosen || got.fewest < chosen.fewest)) chosen = got;
+        const bound = Math.min(chosen?.fewest ?? Infinity, any?.fewest ?? Infinity);
+        const got = attempt(createRandom(seed), look, odd, walkers ? Infinity : bound);
+        if (got && (!chosen || got.fewest < chosen.fewest)) {
+          if (!walkers || a === 0 || keepsDemand(i, got.route.tiles)) chosen = { ...got, a };
+          else if (!any || got.fewest < any.fewest) any = { ...got, a };
+        }
         if (chosen && chosen.fewest <= (walkers ? WALK_CLEAR : CLEAR)) break;
       }
+      if (any && (!chosen || (chosen.fewest > WALK_STUCK && any.fewest < chosen.fewest)))
+        chosen = any;
       if (!chosen) continue;
+      if (walkers && chosen.a > 0) {
+        for (const [k, m] of firstCrossings[i] ?? []) demand.set(k, demand.get(k)! - m);
+        for (const [k, m] of crossingsOf(chosen.route.tiles))
+          demand.set(k, (demand.get(k) ?? 0) + m);
+      }
       const { route, trace: traced } = chosen;
       if (traced) {
         const { at, head } = traced;
