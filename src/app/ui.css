@@ -576,6 +576,10 @@
   background-image: url("/generated/ui/icon-rotate-right.png");
 }
 
+.ui-icon--share {
+  background-image: url("/generated/ui/icon-share.png");
+}
+
 /* A parchment note pinned by a nail at the top. */
 .ui-note {
   position: relative;
@@ -684,6 +688,24 @@
   width: min(340px, calc(100% - 16px));
 }
 
+/* The share card hangs under the view controls, clear of the building's card. */
+.city-share {
+  top: calc(18 * var(--px) + 16px);
+  bottom: auto;
+  z-index: 1;
+}
+
+.city-share-link {
+  width: 100%;
+  font-size: 14px;
+}
+
+.city-share-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(2 * var(--px));
+}
+
 .city-card-head {
   display: flex;
   gap: calc(3 * var(--px));
@@ -750,6 +772,13 @@
   .city-card {
     left: 8px;
     width: auto;
+  }
+
+  /* The controls stand in a column here: the share card goes to the bottom, over the building's card. */
+  .city-share {
+    top: auto;
+    bottom: 8px;
+    right: calc(18 * var(--px) + 16px);
   }
 
   .city-hint {

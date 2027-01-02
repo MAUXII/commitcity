@@ -155,6 +155,28 @@ export class PixelStage {
     this.applyCamera();
   }
 
+  /**
+   * The view as it is on screen, without hover or selection outlines, copied
+   * into a 2D canvas at device pixels. Null before the stage has started.
+   */
+  snapshot(): HTMLCanvasElement | null {
+    if (!this.ready) return null;
+    const overlay = this.overlayLayer.visible;
+    this.overlayLayer.visible = false;
+    Culler.shared.cull(this.app.stage, this.app.renderer.screen, false);
+    this.app.render();
+    // Copied in the same task as the render, before the browser may clear the
+    // WebGL drawing buffer.
+    const source = this.app.canvas;
+    const copy = document.createElement("canvas");
+    copy.width = source.width;
+    copy.height = source.height;
+    copy.getContext("2d")?.drawImage(source, 0, 0);
+    this.overlayLayer.visible = overlay;
+    this.dirty = true;
+    return copy;
+  }
+
   setCursor(cursor: string) {
     if (this.app.renderer) this.app.canvas.style.cursor = cursor;
   }

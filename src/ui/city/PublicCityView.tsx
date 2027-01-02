@@ -8,6 +8,7 @@ import { cue } from "@/ui/sound/sound";
 import { SoundToggle } from "@/ui/sound/SoundToggle";
 import { InfoPanel, MonthPanel, monthSummary } from "./InfoPanel";
 import { type ViewParams, viewQuery } from "./params";
+import { SharePanel } from "./SharePanel";
 import { useCity } from "./useCity";
 
 /** The public city of one GitHub account, at `/u/<login>`. */
@@ -24,12 +25,14 @@ export function PublicCityView({ input, initial }: { input: CityInput; initial: 
     hovered,
     selectedMonth,
     hoveredMonth,
+    snapshot,
   } = useCity(input, initial);
 
+  const [sharing, setSharing] = useState(false);
+  const query = viewQuery({ orientation, repo: selected?.name ?? null });
   useEffect(() => {
-    const query = viewQuery({ orientation, repo: selected?.name ?? null });
     window.history.replaceState(null, "", query ? `?${query}` : window.location.pathname);
-  }, [orientation, selected]);
+  }, [query]);
 
   // Picking a building is announced; the selection read from the URL on load is not.
   const shownSelection = useRef(selected?.id ?? null);
@@ -79,6 +82,7 @@ export function PublicCityView({ input, initial }: { input: CityInput; initial: 
         <IconButton icon="rotate-right" label="Rotate right (E)" onClick={() => rotate(1)} />
         <IconButton icon="minus" label="Zoom out (-)" onClick={() => setZoom(zoom - 1)} />
         <IconButton icon="plus" label="Zoom in (+)" onClick={() => setZoom(zoom + 1)} />
+        <IconButton icon="share" label="Share this city" onClick={() => setSharing((s) => !s)} />
         <SoundToggle />
       </nav>
       <div
@@ -93,6 +97,14 @@ export function PublicCityView({ input, initial }: { input: CityInput; initial: 
         <p className="city-empty ui-note ui-parchment">
           {input.owner} has no public repositories yet, so the city is still an empty field.
         </p>
+      )}
+      {sharing && (
+        <SharePanel
+          owner={input.owner}
+          query={query}
+          snapshot={snapshot}
+          onClose={() => setSharing(false)}
+        />
       )}
       {selected && <InfoPanel owner={input.owner} repo={selected} onClose={() => select(null)} />}
       {selectedMonth && <MonthPanel month={selectedMonth} onClose={() => select(null)} />}
