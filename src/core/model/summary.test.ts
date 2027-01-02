@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import typical from "../../../fixtures/typical.json";
 import { type CityInput, type RepoInput, parseCityInput } from "./input";
-import { citySummary, summaryLine } from "./summary";
+import { citySummary, previewLine, summaryLine } from "./summary";
 
 function repo(overrides: Partial<RepoInput>): RepoInput {
   return {
@@ -48,6 +48,17 @@ describe("summaryLine", () => {
     expect(summaryLine({ repos: 1, stars: 1, languages: [] })).toBe("1 repository · 1 star");
     expect(summaryLine({ repos: 12, stars: 1340, languages: ["Go", "C"] })).toBe(
       "12 repositories · 1,340 stars · Go, C",
+    );
+  });
+});
+
+describe("previewLine", () => {
+  it("drops languages from the end until the line is short", () => {
+    const summary = { repos: 300, stars: 12345, languages: ["TypeScript", "JavaScript", "Go"] };
+    expect(summaryLine(summary).length).toBeGreaterThan(36);
+    expect(previewLine(summary)).toBe("300 repositories · 12,345 stars");
+    expect(previewLine({ repos: 3, stars: 0, languages: ["Go", "C"] })).toBe(
+      "3 repositories · 0 stars · Go, C",
     );
   });
 });

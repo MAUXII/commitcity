@@ -615,8 +615,8 @@
   position: absolute;
   top: 8px;
   left: 8px;
-  display: grid;
-  grid-template-columns: auto auto;
+  display: flex;
+  flex-wrap: wrap;
   gap: 0 calc(6 * var(--px));
   align-items: baseline;
   max-width: calc(100% - 16px);
@@ -637,6 +637,7 @@
 .city-bar h1 {
   font-size: 20px;
   font-weight: normal;
+  min-width: 0;
   overflow-wrap: anywhere;
 }
 
@@ -646,7 +647,7 @@
 
 .city-meta,
 .city-hint {
-  grid-column: 1 / -1;
+  flex-basis: 100%;
   color: #ab947a;
 }
 
@@ -688,11 +689,25 @@
   width: min(340px, calc(100% - 16px));
 }
 
+/* On small or short screens the share card takes the building card's place while open. */
+@media (max-width: 559px), (max-height: 520px) {
+  .sharing .city-card:not(.city-share) {
+    display: none;
+  }
+}
+
 /* The share card hangs under the view controls, clear of the building's card. */
 .city-share {
   top: calc(18 * var(--px) + 16px);
   bottom: auto;
   z-index: 1;
+}
+
+.city-share-repo {
+  display: block;
+  font-weight: normal;
+  color: #ae2334;
+  overflow-wrap: anywhere;
 }
 
 .city-share-link {
@@ -774,7 +789,7 @@
     width: auto;
   }
 
-  /* The controls stand in a column here: the share card goes to the bottom, over the building's card. */
+  /* The controls stand in a column here: the share card goes to the bottom. */
   .city-share {
     top: auto;
     bottom: 8px;

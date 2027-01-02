@@ -57,7 +57,7 @@ export function PublicCityView({ input, initial }: { input: CityInput; initial: 
   return (
     <div
       ref={cityRef}
-      className="city ui"
+      className={sharing ? "city ui sharing" : "city ui"}
       onPointerMove={onPointerMove}
       onPointerDown={(e) => grab(e.target instanceof HTMLCanvasElement)}
       onPointerUp={() => grab(false)}
@@ -106,6 +106,7 @@ export function PublicCityView({ input, initial }: { input: CityInput; initial: 
       {sharing && (
         <SharePanel
           owner={input.owner}
+          building={selected?.name ?? null}
           query={query}
           snapshot={snapshot}
           onClose={() => setSharing(false)}

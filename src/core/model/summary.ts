@@ -33,3 +33,20 @@ export function summaryLine({ repos, stars, languages }: CitySummary): string {
   if (languages.length > 0) parts.push(languages.join(", "));
   return parts.join(" · ");
 }
+
+/** Characters that still read at feed size on a link preview's sign. */
+const PREVIEW_CHARACTERS = 36;
+
+/**
+ * The line on a link preview's sign: repositories and stars, then as many top
+ * languages as fit in `PREVIEW_CHARACTERS` (fewer words rather than smaller type).
+ */
+export function previewLine(summary: CitySummary): string {
+  let languages = summary.languages;
+  let line = summaryLine({ ...summary, languages });
+  while (languages.length > 0 && line.length > PREVIEW_CHARACTERS) {
+    languages = languages.slice(0, -1);
+    line = summaryLine({ ...summary, languages });
+  }
+  return line;
+}
