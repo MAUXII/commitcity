@@ -7,6 +7,7 @@ import {
   type Route,
   WALKER_LANE,
   VEHICLE_BODIES,
+  bridgeTiles,
   VEHICLE_SLOTS,
   WALKER_SPEED,
   type Stroll,
@@ -27,6 +28,7 @@ import {
   rotatePoint,
   rotateSide,
   screenToWorld,
+  surfaceHeight,
   worldToScreen,
 } from "@/core/view";
 import type { CityTextures } from "./textures";
@@ -166,6 +168,7 @@ export class CityLife {
         carNose: vehicleNose,
         carHalfWidth: vehicleHalfWidth,
         walkerLooks: WALKER_LOOKS,
+        bridges: bridgeTiles(model.ground, model.roads),
       });
       this.strolls = planStrolls(
         model.decorations,
@@ -186,7 +189,10 @@ export class CityLife {
       const v = screenToWorld({ x: g.screenX, y: g.screenY }, tile);
       this.corners.set(`${Math.round(v.x)},${Math.round(v.y)}`, g.corners ?? null);
     }
-    const slotOf = depthSlots(list.objects.map((o) => o.footprint));
+    const slotOf = depthSlots(
+      list.objects.map((o) => o.footprint),
+      list.objects.map((o) => o.cap !== undefined),
+    );
     this.slotOf = slotOf;
     // One slot container per place in the draw order that a road tile needs,
     // inserted from the back so earlier indices stay valid.
@@ -360,9 +366,18 @@ export class CityLife {
     }
   }
 
-  /** Moves everyone to where they are `t` seconds into the day. */
-  update(t: number, textures: CityTextures) {
+  /**
+   * Moves everyone to where they are `t` seconds into the day, at `zoom`
+   * screen pixels per world pixel.
+   *
+   * Positions stay exact and are snapped to whole screen pixels only here, at
+   * the draw (fix 08.0): snapping them to whole world pixels made a car at 4×
+   * jump four screen pixels at a time, along and then down, so it seemed to
+   * hop. Sprite, shadow and lamps snap to the same point, so they never part.
+   */
+  update(t: number, textures: CityTextures, zoom = 1) {
     const { orientation, tile, bounds } = this;
+    const snap = (v: number) => Math.round(v * zoom) / zoom;
     for (const agent of this.agents) {
       const car = agent.kind === "car";
       let standing = false;
@@ -395,8 +410,17 @@ export class CityLife {
         };
         standing = !p.moving;
         away = p.away;
-      } else
-        pose = poseAt(agent.route, t, car ? CAR_SPEED : WALKER_SPEED, car ? CAR_LANE : WALKER_LANE);
+      } else {
+        const p = poseAt(
+          agent.route,
+          t,
+          car ? CAR_SPEED : WALKER_SPEED,
+          car ? CAR_LANE : WALKER_LANE,
+        );
+        pose = p;
+        // Waiting at a kerb: standing, not walking on the spot (08.0).
+        standing = p.still === true;
+      }
       const { sprite } = agent;
       const out =
         away ||
@@ -419,19 +443,14 @@ export class CityLife {
       const vy = Math.floor(view.y);
       const c = this.corners.get(`${vx},${vy}`);
       let h = 0;
-      if (c) {
-        const fx = view.x - vx;
-        const fy = view.y - vy;
-        h =
-          c[0] * (1 - fx) * (1 - fy) + c[1] * fx * (1 - fy) + c[2] * fx * fy + c[3] * (1 - fx) * fy;
-      }
+      if (c) h = surfaceHeight(c, view.x - vx, view.y - vy);
       const heading = rotateSide(pose.heading, orientation);
       // Cars face one of eight ways in view space: a turn of the view is two eighths.
       const octant = (pose.facing + orientation * 2) % 8;
       const look = agent.look;
       const key = car
         ? `decoration/car/${carVariant(look, octant)}`
-        : `decoration/walker/${(look * 4 + heading) * WALKER_FRAMES + (standing ? STAND_FRAME : Math.floor(t * (agent.stroll ? STROLL_STEP_RATE : STEP_RATE) + look) % WALKER_FRAMES)}`;
+        : `decoration/walker/${(look * 4 + heading) * WALKER_FRAMES + (standing ? STAND_FRAME : Math.floor(t * (agent.stroll ? STROLL_STEP_RATE : STEP_RATE * (agent.route.pace ?? 1)) + look) % WALKER_FRAMES)}`;
       const texture = textures.texture(key);
       if (sprite.texture !== texture) sprite.texture = texture;
       const density = textures.density(key);
@@ -440,9 +459,11 @@ export class CityLife {
       const p = worldToScreen(view, tile);
       // A car is drawn round its tile's centre; a walker's feet are 8 px
       // below the top of its sprite (scripts/art/terrain.ts).
+      const gx = snap(p.x);
+      const gy = snap(p.y - h);
       sprite.position.set(
-        Math.round(p.x) - Math.floor(width / 2),
-        car ? Math.round(p.y - h) + tile.height / 2 - height : Math.round(p.y - h) - WALKER_FEET,
+        gx - Math.floor(width / 2),
+        car ? gy + tile.height / 2 - height : gy - WALKER_FEET,
       );
       // Into the slot of the front-most tile the sprite covers: its own, or the
       // one its nose has reached.
@@ -466,11 +487,11 @@ export class CityLife {
       }
       sprite.zIndex = view.x + view.y;
       if (car) agent.shadow.context = this.shadowContext(octant, look);
-      agent.shadow.position.set(Math.round(p.x), Math.round(p.y - h));
+      agent.shadow.position.set(gx, gy);
       agent.shadow.zIndex = view.x + view.y - 0.005;
       if (agent.beam) {
         agent.beam.context = this.beamContext(octant, look);
-        agent.beam.position.set(Math.round(p.x), Math.round(p.y - h));
+        agent.beam.position.set(gx, gy);
         // Under the car when it drives away from the camera, over the road ahead otherwise.
         const [fx, fy] = OCTANT_STEP[octant]!;
         agent.beam.zIndex = view.x + view.y + (fx + fy >= 0 ? 0.01 : -0.01);
@@ -478,7 +499,7 @@ export class CityLife {
       }
       if (agent.lamps) {
         agent.lamps.context = this.lampContext(octant, look);
-        agent.lamps.position.set(Math.round(p.x), Math.round(p.y - h));
+        agent.lamps.position.set(gx, gy);
         agent.lamps.zIndex = view.x + view.y + 0.02;
         agent.lamps.visible = this.night > 0.05;
       }

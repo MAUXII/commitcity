@@ -47,6 +47,10 @@ async function main() {
   writeFileSync(join(after, "report.md"), auditMd);
 
   console.log(`2. Capture ${shots.length} shots (this branch)`);
+  // `next dev` started here skips the predev step: pack this branch's art, or
+  // the captures show placeholders (or stale art from an earlier pack).
+  if (!arg("--base-url"))
+    execFileSync("npx", ["tsx", "scripts/pack-assets.ts"], { stdio: "inherit" });
   await captureShots(shots, after, arg("--base-url") ?? "http://localhost:3000");
 
   console.log("3. Close-ups of findings");

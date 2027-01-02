@@ -132,10 +132,14 @@ export interface DepthSlot {
  * objects' footprints (view space; undefined for items with none), returns a
  * lookup from a view tile to the place in that order where something standing
  * on the tile is drawn: after every object behind the tile, before every object
- * in front of it. Objects on the tile itself (a bridge's parapet) come after it.
+ * in front of it. Objects on the tile itself (a bridge's parapet) come after it,
+ * except ground drawn again among the objects (`ground`, a raised tile's cap,
+ * RenderItem.cap): that is the surface the thing stands on, so it comes
+ * before (fix 08.0: a car on a raised road disappeared under its own tile).
  */
 export function depthSlots(
   footprints: readonly (Footprint | undefined)[],
+  ground?: readonly boolean[],
 ): (x: number, y: number) => DepthSlot {
   // Objects by the unit columns of screen width they cover (half-tile units).
   const columns = new Map<number, number[]>();
@@ -159,6 +163,8 @@ export function depthSlots(
       for (const i of columns.get(c) ?? []) {
         const f = footprints[i]!;
         if (isBehind(f, t)) behind = Math.max(behind, i);
+        else if (ground?.[i] && f.size === 1 && f.x === x && f.y === y)
+          behind = Math.max(behind, i);
         else if (isBehind(t, f)) front.push(i);
       }
     const slot = { index: behind + 1, conflicts: front.filter((i) => i <= behind).length };

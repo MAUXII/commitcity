@@ -50,8 +50,13 @@ const HOVER_COLOR: Rgb = [255, 255, 255];
 const CHUNK_WIDTH = 512;
 const CHUNK_HEIGHT = 256;
 const SELECTED_COLOR: Rgb = [255, 214, 64];
-/** Moving cars and people are placed again at most this often (ms): about 30 fps. */
+/**
+ * Moving cars and people are placed again at most this often (ms): about 30
+ * fps, where a car moves about one screen pixel a frame. Zoomed in to 3× or
+ * more it moves further each time, so they are placed every frame (08.0).
+ */
 const LIFE_FRAME_MS = 33;
+const LIFE_EVERY_FRAME_ZOOM = 3;
 
 /**
  * Draws a generated city from its render list (ARCHITECTURE.md §7.1) and reports
@@ -97,6 +102,8 @@ export class CityRenderer {
   set onZoomChange(handler: (zoom: number) => void) {
     this.stage.onZoomChange = (zoom) => {
       this.textures?.setZoom(zoom);
+      // Cars and people snap to screen pixels, which a new zoom changes.
+      this.placeLife();
       handler(zoom);
     };
   }
@@ -213,7 +220,8 @@ export class CityRenderer {
   private stepLife(deltaMS: number) {
     if (this.lifeFrozen || !this.lifeEnabled || this.life.count === 0) return;
     this.sinceLife += deltaMS;
-    if (this.sinceLife < LIFE_FRAME_MS) return;
+    const every = this.stage.getZoom() >= LIFE_EVERY_FRAME_ZOOM ? 0 : LIFE_FRAME_MS;
+    if (this.sinceLife < every) return;
     // A long pause (a hidden tab) does not make everyone jump far ahead.
     this.lifeTime += Math.min(this.sinceLife, 250) / 1000;
     this.sinceLife = 0;
@@ -224,7 +232,7 @@ export class CityRenderer {
     if (!this.textures) return;
     if (this.hour === null) this.applySky();
     this.life.setVisible(this.lifeEnabled);
-    if (this.lifeEnabled) this.life.update(this.lifeTime, this.textures);
+    if (this.lifeEnabled) this.life.update(this.lifeTime, this.textures, this.stage.getZoom());
     this.stage.requestRender();
   }
 

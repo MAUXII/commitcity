@@ -28,3 +28,19 @@ export function screenToWorld(point: ScreenPoint, tile: TileSize): TilePoint {
 export function footprintAnchor(footprint: Footprint, tile: TileSize): ScreenPoint {
   return worldToScreen({ x: footprint.x + footprint.size, y: footprint.y + footprint.size }, tile);
 }
+
+/**
+ * Height of a tile's surface at (fx, fy) inside it (0–1 along view x and y),
+ * from the heights of its top, right, bottom and left corners
+ * (RenderItem.corners): where a car or a person on it stands (08.0).
+ */
+export function surfaceHeight(
+  corners: readonly [number, number, number, number],
+  fx: number,
+  fy: number,
+): number {
+  const [top, right, bottom, left] = corners;
+  return (
+    top * (1 - fx) * (1 - fy) + right * fx * (1 - fy) + bottom * fx * fy + left * (1 - fx) * fy
+  );
+}

@@ -7,7 +7,7 @@ import {
   GROUND_VARIANT_COUNT,
   WATER_SHAPE_COUNT,
 } from "../../src/core/assets";
-import { COLORS, CREDITS, Canvas, type Hex, eachDiamondPixel, noise, writeFolder } from "./kit";
+import { CREDITS, Canvas, type Hex, eachDiamondPixel, noise, writeFolder } from "./kit";
 import { type HdPart, hbox, hcyl, hpyramid, hsphere, renderHd } from "./hd";
 import { WALKER_FRAMES, WALKER_LOOKS, walker } from "./walkers";
 
@@ -25,22 +25,6 @@ type GroundArt =
   | "rocks"
   | "pavement"
   | "yard";
-
-/** Paving slabs: joints on the 2:1 grid repeat every half tile, so they line up across tiles. */
-function pavement(variant: number): Canvas {
-  const c = new Canvas(W, H);
-  eachDiamondPixel(W, (x, y) => {
-    const joint = (x + 2 * y) % 16 === 0 || (((x - 2 * y) % 16) + 16) % 16 === 0;
-    c.set(x, y, joint ? COLORS.sidewalkJoint : COLORS.sidewalk);
-  });
-  for (let i = 0; i < 4; i++)
-    c.paint(
-      4 + Math.floor(noise("ground", "pavement", variant, "x", i) * 24),
-      3 + Math.floor(noise("ground", "pavement", variant, "y", i) * 10),
-      COLORS.curb,
-    );
-  return c;
-}
 
 // ---------- high-detail land (density 2, ART_DIRECTION.md §4.4) ----------
 
@@ -85,6 +69,9 @@ const LAND = {
   wetSand: [172, 158, 116],
   dirt: [146, 112, 76],
   yard: [154, 152, 146],
+  // Town paving: the pak128 sidewalks' warm grey (about 170, 171, 165), a shade
+  // darker so sidewalks stay the lightest paving (§10), lighter than lot yards.
+  pavement: [160, 161, 155],
   crops: [
     [
       [112, 84, 52],
@@ -230,6 +217,26 @@ function land(kind: GroundArt, variant: number): Canvas {
           c.paint(bx + dx, by + dy, hex(color));
         }
     }
+  } else if (kind === "pavement") {
+    // Downtown paving between buildings: square slabs about 2 m across, in the
+    // sidewalks' grey so the paving runs on from the kerb. The joints have a
+    // period of 16, which divides the 64 px tile step, so they continue from
+    // tile to tile; slabs differ by a shade and wear a little, nothing more.
+    const base = LAND.pavement;
+    eachDiamondPixel(W2, (x, y) => {
+      const a = (((x + 2 * y) % 16) + 16) % 16;
+      const b = (((x - 2 * y) % 16) + 16) % 16;
+      const joint = a < 1 || b < 1;
+      const v = smooth(seed, x, y, 9) * 0.6 + smooth(seed + "f", x, y, 3) * 0.4;
+      const slab = noise(
+        "pavement-slab",
+        variant,
+        Math.floor((x + 2 * y + 640) / 16),
+        Math.floor((x - 2 * y + 640) / 16),
+      );
+      const k = (joint ? 0.88 : 0.96 + slab * 0.05) + v * 0.04;
+      c.set(x, y, hex(scale(base, k)));
+    });
   } else if (kind === "yard") {
     // Industrial hardstanding (04.5): large concrete slabs whose joints run on
     // from tile to tile (a period of 32 divides the 64 px tile step), worn grey
@@ -1094,8 +1101,7 @@ function meshFence(variant: number): Canvas {
 // Park furniture (fountains, benches, lamps and the rest) is drawn in parks.ts.
 
 const root = "assets";
-// Natural ground is drawn at high detail; paving stays at the roads' density so
-// they meet cleanly.
+// All ground is drawn at high detail, like the pak128 roads it meets.
 for (const kind of [
   "grass",
   "lawn",
@@ -1109,12 +1115,10 @@ for (const kind of [
   "yard",
 ] as const) {
   const files: Record<string, Canvas> = {};
-  const dense = kind !== "pavement";
-  for (let v = 0; v < GROUND_VARIANT_COUNT; v++)
-    files[`variant-${v}.png`] = dense ? land(kind, v) : pavement(v);
+  for (let v = 0; v < GROUND_VARIANT_COUNT; v++) files[`variant-${v}.png`] = land(kind, v);
   writeFolder({
     dir: join(root, "ground", kind),
-    manifest: { id: kind, kind: "ground", ...CREDITS, ...(dense ? { density: D } : {}) },
+    manifest: { id: kind, kind: "ground", ...CREDITS, density: D },
     files,
   });
 }

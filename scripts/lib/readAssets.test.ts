@@ -28,6 +28,17 @@ function sprite(height = 24): Buffer {
   return PNG.sync.write(png);
 }
 
+/** A full 64 × 32 density-2 ground diamond in any colour. */
+function flat2(rgb: [number, number, number] = [160, 161, 155]): Buffer {
+  const png = new PNG({ width: 64, height: 32 });
+  png.data.fill(0);
+  for (let x = 0; x < 64; x++) {
+    const top = Math.ceil((x < 32 ? 31 - x : x - 32) / 2);
+    for (let y = top; y < 32 - top; y++) png.data.set([...rgb, 255], (y * 64 + x) * 4);
+  }
+  return PNG.sync.write(png);
+}
+
 function building(root: string, id: string, manifest: object | string, files: string[]) {
   const dir = join(root, "buildings", id);
   mkdirSync(dir, { recursive: true });
@@ -91,8 +102,10 @@ describe("readAssets", () => {
     const write = (folder: string, id: string, kind: string, files: string[], height: number) => {
       const dir = join(root, folder, id);
       mkdirSync(dir, { recursive: true });
-      writeFileSync(join(dir, "manifest.json"), JSON.stringify(tileManifest(id, kind)));
-      for (const file of files) writeFileSync(join(dir, file), sprite(height));
+      const dense = kind === "ground";
+      const manifest = { ...tileManifest(id, kind), ...(dense ? { density: 2 } : {}) };
+      writeFileSync(join(dir, "manifest.json"), JSON.stringify(manifest));
+      for (const file of files) writeFileSync(join(dir, file), dense ? flat2() : sprite(height));
     };
     const range = (n: number, name: string) =>
       Array.from({ length: n }, (_, i) => `${name}-${i}.png`);
@@ -132,5 +145,57 @@ describe("readAssets", () => {
     expect(ui.map((u) => u.file)).toEqual(["panel.png"]);
     expect(problems).toHaveLength(1);
     expect(problems[0]).toContain("broken.png: semi-transparent pixel");
+  });
+
+  it("reports a ground tile that is not drawn at density 2", () => {
+    const root = assetsDir();
+    const dir = join(root, "ground", "pavement");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "manifest.json"),
+      JSON.stringify({
+        id: "pavement",
+        kind: "ground",
+        authors: ["Test"],
+        license: "CC-BY-SA-4.0",
+        aiAssisted: false,
+      }),
+    );
+    for (let v = 0; v < 4; v++) writeFileSync(join(dir, `variant-${v}.png`), sprite(16));
+    const { tiles, problems } = readAssets(root);
+    expect(tiles).toHaveLength(0);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toMatch(/pavement\/manifest\.json: ground tiles are drawn at density 2/);
+  });
+
+  it("paves downtown in the sidewalks' grey, never the old blue-grey tile with purple dots", () => {
+    // The real assets: downtown pavement must read as the same stone as the
+    // pak128 sidewalks it meets (a shade darker), with no coloured specks.
+    const { tiles } = readAssets("assets");
+    const set = (id: string) => tiles.find((t) => t.manifest.id === id)!;
+    const pixels = (id: string, keep: (r: number, g: number, b: number) => boolean) => {
+      const out: [number, number, number][] = [];
+      for (const { image } of set(id).sprites)
+        for (let i = 0; i < image.data.length; i += 4) {
+          const [r, g, b, a] = [0, 1, 2, 3].map((k) => image.data[i + k]!);
+          if (a === 255 && keep(r!, g!, b!)) out.push([r!, g!, b!]);
+        }
+      return out;
+    };
+    const mean = (ps: [number, number, number][]) =>
+      [0, 1, 2].map((k) => ps.reduce((s, p) => s + p[k]!, 0) / ps.length);
+    expect(set("pavement").manifest.density).toBe(2);
+    const paving = pixels("pavement", () => true);
+    // The sidewalk: the light stone of a straight street (asphalt is far darker).
+    const sidewalk = pixels("street", (r, g, b) => r + g + b > 400);
+    const [pr, pg, pb] = mean(paving);
+    const [sr, sg, sb] = mean(sidewalk);
+    const lightness = (pr! + pg! + pb!) / (sr! + sg! + sb!);
+    expect(lightness).toBeGreaterThan(0.85);
+    expect(lightness).toBeLessThanOrEqual(1);
+    // Neutral stone: no pixel leans towards a hue (the old tile's purple joints
+    // and pale blue-green dots did).
+    for (const [r, g, b] of paving)
+      expect(Math.max(r, g, b) - Math.min(r, g, b)).toBeLessThanOrEqual(12);
   });
 });

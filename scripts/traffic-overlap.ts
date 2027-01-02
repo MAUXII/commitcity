@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type PackedAssets, createCatalog, withPlaceholders } from "../src/core/assets";
 import { generateCity, generateOutskirts } from "../src/core/generation";
-import { planLife, poseAt } from "../src/core/life/traffic";
+import { bridgeTiles, planLife, poseAt } from "../src/core/life/traffic";
 import {
   VEHICLE_BODIES,
   VEHICLE_SLOTS,
@@ -66,6 +66,7 @@ for (const spec of specs.length ? specs : ["typical", "medium", "large", "medium
     carNose: vehicleNose,
     carHalfWidth: vehicleHalfWidth,
     walkerLooks: 20,
+    bridges: bridgeTiles(model.ground, model.roads),
   });
   const ms = performance.now() - started;
   const line = [

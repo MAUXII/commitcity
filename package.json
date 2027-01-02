@@ -34,7 +34,8 @@
     "qa:audit": "tsx scripts/qa/audit.ts",
     "qa:capture": "tsx scripts/qa/capture.ts",
     "qa:compare": "tsx scripts/qa/compare.ts",
-    "qa:city": "tsx scripts/qa/city.ts"
+    "qa:city": "tsx scripts/qa/city.ts",
+    "qa:motion": "tsx scripts/qa/motion.ts"
   },
   "dependencies": {
     "cuelume": "0.2.4",
