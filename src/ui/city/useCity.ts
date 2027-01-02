@@ -56,6 +56,8 @@ export interface City {
   dayMode: DayMode;
   /** Steps to the next of DAY_MODES. */
   nextDayMode: () => void;
+  /** The view as it is on screen, as a picture (null before the city is drawn). */
+  snapshot: () => HTMLCanvasElement | null;
 }
 
 /**
@@ -266,5 +268,6 @@ export function useCity(input: CityInput, start: CityStart): City {
     stats,
     dayMode,
     nextDayMode,
+    snapshot: () => rendererRef.current?.snapshot() ?? null,
   };
 }

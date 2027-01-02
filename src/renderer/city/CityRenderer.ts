@@ -236,6 +236,11 @@ export class CityRenderer {
     return this.stage.spriteCount;
   }
 
+  /** The current view as a picture, without outlines; see `PixelStage.snapshot`. */
+  snapshot(): HTMLCanvasElement | null {
+    return this.stage.snapshot();
+  }
+
   getZoom() {
     return this.stage.getZoom();
   }
