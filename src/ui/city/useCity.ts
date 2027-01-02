@@ -146,6 +146,9 @@ export function useCity(input: CityInput, start: CityStart): City {
         renderer.setLifeTime(20);
       setZoomState(renderer.getZoom());
       rendererRef.current = renderer;
+      // QA tools step city life frame by frame (scripts/qa/motion.ts); dev only.
+      if (process.env.NODE_ENV !== "production")
+        (window as unknown as { __cityRenderer?: CityRenderer }).__cityRenderer = renderer;
       setReady(true);
     });
 

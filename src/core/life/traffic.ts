@@ -62,6 +62,12 @@ export interface Route {
    * corner over two crossings, a dead end is crossed straight over.
    */
   foot?: boolean;
+  /**
+   * Walkers only, when below 1: how fast this one walks, as a share of
+   * WALKER_SPEED (08.0), so its walk fills its trip instead of a long stand.
+   * Its clock counts walker time: a tile takes its length / pace.
+   */
+  pace?: number;
 }
 
 /**
@@ -111,6 +117,8 @@ export interface PlanOptions {
   carNose?: (look: number) => number;
   /** Half a car's width in tiles, by its look (06.7), for `Route.hug`; everyday 0.12 if left out. */
   carHalfWidth?: (look: number) => number;
+  /** Road tiles ("x,y") over water: bridges, where no one walks (08.0). */
+  bridges?: ReadonlySet<string>;
 }
 
 /** Paved road tiles per car, and pavement tiles per walker (TheoTown-like, never a jam). */
@@ -198,6 +206,18 @@ const WALK_MARGIN = 0.4;
 /** Spare time on a walker's trip, for waiting at kerbs: a share of the walk, and per crossing in tiles walked. */
 const WALK_SPARE = 0.3;
 const WALK_SPARE_STOP = 2;
+/**
+ * Loops tried for a walker that would stand still longer than WALK_CLEAR, in
+ * tiles of walker time (about 30 s), keeping the one with the shortest stand (08.0).
+ */
+const WALK_TRIES = 6;
+const WALK_CLEAR = 9;
+/** Kerb wait a walker's pace leaves room for, on average, in tiles of walker time (08.0). */
+const KERB_GUESS = 1.5;
+/** The slowest a walker walks, as a share of WALKER_SPEED (08.0). */
+export const PACE_MIN = 0.72;
+/** The longest a walker waits at a kerb, in tiles of walker time (about 12 s); pauses on the pavement take half. */
+export const MAX_PAUSE = 3.6;
 /**
  * How long a car waits at the line before a crossing for people to cross, in
  * tiles of driving time (06.5: braking and pulling away take SMOOTH of it, so
@@ -393,12 +413,15 @@ export function planLife(roads: readonly RoadTile[], options: PlanOptions): Life
     t.x <= bounds.maxX + OUT_OF_TOWN &&
     t.y >= bounds.minY - OUT_OF_TOWN &&
     t.y <= bounds.maxY + OUT_OF_TOWN;
+  // People keep off bridges (08.0): a deck has no pavement, only its parapets,
+  // so they walked along the parapets and crossed over at its end.
+  const bridges = options.bridges ?? new Set<string>();
+  const onFoot = (r: RoadTile) =>
+    WALK_ROADS.has(r.kind ?? "street") && inside(r) && !bridges.has(key(r.x, r.y));
   // Stable order whatever order the roads came in.
   const sorted = [...roads].sort((a, b) => a.y - b.y || a.x - b.x);
   const roadKeys = new Set(sorted.map((r) => key(r.x, r.y)));
-  const walkable = new Set(
-    sorted.filter((r) => WALK_ROADS.has(r.kind ?? "street") && inside(r)).map((r) => key(r.x, r.y)),
-  );
+  const walkable = new Set(sorted.filter((r) => onFoot(r)).map((r) => key(r.x, r.y)));
   const ways = (set: ReadonlySet<string>, t: TilePoint) =>
     STEP.filter((d) => set.has(key(t.x + d.x, t.y + d.y))).length;
   /** A junction with pavements, where people cross. */
@@ -408,7 +431,7 @@ export function planLife(roads: readonly RoadTile[], options: PlanOptions): Life
   // before the cars are planned, and cars stop only where people cross.
   const demand = new Map<string, number>();
   {
-    const net = roadNetwork(sorted, (r) => WALK_ROADS.has(r.kind ?? "street") && inside(r), false);
+    const net = roadNetwork(sorted, onFoot, false);
     const starts = startsOf(sorted, net, inside);
     const count = agentCount(starts.length, TILES_PER_WALKER, MAX_WALKERS);
     for (let i = 0; i < count; i++) {
@@ -442,7 +465,7 @@ export function planLife(roads: readonly RoadTile[], options: PlanOptions): Life
   ): Route[] => {
     const net = roadNetwork(
       sorted,
-      (r) => kinds.has(r.kind ?? "street") && (walkers ? inside(r) : near(r)),
+      (r) => (walkers ? onFoot(r) : kinds.has(r.kind ?? "street") && near(r)),
       !walkers,
     );
     const starts = startsOf(sorted, net, inside);
@@ -501,8 +524,13 @@ export function planLife(roads: readonly RoadTile[], options: PlanOptions): Life
       const tiles = loop(start, net, random);
       if (tiles.length < 2) return null;
       const phase = random.next() * tiles.length;
-      if (walkers)
-        return { route: footRoute(tiles, phase, look, roadKeys, traffic), fewest: 0, trace: null };
+      if (walkers) {
+        // The longest this walker stands still on its loop (08.0): one that
+        // would wait minutes for a gap in a busy road takes another loop.
+        const route = footRoute(tiles, phase, look, roadKeys, traffic, bound);
+        if (!route) return null;
+        return { route, fewest: Math.max(0, ...(route.waits ?? [0])), trace: null };
+      }
       if (tiles.length > PERIOD)
         return { route: { tiles, phase, look } as Route, fewest: 0, trace: null };
       // Waits at junctions to round the trip up to a divisor of the period.
@@ -590,13 +618,13 @@ export function planLife(roads: readonly RoadTile[], options: PlanOptions): Life
       // A car whose best phase still meets others takes another loop, up to
       // LOOP_TRIES in all, and drives the one meeting them least (06.3).
       let chosen: ReturnType<typeof attempt> = null;
-      for (let a = 0; a < (walkers ? 1 : LOOP_TRIES); a++) {
+      for (let a = 0; a < (walkers ? WALK_TRIES : LOOP_TRIES); a++) {
         const seed = a
           ? `${options.seed}:life:${salt}:${i}:${a}`
           : `${options.seed}:life:${salt}:${i}`;
         const got = attempt(createRandom(seed), look, odd, chosen ? chosen.fewest : Infinity);
         if (got && (!chosen || got.fewest < chosen.fewest)) chosen = got;
-        if (chosen && chosen.fewest <= CLEAR) break;
+        if (chosen && chosen.fewest <= (walkers ? WALK_CLEAR : CLEAR)) break;
       }
       if (!chosen) continue;
       const { route, trace: traced } = chosen;
@@ -627,6 +655,15 @@ export function planLife(roads: readonly RoadTile[], options: PlanOptions): Life
     traffic,
   );
   return { cars, walkers };
+}
+
+/** The road tiles ("x,y") laid over water: bridges (08.0: no one walks on them). */
+export function bridgeTiles(
+  ground: readonly { x: number; y: number; kind: string }[],
+  roads: readonly RoadTile[],
+): Set<string> {
+  const water = new Set(ground.filter((g) => g.kind === "water").map((g) => key(g.x, g.y)));
+  return new Set(roads.map((r) => key(r.x, r.y)).filter((k) => water.has(k)));
 }
 
 /** Road tiles inside the map where an agent can start: in a stable order, once each. */
@@ -718,7 +755,9 @@ function footRoute(
   look: number,
   open: ReadonlySet<string>,
   traffic: Traffic | undefined,
-): Route {
+  /** Give up (null) as soon as the walker would stand still longer than this, in walker time. */
+  bound = Infinity,
+): Route | null {
   const n = tiles.length;
   if (n < 2) return { tiles, phase: start, look, foot: true };
   const lengths = tiles.map((t, i) =>
@@ -755,24 +794,35 @@ function footRoute(
   const reps = WALK_PERIOD / trip;
   const all = traffic && stops ? n * reps : n;
   const span = traffic && stops ? WALK_PERIOD : trip;
-  const spare = span - (total * all) / n;
-  // Waits that keep each crossing clear, after `idle` at every kerb.
-  const schedule = (idle: number) => {
+  const walk = (total * all) / n;
+  const kerbs = (stops * all) / n;
+  // Waits that keep each crossing clear, walking at `pace` (tiles per tile of
+  // walker time) and waiting `idle` at every kerb and `pause` at the pavement
+  // tiles picked by `rests`, all in walker time.
+  const schedule = (
+    pace: number,
+    idle: number,
+    pause = 0,
+    rests?: ReadonlySet<number>,
+    limit = Infinity,
+  ) => {
     const w = new Array<number>(all).fill(0);
+    const spare = span - walk / pace;
     let at = 0;
     let used = 0;
     for (let J = 0; J < all; J++) {
       const i = J % n;
-      const list = crossing[i]!;
+      const list = crossing[i]!.map((c) => ({ key: c.key, from: c.from / pace, to: c.to / pace }));
+      const stop = WALKER_STOP / pace;
       if (list.length) {
-        const kerb = at + WALKER_STOP;
+        const kerb = at + stop;
         /** How long after `go` until each crossing is clear while the walker is on it (0: now). */
         const blocked = (go: number) => {
           let later = 0;
           for (const c of list) {
             const spans = traffic?.moving.get(c.key);
             if (!spans) continue;
-            const from = WALK_RATIO * (go + c.from - WALKER_STOP - phase) - WALK_MARGIN;
+            const from = WALK_RATIO * (go + c.from - stop - phase) - WALK_MARGIN;
             const a = ((from % PERIOD) + PERIOD) % PERIOD;
             const b = a + WALK_RATIO * (c.to - c.from) + 2 * WALK_MARGIN;
             const until = busyUntil(spans, a, b);
@@ -782,30 +832,59 @@ function footRoute(
         };
         let go = kerb + idle;
         // Best of all, in front of a car that has stopped at the line for them.
-        const paired = traffic && crossInFront(traffic, list[0]!, kerb, phase, (spare - used) / 2);
+        const paired =
+          traffic && crossInFront(traffic, list[0]!, kerb, phase, (spare - used) / 2, stop);
         if (paired !== null && paired !== undefined && !blocked(paired)) go = paired;
         else
           for (let guard = 0; guard < 64; guard++) {
             const later = blocked(go);
             if (!later) break;
             go += later;
+            if (go - kerb > limit) return null;
           }
         w[J] = Math.max(0, Math.min(go - kerb, spare - used));
         used += w[J]!;
+      } else if (pause > 0 && rests?.has(J)) {
+        w[J] = Math.max(0, Math.min(pause, spare - used));
+        used += w[J]!;
       }
-      at += w[J]! + lengths[i]!;
+      at += w[J]! + lengths[i]! / pace;
     }
-    return { w, used };
+    return { w, used, spare };
   };
-  let best = schedule(0);
-  if (stops) {
-    // Spread most of the time left over the kerbs as well.
-    const calmer = schedule((0.6 * (spare - best.used)) / ((stops * all) / n));
-    if (calmer.used <= spare) best = calmer;
+  // Nobody stands about for minutes (fix 08.0: the time left over, often a
+  // fifth of the period, was all spent on one tile). First the pace: each
+  // walker walks a little slower, down to PACE_MIN, so that the walk and the
+  // kerb waits it needs fill its trip; then any time still left is spread over
+  // the kerbs and over short pauses along the pavement, each at most MAX_PAUSE.
+  // The pace leaves each kerb about KERB_GUESS of waiting.
+  const pace = Math.min(1, Math.max(PACE_MIN, walk / Math.max(walk, span - kerbs * KERB_GUESS)));
+  const first = schedule(pace, 0, 0, undefined, bound);
+  if (!first) return null;
+  let best = first;
+  const left = best.spare - best.used;
+  if (left > 1e-6) {
+    // What the pace could not take: a little longer at the kerbs, and short
+    // pauses on pavement tiles (no crossing) spread evenly round the loop.
+    const plain: number[] = [];
+    for (let J = 0; J < all; J++) if (!crossing[J % n]!.length) plain.push(J);
+    const pause = MAX_PAUSE / 2;
+    const idle = kerbs ? Math.min(MAX_PAUSE / 2, (0.5 * left) / kerbs) : 0;
+    const count = Math.min(plain.length, Math.ceil((left - idle * kerbs) / pause));
+    const rests = new Set<number>();
+    for (let r = 0; r < count; r++)
+      rests.add(plain[Math.floor(((r + 0.5) * plain.length) / count)]!);
+    const tried = schedule(
+      pace,
+      idle,
+      Math.min(pause, (left - idle * kerbs) / Math.max(1, count)),
+      rests,
+    );
+    if (tried && tried.used <= tried.spare + 1e-9) best = tried;
   }
   const { w } = best;
   // Whatever is left, standing about on the pavement after the last crossing.
-  let rest = spare - best.used;
+  let rest = best.spare - best.used;
   if (rest > 0) {
     let k = all - 1;
     while (k > 0 && crossing[k % n]!.length) k--;
@@ -821,7 +900,9 @@ function footRoute(
     stop: WALKER_STOP,
     foot: true,
   };
-  for (let J = 0; J < all; J++) route.clock!.push(route.clock![J]! + w[J]! + lengths[J % n]!);
+  if (pace < 1) route.pace = pace;
+  for (let J = 0; J < all; J++)
+    route.clock!.push(route.clock![J]! + w[J]! + lengths[J % n]! / pace);
   route.clock![all] = span;
   return route;
 }
@@ -958,10 +1039,11 @@ function crossInFront(
   kerb: number,
   phase: number,
   budget: number,
+  stop = WALKER_STOP,
 ): number | null {
   const stands = traffic.standing.get(c.key);
   if (!stands) return null;
-  const onto = c.from - WALKER_STOP;
+  const onto = c.from - stop;
   const ready = (((WALK_RATIO * (kerb + onto - phase)) % PERIOD) + PERIOD) % PERIOD;
   const across = WALK_RATIO * (c.to - c.from);
   const patience = Math.min(KERB_PATIENCE, WALK_RATIO * budget);
@@ -1134,6 +1216,8 @@ export interface AgentPose {
   dy: number;
   /** The tile it is in, the front-most of the two it straddles. */
   tile: TilePoint;
+  /** Walkers: standing still at a kerb or pausing (08.0), so the renderer shows them standing, not walking on the spot. */
+  still?: boolean;
 }
 
 /**
@@ -1302,6 +1386,7 @@ export function poseAt(route: Route, t: number, speed: number, lane: number): Ag
   const s = (((route.phase + t * speed) % trip) + trip) % trip;
   let i: number;
   let f: number;
+  let still = false;
   if (clock && waits) {
     // The tile entered last, then how far into it after the wait at its edge.
     let lo = 0;
@@ -1316,15 +1401,18 @@ export function poseAt(route: Route, t: number, speed: number, lane: number): Ag
     // tile may be longer or shorter than the tile (footLength).
     const local = s - clock[i]!;
     const w = waits[i]!;
-    const at = route.stop ?? STOP_AT;
-    const length = route.foot
-      ? footLength(
-          sideOf(route.tiles[(i - 1 + n) % n]!, route.tiles[i]!),
-          sideOf(route.tiles[i]!, route.tiles[(i + 1) % n]!),
-          lane,
-        )
-      : 1;
+    const pace = route.pace ?? 1;
+    const at = (route.stop ?? STOP_AT) / pace;
+    const length =
+      (route.foot
+        ? footLength(
+            sideOf(route.tiles[(i - 1 + n) % n]!, route.tiles[i]!),
+            sideOf(route.tiles[i]!, route.tiles[(i + 1) % n]!),
+            lane,
+          )
+        : 1) / pace;
     f = (local < at ? local : local < at + w ? at : local - w) / length;
+    still = route.foot === true && local >= at && local < at + w;
     if (!route.foot) {
       // Cars brake into their stops and pull away smoothly (06.5).
       const p = carProgress(route, s);
@@ -1469,5 +1557,7 @@ export function poseAt(route: Route, t: number, speed: number, lane: number): Ag
   const length = Math.hypot(dx, dy) || 1;
   dx /= length;
   dy /= length;
-  return { x, y, heading, facing: octantOf(dx, dy), dx, dy, tile: at };
+  const pose: AgentPose = { x, y, heading, facing: octantOf(dx, dy), dx, dy, tile: at };
+  if (still) pose.still = true;
+  return pose;
 }

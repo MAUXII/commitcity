@@ -386,3 +386,80 @@ describe("planLife on a divided avenue", () => {
     expect(passes).toBeGreaterThan(0);
   });
 });
+
+describe("movement fixes (08.0)", () => {
+  /** Over a whole period: the longest a walker stands in one place, in seconds. */
+  const longestStand = (route: (typeof plan.walkers)[number]) => {
+    let longest = 0;
+    let still = 0;
+    let last = poseAt(route, 0, WALKER_SPEED, WALKER_LANE);
+    const step = 0.5;
+    const period = (TRAFFIC_PERIOD / CAR_SPEED) * 1.01;
+    for (let t = step; t < period; t += step) {
+      const p = poseAt(route, t, WALKER_SPEED, WALKER_LANE);
+      still = Math.hypot(p.x - last.x, p.y - last.y) < 1e-6 ? still + step : 0;
+      longest = Math.max(longest, still);
+      last = p;
+    }
+    return longest;
+  };
+
+  it("never leaves a walker standing in one place for minutes", () => {
+    // Before 08.0 the time a walker's trip had left over was all spent on one
+    // tile: every walker stood still for 7 to 10 minutes once a period.
+    // Now the longest is a wait at a busy kerb for a gap in the traffic.
+    for (const route of plan.walkers) expect(longestStand(route)).toBeLessThan(120);
+  });
+
+  it("shows a waiting walker standing, not walking on the spot", () => {
+    let standing = 0;
+    for (const route of plan.walkers.slice(0, 10))
+      for (let t = 0; t < 600; t += 0.5) {
+        const a = poseAt(route, t, WALKER_SPEED, WALKER_LANE);
+        const b = poseAt(route, t + 0.25, WALKER_SPEED, WALKER_LANE);
+        const moved = Math.hypot(a.x - b.x, a.y - b.y) > 1e-6;
+        // Still on both sides of the step: flagged as standing.
+        if (!moved && a.still && b.still) standing++;
+        if (moved) expect(a.still && b.still).not.toBe(true);
+      }
+    expect(standing).toBeGreaterThan(0);
+  });
+
+  it("keeps people off bridges, whose decks have no pavement", () => {
+    const bridges = new Set(["3,30", "3,31", "3,32"]);
+    // A street over the water (such a deck sits between two streets).
+    const roads = model.roads.map((r) =>
+      bridges.has(`${r.x},${r.y}`) ? { ...r, kind: undefined } : r,
+    );
+    const p = planLife(roads, { ...options, bridges });
+    for (const r of p.walkers)
+      for (const t of r.tiles) expect(bridges.has(`${t.x},${t.y}`)).toBe(false);
+  });
+
+  it("moves cars a steady amount every frame, with no jumps", () => {
+    const frame = 1 / 60;
+    for (const route of plan.cars.slice(0, 30)) {
+      let last = poseAt(route, 0, CAR_SPEED, CAR_LANE);
+      for (let t = frame; t < 60; t += frame) {
+        const p = poseAt(route, t, CAR_SPEED, CAR_LANE);
+        expect(Math.hypot(p.x - last.x, p.y - last.y)).toBeLessThanOrEqual(CAR_SPEED * frame * 1.6);
+        last = p;
+      }
+    }
+  });
+
+  it("draws someone on a raised road after that road's own tile (its cap)", () => {
+    // A house behind, the raised road tile drawn again among the objects, a
+    // parapet on the same tile and a house in front, in draw order.
+    const footprints = [
+      { x: 1, y: 2, size: 1 },
+      { x: 2, y: 2, size: 1 },
+      { x: 2, y: 2, size: 1 },
+      { x: 3, y: 2, size: 1 },
+    ];
+    const cap = [false, true, false, false];
+    // Before 08.0 a car there went before its own road's cap, which hid it.
+    expect(depthSlots(footprints)(2, 2).index).toBe(1);
+    expect(depthSlots(footprints, cap)(2, 2).index).toBe(2);
+  });
+});
