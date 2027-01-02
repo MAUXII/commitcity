@@ -1,7 +1,7 @@
 // People walking through the streets (city life, 05.0; redrawn in 06.2, slimmed
-// in 06.7). Drawn by hand at double detail (density 2) from small templates,
-// taller than true scale so clothes and a walk read at street zoom, but built
-// like people: a small head, narrow shoulders, long legs.
+// in 06.7, true to life since the 06.7 follow-up). Drawn by hand at double
+// detail (density 2) from small templates, at the city's own scale: a person
+// is as tall beside a bus door or a house door as in life.
 import { Canvas, type Hex } from "./kit";
 
 type Rgb = readonly [number, number, number];
@@ -30,22 +30,22 @@ export const WALKER_FRAMES = 4;
 /** The sprite's row the feet stand on (8 world pixels down; renderer WALKER_FEET). */
 const FEET = 16;
 /** Rows from the top of the head to the soles. */
-const TALL = 14;
+const TALL = 9;
 
 interface Look {
   skin: Hex;
   hair: Hex;
   top: Hex;
-  /** The middle column of the chest, rows 3 to 6 (a shirt under a jacket, a tie). */
+  /** The middle column of the chest, rows 2 to 4 (a shirt under a jacket, a tie). */
   chest?: readonly Hex[];
   legs: Hex;
   shoes: Hex;
-  /** A skirt or a dress over rows 7–10, the legs below in `stockings`. */
+  /** A skirt or a dress over rows 5–6, the legs below in `stockings`. */
   skirt?: Hex;
   stockings?: Hex;
-  /** Shorts: the legs show skin below row 10. */
+  /** Shorts: the legs show skin below row 6. */
   shorts?: boolean;
-  /** A coat from the waist to row 10. */
+  /** A coat from the waist to the knee (rows 5–6). */
   coat?: boolean;
   /** Hair down to the shoulders. */
   long?: boolean;
@@ -187,34 +187,34 @@ const LOOKS: readonly Look[] = [
  * Templates, columns −2…2 (the middle is the sprite's centre), rows from the top
  * of the head. "toward" walks toward the camera, turned to the right (view side
  * 0); "away" walks away from it, turned to the right (side 3). The other two
- * sides are their mirror images. Codes: H hair, S skin, T top, U a shoulder,
- * C chest column, A sleeve (a, k: the far arm and hand), K hand, P legs, p the
- * shadow between the legs, F shoes.
+ * sides are their mirror images. Codes: H hair, S skin, T top, A sleeve (a: the
+ * far arm), K hand (k: the far one), C chest column, P legs, p the shadow
+ * between the legs, F shoes.
  *
- * Proportions (06.7, after SimCity 4's people): a small head, two rows and a
- * neck, about an eighth of the height as in life; a body three pixels wide,
- * arms one pixel either side; legs one pixel each, nearly half the height. The
- * height stays 14 rows (06.2 agreement: do not shrink people).
+ * True to life (06.7 follow-up, the owner: people were giants beside a bus
+ * door): 9 rows, 1.8 m at 5 px per metre upright, the height of an adult in
+ * shoes; three pixels across the shoulders (about 0.6 m), the arms the outer
+ * two of them; the head two rows; the legs three rows, a long stride on the
+ * last.
  */
 const HEAD = {
-  toward: [".HHH.", ".HSS.", "..S.."],
-  // From behind, turned to the right: an ear and the cheek show on that side.
-  away: [".HHH.", ".HHS.", "..S.."],
+  toward: ["..H..", "..S.."],
+  away: ["..H..", "..H.."],
 } as const;
-/** Rows 3–7: shoulders, chest, waist. */
+/** Rows 2–5: shoulders and arms, chest, waist with the hands. */
 const TORSO = {
-  toward: ["UTCTU", ".TCT.", ".TCT.", ".TCT.", ".PPP."],
-  away: ["UTTTU", ".TTT.", ".TTT.", ".TTT.", ".PPP."],
+  toward: [".ACA.", ".ACA.", ".ACA.", ".KPK."],
+  away: [".ATA.", ".ATA.", ".ATA.", ".KPK."],
 } as const;
-/** Rows 8–13 per frame: a stride, and the legs passing each other. */
+/** Rows 6–8 per frame: a stride, and the legs passing each other. */
 const LEGS = {
   toward: [
-    [".PpP.", ".P.P.", ".P.P.", "P...P", "F...P", "....F"],
-    [".PpP.", ".PpP.", ".PpP.", ".PpP.", ".PpP.", ".F.F."],
+    [".PpP.", ".P.P.", "F...F"],
+    ["..P..", "..P..", "..F.."],
   ],
   away: [
-    [".PpP.", ".P.P.", ".P.P.", "P...P", "P...F", "F...."],
-    [".PpP.", ".PpP.", ".PpP.", ".PpP.", ".PpP.", ".F.F."],
+    [".PpP.", ".P.P.", "F...F"],
+    ["..P..", "..P..", "..F.."],
   ],
 } as const;
 
@@ -223,7 +223,7 @@ const COLUMN_LIGHT = [1.1, 1.05, 1, 0.88, 0.78];
 
 /**
  * A person walking: variant (4 × look + side) × 4 + frame, the side the way they
- * walk in view space as for cars (0 +x, 1 +y, 2 −x, 3 −y). Canvas 64 × 40, feet
+ * walk in view space as for cars (0 +x, 1 +y, 2 −x, 3 −y). Canvas 64 × 32, feet
  * on row 16.
  */
 export function walker(variant: number): Canvas {
@@ -241,64 +241,52 @@ export function walker(variant: number): Canvas {
   const put = (r: number, x: number, code: string) => {
     if (r >= 0 && r < TALL && x >= -2 && x <= 2) rows[r]![x + 2] = code;
   };
-  // Arms swing with the step: the forward hand a row lower, the other a row up.
   // The far arm (right of the figure walking toward the camera, left of one
-  // walking away) is half hidden by the body: darker, and a row shorter.
-  const swing = !stride ? 0 : frame === 0 ? 1 : -1;
-  const far = facing === "toward" ? 2 : -2;
-  for (const [x, dir] of [
-    [-2, swing],
-    [2, -swing],
-  ] as const) {
-    const hand = 6 + dir - (x === far ? 1 : 0);
-    // The sleeve hangs from the shoulder, the row under the top of the torso.
-    for (let r = 4; r < hand; r++) put(r, x, x === far ? "a" : "A");
-    put(hand, x, x === far ? "k" : "K");
+  // walking away) is half hidden by the body: darker. On a stride the near
+  // hand swings up a row, forward.
+  const far = facing === "toward" ? 1 : -1;
+  for (let r = 2; r <= 4; r++) put(r, far, "a");
+  put(5, far, "k");
+  if (stride) {
+    put(4, -far, "K");
+    put(5, -far, ".");
   }
-  if (look.coat) for (let r = 7; r <= 10; r++) for (let x = -1; x <= 1; x++) put(r, x, "T");
+  if (look.coat) for (let r = 5; r <= 6; r++) for (let x = -1; x <= 1; x++) put(r, x, "T");
   if (look.skirt) {
-    for (let r = 7; r <= 9; r++) for (let x = -1; x <= 1; x++) put(r, x, "Q");
+    put(5, 0, "Q");
     // The hem flares over whichever leg is out.
-    for (let x = -2; x <= 2; x++) if (rows[10]![x + 2] !== "." || Math.abs(x) <= 1) put(10, x, "Q");
+    for (let x = -1; x <= 1; x++) put(6, x, "Q");
   }
   if (look.long) {
-    if (facing === "away") {
-      for (let x = -1; x <= 1; x++) put(2, x, "H");
-      for (let x = -1; x <= 1; x++) put(3, x, "H");
-    } else {
-      // Behind the head, falling to the shoulder on the far side.
-      put(2, -1, "H");
-      put(3, -1, "H");
-    }
+    if (facing === "away") put(2, 0, "H");
+    else put(1, -1, "H");
   }
   if (look.hat) {
     if (look.shorts) {
       // A cap, its peak forward.
-      for (let x = -1; x <= 1; x++) put(0, x, "X");
-      put(1, facing === "toward" ? 2 : -2, "X");
-    } else for (let x = -2; x <= 2; x++) put(0, x, "X");
+      put(0, 0, "X");
+      put(0, far, "X");
+    } else for (let x = -1; x <= 1; x++) put(0, x, "X");
   }
   if (look.backpack) {
-    if (facing === "away")
-      for (let r = 3; r <= 6; r++) for (let x = -1; x <= 1; x++) put(r, x, "B");
-    else for (const x of [-1, 1]) for (const r of [3, 4]) put(r, x, "B");
+    if (facing === "away") for (let r = 2; r <= 4; r++) put(r, 0, "B");
+    else put(2, -far, "B");
   }
   if (look.bag) {
-    const hand = rows.findIndex((r) => r[4] === "K" || r[4] === "k");
-    put(hand + 1, 2, "G");
-    put(hand + 2, 2, "G");
+    const hand = rows.findIndex((r) => r[2 - far] === "K");
+    put(hand + 1, -2 * far, "G");
   }
   const colour = (code: string, r: number): Hex | null => {
     switch (code) {
       case "H":
-        return r === 0 ? scale(look.hair, 1.18) : look.hair;
+        return r === 0 ? scale(look.hair, 1.12) : look.hair;
       case "S":
       case "K":
         return look.skin;
       case "T":
         return look.top;
       case "C":
-        return look.chest?.[r - 3] ?? look.top;
+        return look.chest?.[r - 2] ?? look.top;
       case "A":
         return scale(look.top, 0.92);
       case "a":
@@ -310,15 +298,15 @@ export function walker(variant: number): Canvas {
       case "P":
       case "p": {
         const leg =
-          (look.skirt && r >= 11) || (look.shorts && r >= 11)
+          (look.skirt && r >= 7) || (look.shorts && r >= 7)
             ? (look.stockings ?? look.skin)
             : look.legs;
-        return code === "p" ? scale(leg, 0.7) : r === 7 ? scale(leg, 0.82) : leg;
+        return code === "p" ? scale(leg, 0.7) : r === 5 ? scale(leg, 0.82) : leg;
       }
       case "F":
         return look.shoes;
       case "Q":
-        return r === 10 ? scale(look.skirt!, 0.88) : look.skirt!;
+        return r === 6 ? scale(look.skirt!, 0.88) : look.skirt!;
       case "X":
         return look.hat!;
       case "B":
@@ -329,7 +317,7 @@ export function walker(variant: number): Canvas {
         return null;
     }
   };
-  const c = new Canvas(64, 40);
+  const c = new Canvas(64, 32);
   const top = FEET - TALL + 1;
   for (let r = 0; r < TALL; r++)
     for (let i = 0; i < 5; i++) {

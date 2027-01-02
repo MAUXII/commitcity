@@ -276,7 +276,7 @@ export class CityLife {
     if (!c) {
       c = new GraphicsContext();
       if (side < 0) {
-        c.ellipse(0, 0, 3, 1).fill({ color: 0x000000, alpha: SHADOW_ALPHA });
+        c.ellipse(0, 0, 2, 0.75).fill({ color: 0x000000, alpha: SHADOW_ALPHA });
       } else {
         const a = carNose(look);
         const b = VEHICLE_BODIES[look]!.halfWidth;

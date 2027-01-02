@@ -40,10 +40,9 @@ export const VEHICLE_BODIES: readonly VehicleBody[] = [
   { kind: "pickup", nose: 0.27, halfWidth: 0.12, lamps: 2 },
   car(0.37),
   car(0.15),
-  // 06.7: a short school bus (about 7 × 2.3 m), a motorbike and rider, a
-  // minivan, a full-size pickup, a kei van, a tipper lorry and a boxy compact.
+  // 06.7: a short school bus (about 7 × 2.3 m), a minivan, a full-size
+  // pickup, a kei van, a tipper lorry and a boxy compact.
   { kind: "bus", nose: 0.42, halfWidth: 0.14, lamps: 2 },
-  { kind: "motorbike", nose: 0.17, halfWidth: 0.06, lamps: 1 },
   { kind: "van", nose: 0.19, halfWidth: 0.09, lamps: 2 },
   { kind: "pickup", nose: 0.31, halfWidth: 0.13, lamps: 2 },
   { kind: "van", nose: 0.2, halfWidth: 0.09, lamps: 2 },
@@ -54,24 +53,22 @@ export const VEHICLE_BODIES: readonly VehicleBody[] = [
 /**
  * How often each drawing drives by: the planner picks one of these slots per
  * car (its `look`), and the slot names the drawing. Everyday cars, vans and
- * pickups come twice, the motorbike three times, the school bus and the
- * lorry once, so a bus is a sight (about 1 car in 45) and never a fleet.
+ * pickups come twice, the school bus and the lorry once, so a bus is a sight
+ * (about 1 car in 42) and never a fleet. (The pak128 motorbike left again in
+ * the 06.7 follow-up: its rider is drawn larger than the city's people.)
  */
 export const VEHICLE_SLOTS: readonly number[] = [
   ...Array.from({ length: 16 }, (_, i) => [i, i]).flat(),
+  17,
+  17,
   18,
   18,
   19,
   19,
-  20,
-  20,
-  22,
-  22,
-  17,
-  17,
-  17,
-  16,
   21,
+  21,
+  16,
+  20,
 ];
 
 /** The drawing of a car planned with look `look` (`planLife` carLooks = VEHICLE_SLOTS.length). */

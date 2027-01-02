@@ -55,7 +55,7 @@ export const DECORATION_VARIANTS: Readonly<Record<string, number>> = {
   // looks (pak128 city cars, 06.2; buses, motorbikes, vans and trucks 06.7),
   // then toward each diagonal for turning corners (06.3), a walker toward each side in twenty looks
   // (ten outfits in two palettes) and four frames of a step.
-  car: 184,
+  car: 176,
   walker: 320,
   // Parks and squares (07.0): a footpath in each of sixteen shapes in two looks,
   // benches facing each side in two looks, playground pieces either way round,

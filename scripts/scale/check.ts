@@ -14,6 +14,7 @@ import {
   TRUE,
 } from "./specs";
 import { PX_PER_METRE_ALONG, PX_PER_METRE_UP, UNITS_PER_METRE } from "./world";
+import { VEHICLE_BODIES } from "../../src/core/life/vehicles";
 
 /** Pixels a measure may be off by, at density 2, for the edge of a drawing. */
 export const SLACK_PX = 1.5;
@@ -22,7 +23,7 @@ export type Finding = {
   /** The asset folder and file, e.g. "bench/variant-0.png". */
   sprite: string;
   what: string;
-  /** "span", "height", "missing spec", "storey", "ceiling". */
+  /** "span", "height", "missing spec", "storey", "ceiling", "height beside" (a ratio, not metres). */
   measure: string;
   /** Measured metres, and the range it must fall in. */
   got: number;
@@ -198,14 +199,71 @@ export function checkOpenings(rows: Row[]): Finding[] {
     }));
 }
 
+/**
+ * The kind of vehicle a car sprite shows side-on, running across the screen
+ * (`VEHICLE_BODIES`; diagonal views 1 and 3 of each look), or undefined.
+ */
+function sideOnKind(sprite: string): string | undefined {
+  const v = Number(/^car\/variant-(\d+)\.png$/.exec(sprite)?.[1]);
+  const axis = VEHICLE_BODIES.length * 4;
+  if (!Number.isFinite(v) || v < axis || (v - axis) % 2 === 0) return undefined;
+  return VEHICLE_BODIES[Math.floor((v - axis) / 4)]?.kind;
+}
+
+/**
+ * People side by side with what they stand beside, as drawn (06.7 follow-up:
+ * each passed its own real size while people drawn 1.4 × life stood as tall
+ * as a school bus). The tallest person's height in sprite pixels against the
+ * height of a vehicle seen side-on (roof to wheels, plus the little of its
+ * width the view shows): at most 0.7 of a school bus's (in life a person is
+ * up to the bus's window line), and 0.6–1 of an everyday car's (above the
+ * roof, not twice it). Front doors are held in `checkOpenings`.
+ */
+export function checkSideBySide(rows: Row[]): Finding[] {
+  const people = rows.filter((r) => r.sprite.startsWith("walker/")).map((r) => r.m.px.h);
+  if (!people.length) return [];
+  const tallest = Math.max(...people);
+  const median = (kind: string) => {
+    const hs = rows
+      .filter((r) => sideOnKind(r.sprite) === kind)
+      .map((r) => r.m.px.h)
+      .sort((a, b) => a - b);
+    return hs.length ? hs[hs.length >> 1]! : undefined;
+  };
+  const checks: [string, number | undefined, number, number][] = [
+    ["person beside a school bus", median("bus"), 0, 0.7],
+    ["person beside a car", median("car"), 0.6, 1],
+  ];
+  return checks
+    .filter(([, h, lo, hi]) => h !== undefined && (tallest < lo * h || tallest > hi * h))
+    .map(([what, h, lo, hi]) => ({
+      sprite: "walker/",
+      what,
+      measure: "height beside",
+      got: tallest / h!,
+      allowed: [lo, hi] as const,
+      factor: tallest / h! / (tallest > hi * h! ? hi : lo),
+    }));
+}
+
 export function checkAll(root = ROOT): { rows: Row[]; findings: Finding[] } {
   const { rows, findings } = checkDecorations(root);
-  return { rows, findings: [...findings, ...checkBuildings(root), ...checkOpenings(rows)] };
+  return {
+    rows,
+    findings: [
+      ...findings,
+      ...checkBuildings(root),
+      ...checkOpenings(rows),
+      ...checkSideBySide(rows),
+    ],
+  };
 }
 
 export function describe(f: Finding): string {
   if (f.measure === "missing spec")
     return `${f.sprite} has no real size: add it to scripts/scale/specs.ts`;
+  if (f.measure === "height beside")
+    return `${f.sprite} (${f.what}): ${f.got.toFixed(2)} of its height, allowed ${f.allowed[0].toFixed(2)}–${f.allowed[1].toFixed(2)}`;
   const times =
     f.factor > 1 ? `${f.factor.toFixed(2)}× too big` : `${(1 / f.factor).toFixed(2)}× too small`;
   return `${f.sprite} (${f.what}): ${f.measure} ${f.got.toFixed(2)} m, allowed ${f.allowed[0].toFixed(2)}–${f.allowed[1].toFixed(2)} m, ${times}`;
