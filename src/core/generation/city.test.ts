@@ -391,7 +391,7 @@ describe("generateCity", () => {
         if (g >= 6 && inner(t.x, t.y)) far.push([t.x, t.y]);
         else if (g <= 1) street.push([t.x, t.y]);
       }
-      // The medium town's square (07.1) widens its map over lake shore and
+      // The medium town's square (07.2) widens its map over lake shore and
       // fields: about 16% of its far land is wooded, against 2% by the streets.
       expect(share(far)).toBeGreaterThan(0.15);
       expect(share(street)).toBeLessThan(0.1);

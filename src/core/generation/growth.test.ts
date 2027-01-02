@@ -492,6 +492,27 @@ describe("town square", () => {
     }
   });
 
+  it("moves no building when the square opens or is laid out (07.2 review, P2-05)", () => {
+    // Every size from a hamlet to past the square's change from common to
+    // square, one repository at a time, for owners whose square changes early.
+    for (const owner of ["demo0", "demo4"]) {
+      let before = city(owner, 6);
+      for (let n = 7; n <= 60; n++) {
+        const after = city(owner, n);
+        const where = new Map(after.buildings.map((b) => [`${b.repoId}:${b.wing}`, b] as const));
+        for (const b of before.buildings) {
+          const later = where.get(`${b.repoId}:${b.wing}`)!;
+          expect([later.origin, later.facing, later.footprint], `${owner} ${n}`).toEqual([
+            b.origin,
+            b.facing,
+            b.footprint,
+          ]);
+        }
+        before = after;
+      }
+    }
+  });
+
   it("gives a small town its square and keeps it as the town grows", () => {
     for (const owner of owners) {
       const id = `park:${squareOf(owner)!.index}`;

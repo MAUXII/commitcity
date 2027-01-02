@@ -577,11 +577,11 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
     // The square stands by the main street, so it opens with the town's size,
     // not once the town has grown past it.
     if (b === squareBlock) {
-      // Until the town has grown round it, it is a village green; once two
+      // Until the town has grown round it, it is a village common; once two
       // built blocks stand beside it, it is laid out as the town's square.
       const grown = beside(b) >= 2;
       if (grown || placements.length >= SQUARE_OPENS)
-        parkBlocks.push({ b, style: grown ? squareStyle : "garden" });
+        parkBlocks.push({ b, style: grown ? squareStyle : "green" });
       continue;
     }
     if (b.index >= last) continue;
@@ -798,6 +798,18 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
   for (const b of buildings)
     for (let dx = 0; dx < b.footprint; dx++)
       for (let dy = 0; dy < b.footprint; dy++) housed.add(key(b.origin.x + dx, b.origin.y + dy));
+  // A park's streets have pavements too, so its paths meet a sidewalk and not
+  // the grass shoulder of a country road (07.2 review, P1-01).
+  const steps4 = [
+    [1, 0],
+    [0, 1],
+    [-1, 0],
+    [0, -1],
+  ] as const;
+  const parkTiles = new Set<number>();
+  for (const p of parks)
+    for (let dx = 0; dx < p.rect.w; dx++)
+      for (let dy = 0; dy < p.rect.h; dy++) parkTiles.add(key(p.rect.x + dx, p.rect.y + dy));
   const roadKinds = new Map<number, RoadKind>();
   for (const r of roads) {
     let kind: RoadKind | undefined;
@@ -809,7 +821,14 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
         if (zone === "core" || zone === "midtown") kind = "street";
         else kind ??= "residential";
       }
-    kind ??= highways.kindAt(r.x, r.y);
+    const out = highways.kindAt(r.x, r.y);
+    if (
+      !kind &&
+      out !== "avenue" &&
+      steps4.some(([dx, dy]) => parkTiles.has(key(r.x + dx, r.y + dy)))
+    )
+      kind = "residential";
+    kind ??= out;
     // A village's road out is a country road; the avenue comes with the town.
     if (kind === "avenue" && repos.length < AVENUE_REPOS) kind = "rural";
     if (kind) roadKinds.set(key(r.x, r.y), kind);

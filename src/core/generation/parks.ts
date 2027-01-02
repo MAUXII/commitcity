@@ -29,8 +29,10 @@ export interface ParkLayout {
  * - playground: swings, a slide and a climbing frame on sand, benches round it
  * - sports: a football pitch or ball courts
  * - woods: a wooded park with a winding path (a green gap the town grew round)
+ * - green: a village common, open lawn with a walk through it, a pavilion or
+ *   fountain and groves of ordinary trees (only a small town's square, 07.2)
  */
-export type ParkStyle = "pond" | "plaza" | "garden" | "playground" | "sports" | "woods";
+export type ParkStyle = "pond" | "plaza" | "garden" | "playground" | "sports" | "woods" | "green";
 /** Built styles in the order of the roll, twice for ponds and squares. */
 const STYLES: readonly ParkStyle[] = [
   "pond",
@@ -127,6 +129,7 @@ export function styleFits(style: ParkStyle, rect: { w: number; h: number }): boo
     case "garden":
       return small >= 4;
     case "woods":
+    case "green":
       return small >= 4;
   }
 }
@@ -465,6 +468,9 @@ export function parkBlock(
     case "woods":
       woods(plan);
       break;
+    case "green":
+      green(plan);
+      break;
   }
   return plan.layout();
 }
@@ -566,6 +572,10 @@ function pond(plan: Plan) {
 function plaza(plan: Plan) {
   const { rect } = plan;
   const { x: x0, y: y0, w, h } = rect;
+  if (Math.max(w, h) >= 2 * Math.min(w, h)) {
+    longPlaza(plan);
+    return;
+  }
   const { cx, cy } = centre(rect);
   for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) plan.setGround(x, y, "plaza");
   const monument = plan.pick("monument", 4);
@@ -618,6 +628,97 @@ function plaza(plan: Plan) {
         else plan.reserve(x, y);
       } else if ((x + y) % 2 === 0) plan.put(x, y, tree, tree === "blossom" ? bloom : undefined);
     }
+}
+
+/**
+ * A square twice as long as it is wide (07.2 review, P2-01): not one row of
+ * café tables and one of trees the whole length, but three places along it.
+ * The monument stands in the middle with benches round it; café tables are
+ * grouped at one end under a pair of trees, flowerbeds and blossom at the
+ * other, and a few trees mark the long sides between them.
+ */
+function longPlaza(plan: Plan) {
+  const { rect } = plan;
+  const { x: x0, y: y0, w, h } = rect;
+  const { cx, cy } = centre(rect);
+  const alongX = w >= h;
+  const len = alongX ? w : h;
+  const wide = alongX ? h : w;
+  // Position along the square (0 at the low end) and across it.
+  const at = (a: number, b: number) =>
+    alongX ? { x: x0 + a, y: y0 + b } : { x: x0 + b, y: y0 + a };
+  for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) plan.setGround(x, y, "plaza");
+  const monument = plan.pick("monument", 4);
+  if (monument === 3) plan.put(cx, cy, "fountain", 2);
+  else plan.put(cx, cy, "statue", monument);
+  const mid = alongX ? cx - x0 : cy - y0;
+  const across = alongX ? cy - y0 : cx - x0;
+  // Benches on either side of the monument along the square, facing it.
+  const bench = plan.pick("bench", 2);
+  for (const d of [-1, 1]) {
+    const t = at(mid + d, across);
+    const side = alongX ? (d < 0 ? 0 : 2) : d < 0 ? 1 : 3;
+    plan.put(t.x, t.y, "bench", bench * 4 + side);
+  }
+  const cafeEnd = plan.pick("cafe-end", 2) === 1;
+  const end = (a: number) => (cafeEnd ? len - 1 - a : a);
+  const bloom = plan.pick("bloom", DECORATION_VARIANT_COUNT);
+  const bed = plan.pick("bed", 3);
+  // The café: tables in pairs with a gap, in the two rows nearest one end,
+  // a tree at each side of the terrace.
+  const cafeRows = Math.min(3, Math.floor((len - 3) / 2));
+  for (let a = 0; a < cafeRows; a++)
+    for (let b = 0; b < wide; b++) {
+      const t = at(end(a), b);
+      const corner = a === 0 && (b === 0 || b === wide - 1);
+      if (corner) plan.put(t.x, t.y, "lamp", 1);
+      else if ((a + b) % 3 !== 2 && b !== 0 && b !== wide - 1) plan.put(t.x, t.y, "patio");
+      else if (a === cafeRows - 1 && (b === 0 || b === wide - 1)) plan.put(t.x, t.y, "tree");
+    }
+  // The garden end: flowerbeds across the middle, blossom on the corners.
+  for (let a = len - cafeRows; a < len; a++)
+    for (let b = 0; b < wide; b++) {
+      const t = at(end(a), b);
+      const last = a === len - 1;
+      if (last && (b === 0 || b === wide - 1)) plan.put(t.x, t.y, "lamp", 1);
+      else if (b === 0 || b === wide - 1) {
+        if (a === len - cafeRows) plan.put(t.x, t.y, "blossom", bloom);
+      } else if ((a + b) % 2 === 0) plan.put(t.x, t.y, "flowerbed", bed);
+    }
+  // Between them, a tree on each long side midway to each end.
+  for (const a of [Math.floor((cafeRows + mid) / 2), Math.ceil((mid + len - cafeRows) / 2)])
+    for (const b of [0, wide - 1]) {
+      const t = at(a, b);
+      if (a !== mid && plan.free(t.x, t.y)) plan.put(t.x, t.y, "tree");
+    }
+}
+
+/**
+ * A village common (07.2 review, P2-03): a small town's square while the town
+ * has not yet grown round it. Open lawn with a walk through it along its
+ * length and one across, a pavilion or fountain where they cross, benches by
+ * it, and ordinary trees in a grove or two rather than a formal planting.
+ */
+function green(plan: Plan) {
+  const { rect } = plan;
+  const { x: x0, y: y0, w, h } = rect;
+  const { cx, cy } = centre(rect);
+  for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) plan.setGround(x, y, "lawn");
+  const look = plan.pick("look", 2);
+  const piece = plan.pick("piece", 3);
+  if (piece === 2) plan.put(cx, cy, "fountain", 1);
+  else plan.put(cx, cy, "pavilion", piece);
+  plan.hub(cx, cy);
+  for (const s of [0, 1, 2, 3]) plan.walkIn(plan.gate(s, look), s, look);
+  // Benches facing the centrepiece on its diagonals' path sides.
+  const bench = plan.pick("bench", 2);
+  for (const t of plan.besidePath())
+    if (Math.abs(t.x - cx) + Math.abs(t.y - cy) === 2 && t.x !== cx && t.y !== cy)
+      plan.put(t.x, t.y, "bench", bench * 4 + t.side);
+  plan.groves(["tree", "tree", "birch", "bush"], 2, Math.min(w, h) >= 6 ? 2.2 : 1.6);
+  // A lamp at each gate, on the street side of the first tile beside it.
+  for (const t of plan.besidePath())
+    if (plan.edge(t.x, t.y) && plan.r(t.x, t.y, 2, "lamp") === 0) plan.put(t.x, t.y, "lamp", 2);
 }
 
 /** A formal garden: a cross of paths, flowerbeds along them, clipped hedges, a centrepiece. */
