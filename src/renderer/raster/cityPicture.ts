@@ -58,8 +58,9 @@ export interface CityPictureOptions {
   width: number;
   height: number;
   /**
-   * Picture pixels per world pixel (the renderer's zoom). "auto": 3 when the
-   * town fits comfortably at 3, otherwise 2 (a big town is cropped around its middle).
+   * Picture pixels per world pixel (the renderer's zoom). "auto": the largest
+   * of 4, 3 and 2 at which the town fits comfortably (a big town is cropped
+   * around its middle), so a small town does not sit in a field of grass.
    */
   scale: number | "auto";
   /** Where the town's centre goes, as fractions of the picture (0–1). */
@@ -125,12 +126,8 @@ export function drawCityPicture(
     x0 = x1 = p.x;
     y0 = y1 = p.y;
   }
-  const S =
-    scale !== "auto"
-      ? scale
-      : (x1 - x0) * 3 <= width * 0.55 && (y1 - y0) * 3 <= height * 0.6
-        ? 3
-        : 2;
+  const fits = (s: number) => (x1 - x0) * s <= width * 0.55 && (y1 - y0) * s <= height * 0.6;
+  const S = scale !== "auto" ? scale : fits(4) ? 4 : fits(3) ? 3 : 2;
   const left = Math.round((x0 + x1) / 2 - (focus.x * width) / S);
   const top = Math.round((y0 + y1) / 2 - (focus.y * height) / S);
   const right = left + width / S;
