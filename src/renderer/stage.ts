@@ -1,4 +1,4 @@
-import { Application, Container, TextureSource } from "pixi.js";
+import { Application, Container, Culler, Rectangle, TextureSource } from "pixi.js";
 
 export const MIN_ZOOM = 1;
 export const MAX_ZOOM = 8;
@@ -22,6 +22,14 @@ export class PixelStage {
   /** Hover and selection outlines, above everything else (ARCHITECTURE.md §7.1). */
   readonly overlayLayer = new Container();
   onZoomChange: (zoom: number) => void = () => {};
+  /** Called on every display frame, before drawing; may call `requestRender`. */
+  onFrame: ((deltaMS: number) => void) | null = null;
+  /**
+   * Called before each frame is drawn, after Pixi's culling, with the part of the
+   * world in view (1× world pixels) and the canvas rectangle (device pixels): for
+   * a layer that culls its many children itself (see `cullableChildren`).
+   */
+  onCull: ((view: Rectangle, screen: Rectangle) => void) | null = null;
   /** A tap or click, in 1× world pixels. */
   onTap: (x: number, y: number) => void = () => {};
   /** The mouse moved over the canvas (1× world pixels), or left it (null). Not for touch. */
@@ -47,6 +55,11 @@ export class PixelStage {
   private pinch: { distance: number; zoom: number } | null = null;
   private wheelDelta = 0;
   private destroyed = false;
+  /** Something changed since the last frame; the city is static otherwise. */
+  private dirty = true;
+  private readonly view = new Rectangle();
+  /** Work to do once the next frame is on screen. */
+  private afterRender: (() => void)[] = [];
 
   /** Resolves to false if the stage was destroyed while starting. */
   async init(parent: HTMLElement): Promise<boolean> {
@@ -86,6 +99,9 @@ export class PixelStage {
     canvas.addEventListener("pointercancel", this.onPointerUp);
     canvas.addEventListener("pointerleave", this.onPointerLeave);
     canvas.addEventListener("wheel", this.onWheel, { passive: false });
+    // Draw only when something changed: a still city costs no GPU time at all,
+    // which matters on phones and laptops (and keeps panning smooth on big cities).
+    this.app.ticker.remove(this.app.render, this.app);
     this.app.ticker.add(this.onTick);
     return true;
   }
@@ -98,12 +114,12 @@ export class PixelStage {
     return this.app.ticker?.FPS ?? 0;
   }
 
+  /** Ground and road tiles drawn into cached chunks (they are not direct children). */
+  tileCount = 0;
+
   get spriteCount(): number {
-    return (
-      this.groundLayer.children.length +
-      this.roadLayer.children.length +
-      this.objectLayer.children.length
-    );
+    const ground = this.tileCount || this.groundLayer.children.length;
+    return ground + this.roadLayer.children.length + this.objectLayer.children.length;
   }
 
   getZoom(): number {
@@ -111,7 +127,23 @@ export class PixelStage {
   }
 
   /** Removes and destroys every sprite (textures are owned by their caches). */
+  /** Asks for a redraw on the next frame (call after changing any layer's sprites). */
+  requestRender() {
+    this.dirty = true;
+  }
+
+  /**
+   * Runs `task` once the next frame has been drawn and the browser has had the
+   * chance to show it, so slow work that can wait does not hold that frame back.
+   */
+  afterNextRender(task: () => void) {
+    this.afterRender.push(task);
+    this.dirty = true;
+  }
+
   clear() {
+    this.dirty = true;
+    this.tileCount = 0;
     for (const layer of [this.groundLayer, this.roadLayer, this.objectLayer, this.overlayLayer]) {
       layer.removeChildren().forEach((c) => c.destroy());
     }
@@ -209,16 +241,48 @@ export class PixelStage {
     }
     this.world.scale.set(this.zoom);
     this.world.position.set(Math.round(this.camX), Math.round(this.camY));
+    this.dirty = true;
   }
 
   private readonly onTick = () => {
+    this.panStep();
+    this.onFrame?.(this.app.ticker.deltaMS);
+    if (!this.dirty) return;
+    this.dirty = false;
+    // Skips what is outside the canvas (objects and ground chunks set `cullable`).
+    // Transforms are measured afresh: Pixi updates cached chunks' transforms only
+    // while it renders, so its own culler would test where the camera was last frame
+    // and, with a frame drawn only on change, leave chunks culled that are in view.
+    const screen = this.app.renderer.screen;
+    Culler.shared.cull(this.app.stage, screen, false);
+    if (this.onCull) {
+      const z = this.zoom;
+      this.view.x = -this.camX / z;
+      this.view.y = -this.camY / z;
+      this.view.width = screen.width / z;
+      this.view.height = screen.height / z;
+      this.onCull(this.view, screen);
+    }
+    this.app.render();
+    if (this.afterRender.length) {
+      const tasks = this.afterRender;
+      this.afterRender = [];
+      // A task of its own, after this frame is presented.
+      setTimeout(() => {
+        if (this.destroyed) return;
+        for (const task of tasks) task();
+      }, 0);
+    }
+  };
+
+  private panStep() {
     if (!this.autoPan) return;
     this.autoPanTime += this.app.ticker.deltaMS / 1000;
     const radius = 200 * this.dpr;
     this.camX = Math.round(this.autoPanBase.x + Math.cos(this.autoPanTime) * radius);
     this.camY = Math.round(this.autoPanBase.y + Math.sin(this.autoPanTime) * radius * 0.5);
     this.applyCamera();
-  };
+  }
 
   /** Client (CSS) coordinates to device pixels on the canvas. */
   private toCanvas(clientX: number, clientY: number) {

@@ -1,0 +1,10 @@
+{
+  "id": "avenue",
+  "kind": "road",
+  "authors": ["Fabio Gonella"],
+  "license": "Artistic-2.0",
+  "aiAssisted": false,
+  "source": "https://github.com/simutrans/pak128",
+  "density": 2,
+  "overlay": true
+}

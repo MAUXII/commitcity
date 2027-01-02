@@ -1,0 +1,14 @@
+{
+  "id": "modern-pkc0840x3-l3",
+  "family": "modern",
+  "footprint": 3,
+  "levels": [3],
+  "views": [0],
+  "symmetric": false,
+  "variants": ["default", "abandoned"],
+  "authors": ["Raven"],
+  "license": "Artistic-2.0",
+  "aiAssisted": false,
+  "source": "https://github.com/simutrans/pak128",
+  "density": 2
+}

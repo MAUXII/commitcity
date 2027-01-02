@@ -1,0 +1,14 @@
+{
+  "id": "industrial-pki0512-l1",
+  "family": "industrial",
+  "footprint": 2,
+  "levels": [1],
+  "views": [0],
+  "symmetric": false,
+  "variants": ["default", "abandoned"],
+  "authors": ["Patrick"],
+  "license": "Artistic-2.0",
+  "aiAssisted": false,
+  "source": "https://github.com/simutrans/pak128",
+  "density": 2
+}

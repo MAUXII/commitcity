@@ -1,0 +1,14 @@
+{
+  "id": "brick-pkblock1r0134r0723r0831r0138-l3",
+  "family": "brick",
+  "footprint": 4,
+  "levels": [3],
+  "views": [0],
+  "symmetric": false,
+  "variants": ["default", "abandoned"],
+  "authors": ["Peter J. Dobrovka", "Raven", "Fabio Gonella", "Patrick"],
+  "license": "Artistic-2.0",
+  "aiAssisted": false,
+  "source": "https://github.com/simutrans/pak128",
+  "density": 2
+}

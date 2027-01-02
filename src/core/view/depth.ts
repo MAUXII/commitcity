@@ -31,15 +31,23 @@ export function isBehind(a: Footprint, b: Footprint): boolean {
  * cover. Uses a topological sort over `isBehind`, with the front-corner depth,
  * then x, then id as the tie-break, so the result is deterministic.
  *
- * O(n²) pairs; this runs only when the city or the orientation changes.
+ * Runs only when the city or the orientation changes; only the pairs that
+ * overlap on screen are compared.
  */
 export function sortByDepth<T extends DepthItem>(items: readonly T[]): T[] {
   const n = items.length;
   const blockers = new Array<number>(n).fill(0);
   const followers: number[][] = items.map(() => []);
 
-  for (let i = 0; i < n; i++) {
-    for (let j = i + 1; j < n; j++) {
+  // Only pairs that overlap on screen can have an order: a sweep over the items
+  // by their left edge finds them without testing every pair.
+  const left = items.map(({ footprint: f }) => f.x - f.y - f.size);
+  const right = items.map(({ footprint: f }) => f.x - f.y + f.size);
+  const byLeft = items.map((_, i) => i).sort((i, j) => left[i]! - left[j]! || i - j);
+  for (let p = 0; p < n; p++) {
+    const i = byLeft[p]!;
+    for (let q = p + 1; q < n && left[byLeft[q]!]! < right[i]!; q++) {
+      const j = byLeft[q]!;
       const a = items[i]!.footprint;
       const b = items[j]!.footprint;
       if (isBehind(a, b)) {
@@ -109,4 +117,52 @@ function smallestRemaining(done: boolean[], compare: (a: number, b: number) => n
     if (!done[i] && (best === -1 || compare(i, best) < 0)) best = i;
   }
   return best;
+}
+
+/** Where something moving on one tile goes among the sorted objects. */
+export interface DepthSlot {
+  /** How many objects are drawn before it. */
+  index: number;
+  /** Objects in front of the tile that come before `index` anyway (should be 0). */
+  conflicts: number;
+}
+
+/**
+ * For things that move among the objects (cars, people): given the sorted
+ * objects' footprints (view space; undefined for items with none), returns a
+ * lookup from a view tile to the place in that order where something standing
+ * on the tile is drawn: after every object behind the tile, before every object
+ * in front of it. Objects on the tile itself (a bridge's parapet) come after it.
+ */
+export function depthSlots(
+  footprints: readonly (Footprint | undefined)[],
+): (x: number, y: number) => DepthSlot {
+  // Objects by the unit columns of screen width they cover (half-tile units).
+  const columns = new Map<number, number[]>();
+  footprints.forEach((f, i) => {
+    if (!f) return;
+    for (let k = f.x - f.y - f.size; k < f.x - f.y + f.size; k++) {
+      let list = columns.get(k);
+      if (!list) columns.set(k, (list = []));
+      list.push(i);
+    }
+  });
+  const cache = new Map<string, DepthSlot>();
+  return (x, y) => {
+    const k = `${x},${y}`;
+    const hit = cache.get(k);
+    if (hit) return hit;
+    const t: Footprint = { x, y, size: 1 };
+    let behind = -1;
+    const front: number[] = [];
+    for (const c of [x - y - 1, x - y])
+      for (const i of columns.get(c) ?? []) {
+        const f = footprints[i]!;
+        if (isBehind(f, t)) behind = Math.max(behind, i);
+        else if (isBehind(t, f)) front.push(i);
+      }
+    const slot = { index: behind + 1, conflicts: front.filter((i) => i <= behind).length };
+    cache.set(k, slot);
+    return slot;
+  };
 }

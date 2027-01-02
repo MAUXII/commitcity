@@ -1,0 +1,9 @@
+{
+  "id": "blossom",
+  "kind": "vegetation",
+  "authors": ["OpenGFX contributors"],
+  "license": "GPL-2.0-only",
+  "aiAssisted": false,
+  "source": "https://github.com/OpenTTD/OpenGFX",
+  "density": 2
+}

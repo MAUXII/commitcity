@@ -1,0 +1,8 @@
+{
+  "id": "hedge",
+  "kind": "vegetation",
+  "authors": ["CommitCity contributors"],
+  "license": "CC-BY-SA-4.0",
+  "aiAssisted": true,
+  "density": 2
+}

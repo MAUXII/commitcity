@@ -1,0 +1,14 @@
+{
+  "id": "brick-pkc0126-l2",
+  "family": "brick",
+  "footprint": 2,
+  "levels": [2],
+  "views": [0],
+  "symmetric": false,
+  "variants": ["default", "abandoned"],
+  "authors": ["MHz"],
+  "license": "Artistic-2.0",
+  "aiAssisted": false,
+  "source": "https://github.com/simutrans/pak128",
+  "density": 2
+}

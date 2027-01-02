@@ -1,0 +1,9 @@
+{
+  "id": "driveway",
+  "kind": "vegetation",
+  "authors": ["CommitCity contributors", "MHz", "Patrick", "Propermike", "Raven", "S. Kroytor"],
+  "license": "Artistic-2.0",
+  "aiAssisted": true,
+  "source": "https://github.com/simutrans/pak128",
+  "density": 2
+}
