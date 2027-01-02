@@ -3,7 +3,7 @@
 // the PNGs in assets/ and nothing else.
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { DOOR_TOP, OPENINGS } from "../art/openings";
+import { OPENINGS } from "../art/openings";
 import { type Measure, measure, measureDiagonal, readSprite } from "./measure";
 import {
   BUILDING_CEILINGS,
@@ -175,27 +175,32 @@ export function checkBuildings(root = ROOT): Finding[] {
 /**
  * Doors on the high-detail buildings (scripts/art/openings.ts): a front or
  * shop door taller than the tallest person the city draws, with 10 cm to
- * spare; a garage door above a car's roof; a canopy clear of the door frame.
+ * spare, and no taller than real doors; a garage door above a car's roof; a
+ * canopy clear of the door frame.
  */
-export function checkOpenings(rows: Row[]): Finding[] {
+export function checkOpenings(rows: Row[], o: typeof OPENINGS = OPENINGS): Finding[] {
   const people = rows.filter((r) => r.sprite.startsWith("walker/")).map((r) => r.m.height);
   const tallest = Math.max(0, ...people);
   const up = UNITS_PER_METRE.up;
-  const checks: [string, number, number][] = [
-    ["front door", OPENINGS.door.height / up, tallest + 0.1],
-    ["shop door", OPENINGS.shopDoor.height / up, tallest + 0.1],
-    ["garage door", OPENINGS.garage.height / up, 2],
-    ["entrance canopy", OPENINGS.canopy.clearance / up, DOOR_TOP / up],
+  // Lowest and highest, in metres: doors clear the people by 10 cm, and a
+  // house door is no more than a real one (2.3 m) beside them (06.7 follow-up:
+  // 2.65 m doors were raised for people drawn 1.4 × life).
+  const checks: [string, number, number, number][] = [
+    ["front door", o.door.height / up, tallest + 0.1, 2.3],
+    ["shop door", o.shopDoor.height / up, tallest + 0.1, 2.8],
+    ["garage door", o.garage.height / up, 2, 2.5],
+    ["entrance canopy", o.canopy.clearance / up, (o.door.height + o.door.frame) / up, 3],
+    ["awning", o.awning.clearance / up, 2.1, 2.8],
   ];
   return checks
-    .filter(([, got, min]) => got < min)
-    .map(([what, got, min]) => ({
+    .filter(([, got, min, max]) => got < min || got > max)
+    .map(([what, got, min, max]) => ({
       sprite: "scripts/art/openings.ts",
       what,
       measure: "height",
       got,
-      allowed: [min, Infinity] as const,
-      factor: got / min,
+      allowed: [min, max] as const,
+      factor: got < min ? got / min : got / max,
     }));
 }
 

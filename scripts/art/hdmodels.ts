@@ -814,7 +814,7 @@ const bungalow: Model = {
     const roof = pick(`${seed}r`, [ROOFS.brown, ROOFS.anthracite, ROOFS.terracotta]);
     const h = STOREY - 0.5 + (level - 1) * 1.5;
     const main = { u0: 2.5, v0: 2.5, u1: 13.5, v1: 8.5, z0: 0, z1: h };
-    const wing = { u0: 8, v0: 8.5, u1: 13.5, v1: 13.5, z0: 0, z1: h };
+    const wing = { u0: 8, v0: 8.5, u1: 13.5, v1: 13.5, z0: 0, z1: h - 1 };
     const win = { width: 2.6, height: 2.8, sill: 1.8, period: 4.2 };
     return [
       lawnLot(seed),
@@ -835,20 +835,20 @@ const bungalow: Model = {
         paint: roofPaint(roof, seed),
       },
       {
-        solid: hbox(wing.u0, wing.v0, 0, wing.u1, wing.v1, h),
+        solid: hbox(wing.u0, wing.v0, 0, wing.u1, wing.v1, h - 1),
         paint: facade({
           wall,
           seed: seed + "g",
           bounds: wing,
           storeys: 1,
-          storey: h,
+          storey: h - 1,
           windows: win,
           ground: variant === "c" ? "door" : "garage",
           door: { side: "left", at: 0.5 },
         }),
       },
       {
-        solid: hgable(wing.u0 - 0.5, wing.v0, wing.u1 + 0.5, wing.v1 + 0.6, h, 2.6, "v"),
+        solid: hgable(wing.u0 - 0.5, wing.v0, wing.u1 + 0.5, wing.v1 + 0.6, h - 1, 2.6, "v"),
         paint: roofPaint(roof, seed),
       },
       {
@@ -1952,7 +1952,7 @@ const capeCottage: Model = {
       WALLS.sage,
     ]);
     const roof = pick(`${seed}r`, [ROOFS.slate, ROOFS.anthracite, ROOFS.brown, ROOFS.green]);
-    const h = 7.2; // a 2.9 m wall: the door (2.65 m) and its frame fit under the eaves
+    const h = 6; // a 2.4 m wall: the door (2.05 m) and its frame fit under the eaves
     const b = { u0: 2.5, v0: 4, u1: 13.5, v1: 11, z0: 0, z1: h };
     const rise = level === 2 ? 6.8 : 5.6;
     const shutters = pick(`${seed}s`, [rgb("2f4a3a"), rgb("3a3f5a"), rgb("6a2e2a"), rgb("2f2f33")]);
@@ -2108,7 +2108,7 @@ const gambrelHouse: Model = {
       WALLS.stone,
     ]);
     const roof = pick(`${seed}r`, [ROOFS.slate, ROOFS.brown, ROOFS.green, ROOFS.anthracite]);
-    const h = level === 2 ? STOREY + 0.5 : STOREY - 0.3;
+    const h = level === 2 ? STOREY + 0.5 : STOREY - 1;
     const b = { u0: 2.5, v0: 3.5, u1: 13.5, v1: 11.5, z0: 0, z1: h };
     const [lower, upper] = hgambrel(
       b.u0 - 0.4,
@@ -2465,7 +2465,7 @@ const stoneCottage: Model = {
   parts: ({ level, seed, variant }) => {
     const wall = variant === "b" ? WALLS.white : variant === "c" ? WALLS.yellowBrick : WALLS.stone;
     const roof = pick(`${seed}r`, [ROOFS.slate, ROOFS.brown, ROOFS.terracotta]);
-    const h = level === 2 ? STOREY : 7.2;
+    const h = level === 2 ? STOREY : 6;
     const b = { u0: 2, v0: 4.5, u1: 12, v1: 10.5, z0: 0, z1: h };
     const shutters = pick(`${seed}s`, [rgb("3f5a3a"), rgb("5a3a2a"), rgb("6a2e2a")]);
     const parts: HdPart[] = [
@@ -2860,7 +2860,7 @@ const ranchHouse: Model = {
       WALLS.grey,
     ]);
     const roof = pick(`${seed}r`, [ROOFS.brown, ROOFS.anthracite, ROOFS.slate]);
-    const h = STOREY - 0.3 + (level - 1) * 1.2;
+    const h = STOREY - 1.4 + (level - 1) * 1.2;
     const b = { u0: 0.5, v0: 3, u1: 11, v1: 10, z0: 0, z1: h };
     const g = { u0: 11, v0: 4, u1: 15.5, v1: 12.5, z0: 0, z1: h - 0.6 };
     const parts: HdPart[] = [

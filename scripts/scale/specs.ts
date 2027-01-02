@@ -15,13 +15,13 @@
 // - Sizes include what the sprite draws on the ground with the thing (a
 //   sandpit's frame, a lorry's loading bay), but never its shadow.
 //
-// How far from life: `band` multiplies the range. People are true to life in
-// height (9 sprite px, 1.8 m; the owner, 06.7 follow-up: the earlier 1.4 ×
-// people stood as tall as a bus door), a stride a little wide; furniture
-// people use may be drawn up to 1.3 times life, doors are held taller than the
-// people (scripts/art/openings.ts), people are checked side by side with a bus
-// and a car (check.ts), and nothing else is exaggerated. Cars are pak128 cars
-// at true size and set the scale (scripts/scale/world.ts).
+// How far from life: `band` multiplies the range. Everything is true to life
+// (06.7 follow-up, the owner: people drawn 1.4 × life stood as tall as a bus
+// door). People are 9 sprite px, 1.8 m, a stride a little wide; furniture is
+// held within 1.2 × for pixel rounding; doors are taller than the people and
+// no taller than real doors (scripts/art/openings.ts); people are checked side
+// by side with a bus and a car (check.ts). Cars are pak128 cars at true size
+// and set the scale (scripts/scale/world.ts).
 
 import { type VehicleBody, VEHICLE_BODIES } from "../../src/core/life/vehicles";
 
@@ -50,8 +50,8 @@ export type Spec = {
 
 /** Things drawn true to life (vehicles, trees, buildings, ground). */
 export const TRUE: Band = { span: [0.9, 1.15], height: [0.9, 1.15] };
-/** Furniture, lamps, play equipment: may be a little larger so people fit. */
-export const FURNITURE: Band = { span: [0.8, 1.3], height: [0.8, 1.3] };
+/** Furniture, lamps, play equipment: true to life within pixel rounding (1.3 × until the 06.7 follow-up). */
+export const FURNITURE: Band = { span: [0.7, 1.2], height: [0.7, 1.2] };
 /** People: true to life in height; a stride may reach a little wider (06.7 follow-up). */
 export const PEOPLE: Band = { span: [0.5, 1.6], height: [0.9, 1.15] };
 

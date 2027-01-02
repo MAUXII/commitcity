@@ -10,6 +10,7 @@ import { checkAll, checkDecorations, checkOpenings, checkSideBySide, describe } 
 import { isShadow, measure } from "./measure";
 import { DECORATION_VARIANTS } from "@/core/assets/tiles";
 import { DECORATION_SPECS } from "./specs";
+import { OPENINGS } from "../art/openings";
 
 const ASSETS = join(import.meta.dirname, "..", "..", "assets");
 
@@ -73,6 +74,10 @@ group("proportion", () => {
       r.sprite.startsWith("walker/") ? { ...r, m: { ...r.m, height: 2.6 } } : r,
     );
     expect(checkOpenings(giants).map((f) => f.what)).toContain("front door");
+    // And no taller than real doors: the 2.65 m doors raised for the 1.4 ×
+    // people (06.7 follow-up) fail.
+    const raised = { ...OPENINGS, door: { ...OPENINGS.door, height: 2.65 * 2.5 } };
+    expect(checkOpenings(rows, raised).map((f) => f.what)).toContain("front door");
   });
 
   it("holds people to scale beside a school bus and a car (06.7 follow-up)", () => {
