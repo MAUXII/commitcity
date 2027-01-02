@@ -44,15 +44,21 @@ describe("parkBlock", () => {
 
         it(`${style} ${w}×${h} (${owner}) stays in its block and never stacks two things`, () => {
           const seen = new Set<string>();
-          // A lamp on a path's verge shares the path's tile (07.1), nothing else does.
+          // Two stacks are allowed: a centrepiece on its landing of path (07.2)
+          // and a lamp on a path's verge (07.1).
+          const centre = new Set(
+            layout.decorations
+              .filter((d) => d.kind === "fountain" || d.kind === "pavilion")
+              .map((d) => `${d.x},${d.y}`),
+          );
           const paths = new Set(
             layout.decorations.filter((d) => d.kind === "footpath").map((d) => `${d.x},${d.y}`),
           );
-          const onVerge = (d: Decoration) => d.kind === "lamp" && paths.has(`${d.x},${d.y}`);
-          for (const t of [
-            ...layout.decorations.filter((d) => !onVerge(d)).flatMap(tiles),
-            ...layout.water,
-          ]) {
+          const stacked = (d: Decoration) =>
+            (d.kind === "footpath" && centre.has(`${d.x},${d.y}`)) ||
+            (d.kind === "lamp" && paths.has(`${d.x},${d.y}`));
+          const laid = layout.decorations.filter((d) => !stacked(d));
+          for (const t of [...laid.flatMap(tiles), ...layout.water]) {
             expect(inside(t)).toBe(true);
             const k = `${t.x},${t.y}`;
             expect(seen.has(k)).toBe(false);

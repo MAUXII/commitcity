@@ -34,6 +34,13 @@ export function findCollisions(model: CityModel): Collision[] {
   const collisions: Collision[] = [];
   for (const [key, occupants] of owners) {
     if (occupants.length < 2) continue;
+    // A fountain or pavilion stands on the landing of path under it (07.2).
+    if (
+      occupants.length === 2 &&
+      occupants.some((o) => o.startsWith("footpath of ")) &&
+      occupants.some((o) => o.startsWith("fountain of ") || o.startsWith("pavilion of "))
+    )
+      continue;
     const [x, y] = key.split(",").map(Number) as [number, number];
     collisions.push({ x, y, occupants });
   }

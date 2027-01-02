@@ -115,8 +115,14 @@ export function planStrolls(
   /** Tiles of open paving where people walk freely: a town square's stone (07.1). */
   squares: readonly { x: number; y: number }[] = [],
 ): Stroll[] {
+  // A path under a centrepiece (a fountain or pavilion on its landing, 07.2)
+  // is not walked: the paths into it end there, and people stop to look.
+  const standing = new Set(
+    decorations.filter((d) => d.links === undefined && d.kind !== "lamp").map((d) => key(d.x, d.y)),
+  );
   const paths = new Map<string, Decoration>();
-  for (const d of decorations) if (d.links !== undefined) paths.set(key(d.x, d.y), d);
+  for (const d of decorations)
+    if (d.links !== undefined && !standing.has(key(d.x, d.y))) paths.set(key(d.x, d.y), d);
   const roadSet = new Set(roads.map((r) => key(r.x, r.y)));
   // A square's free paving walks like a path that joins every free neighbour;
   // some of its tiles by the street open onto it.
