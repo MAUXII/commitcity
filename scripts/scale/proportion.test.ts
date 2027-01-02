@@ -6,10 +6,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PNG } from "pngjs";
 import { describe as group, expect, it } from "vitest";
-import { checkAll, checkDecorations, checkOpenings, describe } from "./check";
+import { checkAll, checkDecorations, checkOpenings, checkSideBySide, describe } from "./check";
 import { isShadow, measure } from "./measure";
 import { DECORATION_VARIANTS } from "@/core/assets/tiles";
 import { DECORATION_SPECS } from "./specs";
+import { OPENINGS } from "../art/openings";
 
 const ASSETS = join(import.meta.dirname, "..", "..", "assets");
 
@@ -73,6 +74,23 @@ group("proportion", () => {
       r.sprite.startsWith("walker/") ? { ...r, m: { ...r.m, height: 2.6 } } : r,
     );
     expect(checkOpenings(giants).map((f) => f.what)).toContain("front door");
+    // And no taller than real doors: the 2.65 m doors raised for the 1.4 ×
+    // people (06.7 follow-up) fail.
+    const raised = { ...OPENINGS, door: { ...OPENINGS.door, height: 2.65 * 2.5 } };
+    expect(checkOpenings(rows, raised).map((f) => f.what)).toContain("front door");
+  });
+
+  it("holds people to scale beside a school bus and a car (06.7 follow-up)", () => {
+    const { rows } = checkDecorations();
+    expect(checkSideBySide(rows)).toEqual([]);
+    // The 06.2–06.7 walkers, 14 px tall: as tall as the bus, over the car.
+    const giants = rows.map((r) =>
+      r.sprite.startsWith("walker/") ? { ...r, m: { ...r.m, px: { ...r.m.px, h: 14 } } } : r,
+    );
+    expect(checkSideBySide(giants).map((f) => f.what)).toEqual([
+      "person beside a school bus",
+      "person beside a car",
+    ]);
   });
 
   it("states a size for every kind of decoration the renderer knows", () => {

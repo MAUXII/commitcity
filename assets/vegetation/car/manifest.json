@@ -1,7 +1,7 @@
 {
   "id": "car",
   "kind": "vegetation",
-  "authors": ["MHz", "Patrick", "Propermike"],
+  "authors": ["MHz", "Patrick", "Propermike", "Raven", "S. Kroytor"],
   "license": "Artistic-2.0",
   "aiAssisted": false,
   "source": "https://github.com/simutrans/pak128",

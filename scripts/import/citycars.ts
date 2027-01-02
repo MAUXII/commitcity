@@ -15,7 +15,11 @@ export const PAK128_CARS = {
 /**
  * The cars, in the order of their looks (renderer CAR_LOOKS): everyday saloons,
  * hatchbacks and estates in ordinary colours, an SUV, a pickup, a kei van and a
- * taxi. Each name is a .dat and .png of the same name in citycars/.
+ * taxi; then (06.7) kinds that read at a glance, as in SimCity 4's streets: a
+ * school bus, a minivan, a full-size pickup, a kei van, a
+ * tipper lorry and a boxy compact. New looks go at the end, so the numbers of
+ * the ones before stay. Each name is a .dat and .png of the same name in
+ * citycars/.
  */
 export const CITY_CARS: readonly string[] = [
   "ms_elantra_red",
@@ -34,6 +38,12 @@ export const CITY_CARS: readonly string[] = [
   "pmnv_pickup_0",
   "mhz_car_5",
   "ms_civic_biege",
+  "school_bus_0",
+  "ms_van1_red",
+  "pmnv_pickup_2",
+  "ms_hijet_green",
+  "rvg_dumptruck_4",
+  "ms_cube_blue",
 ];
 
 /**
@@ -63,7 +73,8 @@ function carCell(sheet: Img, dat: string, octant: number): Img {
     const from = ((ref.row * 128 + y) * sheet.width + ref.col * 128) * 4;
     cell.data.set(sheet.data.subarray(from, from + 128 * 4), y * 128 * 4);
   }
-  return largestPart(gradeCar(clearSimutransKey(cell)));
+  const name = /^name\s*=\s*(\S+)/im.exec(dat)?.[1]?.toLowerCase() ?? "";
+  return largestPart(gradeCar(clearSimutransKey(cell), CALMER[name]));
 }
 
 /**
@@ -133,7 +144,9 @@ export function carView(sheet: Img, dat: string, octant: number): Img {
     gy = box.y1 - (across.x1 - across.x0) / 4;
   }
   // Canvas heights step by 8 (one height unit at density 2).
-  const height = Math.max(32, Math.ceil((16 + gy - box.y0 + 1) / 8) * 8);
+  // Rounded as the car is placed below, so a long body (the tipper lorry, the
+  // school bus) does not get a step of empty canvas over it.
+  const height = Math.max(32, Math.ceil((16 + Math.round(gy) - box.y0) / 8) * 8);
   const out = blank(64, height);
   const dx = Math.round(32 - cx);
   const dy = Math.round(height - 16 - gy);
@@ -155,7 +168,18 @@ export function carView(sheet: Img, dat: string, octant: number): Img {
  * taxi or a white van does not outshine the buildings. Lamps (saturated red or
  * pale warm yellow, small) and dark glass and tyres stay as drawn.
  */
-export function gradeCar(img: Img): Img {
+/**
+ * Cars whose paint still outshone the street after the usual grading (06.7
+ * review: the school bus's yellow, the full-size pickup's red). Their paint is
+ * the colour the lamp test keeps, so it goes for all their strongly coloured
+ * pixels: saturation (instead of 0.86) and light.
+ */
+const CALMER: Readonly<Record<string, { sat: number; light: number }>> = {
+  school_bus_0: { sat: 0.8, light: 0.95 },
+  pmnv_pickup_2: { sat: 0.72, light: 0.9 },
+};
+
+export function gradeCar(img: Img, calmer?: { sat: number; light: number }): Img {
   const data = img.data.slice();
   for (let i = 0; i < data.length; i += 4) {
     if (data[i + 3] === 0) continue;
@@ -166,10 +190,13 @@ export function gradeCar(img: Img): Img {
     const min = Math.min(r, g, b);
     const sat = max === 0 ? 0 : (max - min) / max;
     const lamp = (r > 200 && g < 90 && b < 90) || (r > 230 && g > 220 && b < 140);
-    if (lamp || max < 60) continue;
+    if ((lamp && !calmer) || max < 60) continue;
     let k = 1;
     let s = 1;
-    if (sat > 0.45) s = 0.86;
+    if (sat > 0.45) {
+      s = calmer?.sat ?? 0.86;
+      k = calmer?.light ?? 1;
+    }
     if (sat < 0.15 && max > 215) k = 0.93;
     const mean = (r + g + b) / 3;
     for (let c = 0; c < 3; c++) {

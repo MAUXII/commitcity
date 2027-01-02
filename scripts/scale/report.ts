@@ -29,6 +29,9 @@ function writeSheet(out: string) {
   // The first variant of each look that is not a ground piece, and the pieces
   // the park furniture is read against.
   const pick = [
+    // The 06.7 vehicles, each beside the person and the everyday car: school
+    // bus, minivan, full-size pickup, kei van, tipper lorry, compact.
+    ...[64, 68, 72, 76, 80, 84].map((v) => `car/variant-${v}.png`),
     "bench/variant-0.png",
     "bench/variant-5.png",
     "picnic/variant-0.png",
