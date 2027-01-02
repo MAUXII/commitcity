@@ -16,7 +16,7 @@ export const PAK128_CARS = {
  * The cars, in the order of their looks (renderer CAR_LOOKS): everyday saloons,
  * hatchbacks and estates in ordinary colours, an SUV, a pickup, a kei van and a
  * taxi; then (06.7) kinds that read at a glance, as in SimCity 4's streets: a
- * school bus, a motorbike, a minivan, a full-size pickup, a kei van, a
+ * school bus, a minivan, a full-size pickup, a kei van, a
  * tipper lorry and a boxy compact. New looks go at the end, so the numbers of
  * the ones before stay. Each name is a .dat and .png of the same name in
  * citycars/.
@@ -39,7 +39,6 @@ export const CITY_CARS: readonly string[] = [
   "mhz_car_5",
   "ms_civic_biege",
   "school_bus_0",
-  "moto_rider_0",
   "ms_van1_red",
   "pmnv_pickup_2",
   "ms_hijet_green",
