@@ -29,7 +29,11 @@
     "import-assets": "tsx scripts/import/import.ts && prettier --write assets --log-level warn",
     "night-windows": "tsx scripts/night-windows.ts",
     "traffic-overlap": "tsx scripts/traffic-overlap.ts",
-    "proportion": "tsx scripts/scale/report.ts"
+    "proportion": "tsx scripts/scale/report.ts",
+    "qa:audit": "tsx scripts/qa/audit.ts",
+    "qa:capture": "tsx scripts/qa/capture.ts",
+    "qa:compare": "tsx scripts/qa/compare.ts",
+    "qa:city": "tsx scripts/qa/city.ts"
   },
   "dependencies": {
     "cuelume": "0.2.4",
@@ -45,6 +49,7 @@
     "@types/react-dom": "^19.3.0",
     "eslint": "^9.39.5",
     "eslint-config-next": "16.4.5",
+    "playwright": "1.63.0",
     "pngjs": "^7.0.0",
     "prettier": "3.9.9",
     "tsx": "^4.23.15",
