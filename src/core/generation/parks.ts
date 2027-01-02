@@ -68,27 +68,38 @@ interface SquareOption {
 }
 
 /**
- * The town square: one block beside the main street kept for a public square,
+ * The town square: one block on the main street kept for a public square,
  * so a small town has a heart and not only a street of houses (rolled parks
  * come later, at about one block in ten). It is the first block of the growth
- * order that touches a main-street block and is small enough for a paved
- * square; failing that, the smallest such block, which becomes a formal
- * garden. It depends only on the owner's grid and terrain, never on the
+ * order further along the main street (else touching its blocks) that is
+ * small enough for a paved square; failing that, the smallest such block,
+ * which becomes a formal garden. It depends only on the owner's grid and terrain, never on the
  * repositories, so it is the same block at every size and the town grows
  * round it.
  */
 export function townSquare(
   at: (k: number) => SquareOption,
 ): { index: number; style: ParkStyle } | undefined {
+  // The main street runs between the two heart blocks; the blocks beside them
+  // across its line front on the same street, further along it.
   const heart = [at(0).block, at(MAIN_STREET_BLOCK).block];
-  const touches = (p: { x: number; y: number }) =>
-    heart.some((h) => Math.abs(h.x - p.x) + Math.abs(h.y - p.y) === 1);
-  const options: { index: number; area: number; rect: { w: number; h: number } }[] = [];
+  const across = heart[0]!.x === heart[1]!.x ? "x" : "y";
+  const onMainStreet = (p: { x: number; y: number }) =>
+    heart.some((h) =>
+      across === "x"
+        ? p.y === h.y && Math.abs(p.x - h.x) === 1
+        : p.x === h.x && Math.abs(p.y - h.y) === 1,
+    );
+  const all: { index: number; area: number; rect: { w: number; h: number }; along: boolean }[] = [];
   for (let k = SQUARE_FIRST; k <= SQUARE_LAST; k++) {
     const { use, block, rect } = at(k);
-    if (use !== "build" || Math.min(rect.w, rect.h) < 4 || !touches(block)) continue;
-    options.push({ index: k, area: rect.w * rect.h, rect });
+    const touches = heart.some((h) => Math.abs(h.x - block.x) + Math.abs(h.y - block.y) === 1);
+    if (use !== "build" || Math.min(rect.w, rect.h) < 4 || !touches) continue;
+    all.push({ index: k, area: rect.w * rect.h, rect, along: onMainStreet(block) });
   }
+  // On the main street if a block there will do, so the square is where the
+  // town's houses and shops are; otherwise behind one of its blocks.
+  const options = all.some((o) => o.along) ? all.filter((o) => o.along) : all;
   const paved = options.find((o) => styleFits("plaza", o.rect));
   if (paved) return { index: paved.index, style: "plaza" };
   const smallest = options.reduce<(typeof options)[number] | undefined>(

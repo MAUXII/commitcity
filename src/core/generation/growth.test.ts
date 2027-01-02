@@ -501,9 +501,12 @@ describe("town square", () => {
           .map((d) => JSON.stringify(d))
           .sort();
       expect(of(5)).toEqual([]);
-      const first = of(25);
-      expect(first.length).toBeGreaterThan(0);
-      for (const n of [50, 100, 200]) expect(of(n)).toEqual(first);
+      // A village green at first, laid out as the square once the town has
+      // grown round it, and from then on the same at every size.
+      for (const n of [25, 50]) expect(of(n).length).toBeGreaterThan(0);
+      const square = of(100);
+      expect(square.length).toBeGreaterThan(0);
+      for (const n of [200, 400]) expect(of(n)).toEqual(square);
     }
   });
 });

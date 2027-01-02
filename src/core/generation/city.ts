@@ -577,7 +577,11 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
     // The square stands by the main street, so it opens with the town's size,
     // not once the town has grown past it.
     if (b === squareBlock) {
-      if (placements.length >= SQUARE_OPENS) parkBlocks.push({ b, style: squareStyle });
+      // Until the town has grown round it, it is a village green; once two
+      // built blocks stand beside it, it is laid out as the town's square.
+      const grown = beside(b) >= 2;
+      if (grown || placements.length >= SQUARE_OPENS)
+        parkBlocks.push({ b, style: grown ? squareStyle : "garden" });
       continue;
     }
     if (b.index >= last) continue;

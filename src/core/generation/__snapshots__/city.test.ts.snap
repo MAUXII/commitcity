@@ -3,10 +3,10 @@
 exports[`generateCity > is deterministic and matches its snapshot (edge-cases) 1`] = `
 {
   "bounds": {
-    "maxX": 20,
-    "maxY": 33,
-    "minX": -21,
-    "minY": -20,
+    "maxX": 25,
+    "maxY": 22,
+    "minX": -20,
+    "minY": -19,
   },
   "buildings": [
     "R_edge_archived placeholder-residential-2 @-5,2 level 2 facing 1 abandoned",
@@ -29,12 +29,12 @@ exports[`generateCity > is deterministic and matches its snapshot (edge-cases) 1
   "catalogVersion": "053cbeee7dbc51",
   "counts": {
     "buildings": 16,
-    "decorations": 536,
-    "dirt": 31,
-    "ground": 2268,
-    "roads": 126,
+    "decorations": 528,
+    "dirt": 32,
+    "ground": 1932,
+    "roads": 112,
   },
-  "digest": "64f3a355517fb",
+  "digest": "1088878ae4f573",
   "generatorVersion": 29,
 }
 `;
@@ -488,10 +488,10 @@ exports[`generateCity > is deterministic and matches its snapshot (large) 1`] = 
 exports[`generateCity > is deterministic and matches its snapshot (medium) 1`] = `
 {
   "bounds": {
-    "maxX": 20,
-    "maxY": 44,
-    "minX": -21,
-    "minY": -29,
+    "maxX": 19,
+    "maxY": 43,
+    "minX": -27,
+    "minY": -22,
   },
   "buildings": [
     "R_medium-dev_015 placeholder-brick-2 @-3,3 level 1 facing 1",
@@ -534,12 +534,12 @@ exports[`generateCity > is deterministic and matches its snapshot (medium) 1`] =
   "catalogVersion": "053cbeee7dbc51",
   "counts": {
     "buildings": 36,
-    "decorations": 955,
+    "decorations": 938,
     "dirt": 66,
-    "ground": 3108,
-    "roads": 134,
+    "ground": 3102,
+    "roads": 138,
   },
-  "digest": "1766a4b94423b6",
+  "digest": "1f6d43e49ffca9",
   "generatorVersion": 29,
 }
 `;
