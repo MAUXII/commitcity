@@ -232,7 +232,7 @@ No animation is required in current scope. When animation arrives:
 | Style | Frame-by-frame, short loops, 2–8 frames. | Guideline |
 | Frame rate | Low and consistent: 4–8 fps. | Guideline |
 | Subtlety | Small elements only: smoke, flags, blinking lights, water. Buildings themselves never move. | Rule |
-| Night lights | Delivered as a separate **lights overlay** PNG with the same canvas as the base sprite, containing only lit windows and lamps. | Proposal |
+| Night lights | A building may come with a **lights overlay** per drawn view, `view-N.lights.png`: the same canvas as the sprite, transparent except its windows, each window painted in one flat colour of its own (pixels of one colour light together, as one room). Colours are data, not art: any distinct colour works; the generators use warm ones. Only on opaque pixels of the sprite, hard alpha. The city decides which windows are lit and in what lamplight; abandoned buildings stay dark. Code-drawn buildings write theirs from the renderer; imported ones are traced by `pnpm trace-lights`; a building without one has its windows guessed from its pixels. | Rule (06.6) |
 | Frames layout | One horizontal strip per animation, equal frame sizes. | Guideline |
 
 ## 12. Asset structure and manifest
@@ -416,7 +416,7 @@ Menus, panels, buttons and cursors share the city's palette and hard pixels, in 
 | One asphalt for every paved category; hierarchy from sidewalks and markings | Confirmed by the owner (December 2026) |
 | Rejected: a different asphalt tone per road category (visible seams at junctions) | Rejected by the owner, December 2026 |
 | Rejected: tall retaining walls around whole blocks and ponds; grass banks instead, walls only between hard surfaces | Rejected December 2026 |
-| Lights overlay for night | Proposal (later) |
+| Lights overlay for night: one flat colour per window, `view-N.lights.png` (§11) | Confirmed (Milestone 06.6) |
 | One real-world scale (8 m tiles, 3 m storeys), checked in `pnpm test` against stated sizes (§3.1) | Rule, January 2027 |
 
 ## 18. Open questions

@@ -7,6 +7,7 @@
 // World axes are those of solids.ts: u to the lower right, v to the lower left,
 // z up, 16 units per tile side. Screen x = W/2 + u − v, y = top + (u + v)/2 − z,
 // times the density.
+import { overlayColor } from "../../src/core/assets/lights";
 import { hash53 } from "../../src/core/random";
 
 export type Vec = readonly [number, number, number];
@@ -34,6 +35,14 @@ export interface HdPart {
   /** Does not cast shadows (ground, glass panes). */
   noShadow?: boolean;
 }
+
+/**
+ * The window pane a paint is drawing, if any: a paint that draws glass sets
+ * `key` to name the pane (one room's window), so renderHd can hand back exactly
+ * which pixels are which window and the city can light them at night. Reset
+ * before every sample.
+ */
+export const PANE: { key: string | null } = { key: null };
 
 export const noise = (...parts: (string | number)[]) => hash53(parts.join(":")) / 2 ** 53;
 
@@ -165,6 +174,7 @@ export function renderHd(parts: readonly HdPart[], opt: RenderOptions) {
   const light = toModel(TO_LIGHT, false);
 
   let lastDepth = 0;
+  let lastPane: string | null = null;
   const trace = (x: number, y: number): RGB | null => {
     // Screen offset in world units from the footprint's top vertex.
     const o: Vec = toModel([x / 2 + 500, -x / 2 + 500, -y + 500], true);
@@ -175,6 +185,7 @@ export function renderHd(parts: readonly HdPart[], opt: RenderOptions) {
     }
     if (!best) return null;
     lastDepth = best.t;
+    lastPane = null;
     const p: Vec = [o[0] + best.t * view[0], o[1] + best.t * view[1], o[2] + best.t * view[2]];
     const n = best.n;
     // Walls facing ±x are painted like the right wall, ±y like the left one, so a
@@ -187,7 +198,10 @@ export function renderHd(parts: readonly HdPart[], opt: RenderOptions) {
             ? { s: p[0], side: "left" as const }
             : null
         : null;
+    PANE.key = null;
     const painted = best.part.paint({ p, n, wall });
+    // Walls on two sides may reuse a pane name: keep them apart.
+    lastPane = PANE.key === null ? null : `${PANE.key}|${wall?.side ?? "-"}`;
     const { color, emissive, gloss } = Array.isArray(painted)
       ? { color: painted as RGB, emissive: false, gloss: 0 }
       : (painted as { color: RGB; emissive?: boolean; gloss?: number });
@@ -213,6 +227,11 @@ export function renderHd(parts: readonly HdPart[], opt: RenderOptions) {
   };
 
   const depth = new Float32Array(width * height).fill(Infinity);
+  // The lights overlay: each pane's pixels in its own colour (overlayColor), where
+  // at least half the pixel's samples saw that pane.
+  const lights = new Uint8Array(width * height * 4);
+  const paneIds = new Map<string, number>();
+  const seen = new Map<string, number>();
   for (let py = 0; py < height; py++)
     for (let px = 0; px < width; px++) {
       let r = 0;
@@ -220,6 +239,7 @@ export function renderHd(parts: readonly HdPart[], opt: RenderOptions) {
       let b = 0;
       let n = 0;
       let t = 0;
+      seen.clear();
       for (let sy = 0; sy < samples; sy++)
         for (let sx = 0; sx < samples; sx++) {
           const x = (px + (sx + 0.5) / samples) / density - tiles * 16;
@@ -227,6 +247,7 @@ export function renderHd(parts: readonly HdPart[], opt: RenderOptions) {
           const c = trace(x, y);
           if (!c) continue;
           t += lastDepth;
+          if (lastPane !== null) seen.set(lastPane, (seen.get(lastPane) ?? 0) + 1);
           r += c[0];
           g += c[1];
           b += c[2];
@@ -239,6 +260,13 @@ export function renderHd(parts: readonly HdPart[], opt: RenderOptions) {
       data[i + 2] = clamp(b / n);
       data[i + 3] = 255;
       depth[py * width + px] = t / n;
+      for (const [key, count] of seen)
+        if (count * 2 >= samples * samples) {
+          let id = paneIds.get(key);
+          if (id === undefined) paneIds.set(key, (id = paneIds.size + 1));
+          lights.set([...overlayColor(id), 255], i);
+          break;
+        }
     }
   const edges = opt.edges ?? 1;
   if (edges < 1) {
@@ -258,7 +286,7 @@ export function renderHd(parts: readonly HdPart[], opt: RenderOptions) {
       if (dark[k])
         for (let c = 0; c < 3; c++) data[k * 4 + c] = Math.round(data[k * 4 + c]! * edges);
   }
-  return { width, height, data };
+  return { width, height, data, lights, panes: paneIds.size };
 }
 
 const clamp = (v: number) => Math.max(0, Math.min(255, Math.round(v)));

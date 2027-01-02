@@ -1,7 +1,11 @@
 import type { RgbaImage } from "./validate";
 
-// Night lights (ART_DIRECTION.md §11 proposes a lights overlay drawn by the
-// artist). Until buildings come with one, their windows are found in the art:
+// Night lights (ART_DIRECTION.md §11). A building may come with a lights
+// overlay per view, `view-N.lights.png`: its windows painted in, one flat colour
+// per window, so the city knows exactly which pixels light together
+// (`overlayPanes`). The code-drawn buildings write theirs from the renderer,
+// which knows its panes; imported ones have theirs traced with
+// `pnpm trace-lights`. A building without one has its windows found in the art:
 // small, dark panes (bluish glass, or near-black grey), each a little island
 // of glass framed by clearly brighter wall. Roofs in slate are also dark, but
 // they come in large pieces, so the size of each island tells them apart.
@@ -12,6 +16,32 @@ import type { RgbaImage } from "./validate";
 
 /** One window pane: the indices (y × width + x) of its pixels. */
 export type Pane = number[];
+
+/**
+ * The colour that marks window `i` (from 1) in a lights overlay: unique for
+ * thousands of windows, and warm, so an overlay reads as lit windows when
+ * opened in an editor.
+ */
+export function overlayColor(i: number): [number, number, number] {
+  return [255, 128 + (i & 127), 40 + (i >> 7) * 8];
+}
+
+/**
+ * The windows of a lights overlay: the pixels of each colour, in order of each
+ * colour's first pixel (top to bottom, left to right).
+ */
+export function overlayPanes(overlay: RgbaImage): Pane[] {
+  const { width, height, data } = overlay;
+  const byColor = new Map<number, Pane>();
+  for (let p = 0; p < width * height; p++) {
+    if (data[p * 4 + 3] !== 255) continue;
+    const key = (data[p * 4]! << 16) | (data[p * 4 + 1]! << 8) | data[p * 4 + 2]!;
+    let pane = byColor.get(key);
+    if (!pane) byColor.set(key, (pane = []));
+    pane.push(p);
+  }
+  return [...byColor.values()];
+}
 
 /** The largest pane, in sprite pixels and in its box's width and height. */
 const MAX_PANE = 40;

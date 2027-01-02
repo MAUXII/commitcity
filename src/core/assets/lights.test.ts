@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { findPanes } from "./lights";
+import { findPanes, overlayColor, overlayPanes } from "./lights";
 
 function image(rows: string[]) {
   // "w" wall, "g" glass, "." empty.
@@ -68,5 +68,26 @@ describe("findPanes among greenery", () => {
     });
     expect(findPanes(bed)).toEqual([]);
     expect(findPanes(image(["gg.", "ggw", "www"]))).toEqual([]);
+  });
+});
+
+describe("overlayPanes", () => {
+  it("groups an overlay's pixels by colour, in order of first pixel", () => {
+    const data = new Uint8Array(4 * 2 * 4);
+    const put = (p: number, c: number[]) => data.set([...c, 255], p * 4);
+    put(1, overlayColor(2));
+    put(2, overlayColor(1));
+    put(5, overlayColor(2));
+    put(6, overlayColor(1));
+    expect(overlayPanes({ width: 4, height: 2, data })).toEqual([
+      [1, 5],
+      [2, 6],
+    ]);
+  });
+
+  it("gives thousands of windows distinct colours", () => {
+    const seen = new Set<string>();
+    for (let i = 1; i <= 3000; i++) seen.add(overlayColor(i).join());
+    expect(seen.size).toBe(3000);
   });
 });
