@@ -799,13 +799,9 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
     for (let dx = 0; dx < b.footprint; dx++)
       for (let dy = 0; dy < b.footprint; dy++) housed.add(key(b.origin.x + dx, b.origin.y + dy));
   // A park's streets have pavements too, so its paths meet a sidewalk and not
-  // the grass shoulder of a country road (07.2 review, P1-01).
-  const steps4 = [
-    [1, 0],
-    [0, 1],
-    [-1, 0],
-    [0, -1],
-  ] as const;
+  // the grass shoulder of a country road (07.2 review, P1-01). The ring's
+  // corners touch the park only at a point, so diagonal neighbours count too,
+  // or each bend would be a country road with a centre line (round 2, P2-01).
   const parkTiles = new Set<number>();
   for (const p of parks)
     for (let dx = 0; dx < p.rect.w; dx++)
@@ -825,7 +821,7 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
     if (
       !kind &&
       out !== "avenue" &&
-      steps4.some(([dx, dy]) => parkTiles.has(key(r.x + dx, r.y + dy)))
+      [-1, 0, 1].some((dx) => [-1, 0, 1].some((dy) => parkTiles.has(key(r.x + dx, r.y + dy))))
     )
       kind = "residential";
     kind ??= out;

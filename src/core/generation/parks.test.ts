@@ -44,7 +44,15 @@ describe("parkBlock", () => {
 
         it(`${style} ${w}×${h} (${owner}) stays in its block and never stacks two things`, () => {
           const seen = new Set<string>();
-          for (const t of [...layout.decorations.flatMap(tiles), ...layout.water]) {
+          // A centrepiece stands on its landing of path (07.2), the one stack allowed.
+          const centre = new Set(
+            layout.decorations
+              .filter((d) => d.kind === "fountain" || d.kind === "pavilion")
+              .map((d) => `${d.x},${d.y}`),
+          );
+          const stacked = (d: Decoration) => d.kind === "footpath" && centre.has(`${d.x},${d.y}`);
+          const laid = layout.decorations.filter((d) => !stacked(d));
+          for (const t of [...laid.flatMap(tiles), ...layout.water]) {
             expect(inside(t)).toBe(true);
             const k = `${t.x},${t.y}`;
             expect(seen.has(k)).toBe(false);

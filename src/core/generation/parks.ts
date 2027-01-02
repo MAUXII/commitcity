@@ -167,6 +167,8 @@ class Plan {
   /** Footpath tiles and their look; hubs join paths without a path drawn. */
   private readonly paths = new Map<string, { x: number; y: number; look: number }>();
   private readonly hubs = new Set<string>();
+  /** Hubs with a landing of path under their centrepiece, and its look. */
+  private readonly landings = new Map<string, number>();
   /** Path tiles on the park's edge, open toward the street on that side. */
   private readonly gates = new Map<string, number>();
   readonly id: string;
@@ -243,6 +245,16 @@ class Plan {
   /** A tile the paths lead into without a path drawn on it (a fountain, a gazebo). */
   hub(x: number, y: number) {
     this.hubs.add(this.key(x, y));
+  }
+
+  /**
+   * A hub whose centrepiece stands on a landing of path joining the paths that
+   * lead into it, so a walker never crosses grass to reach the fountain or the
+   * pavilion (07.2 round 2, P2-02). The landing lies under the centrepiece.
+   */
+  landing(x: number, y: number, look: number) {
+    this.hub(x, y);
+    this.landings.set(this.key(x, y), look);
   }
 
   /** A straight run of path from (x0, y0) to (x1, y1), along x first, then y. */
@@ -419,7 +431,11 @@ class Plan {
     // Footpaths link to path, hub and gate neighbours.
     const joins = (x: number, y: number) =>
       this.paths.has(this.key(x, y)) || this.hubs.has(this.key(x, y));
-    for (const p of this.paths.values()) {
+    const landings = [...this.landings].map(([k, look]) => {
+      const [x, y] = k.split(",").map(Number) as [number, number];
+      return { x, y, look };
+    });
+    for (const p of [...this.paths.values(), ...landings]) {
       let links = 0;
       SIDES.forEach((d, s) => {
         if (joins(p.x + d.x, p.y + d.y)) links |= 1 << s;
@@ -708,7 +724,7 @@ function green(plan: Plan) {
   const piece = plan.pick("piece", 3);
   if (piece === 2) plan.put(cx, cy, "fountain", 1);
   else plan.put(cx, cy, "pavilion", piece);
-  plan.hub(cx, cy);
+  plan.landing(cx, cy, look);
   for (const s of [0, 1, 2, 3]) plan.walkIn(plan.gate(s, look), s, look);
   // Benches facing the centrepiece on its diagonals' path sides.
   const bench = plan.pick("bench", 2);
@@ -732,7 +748,7 @@ function garden(plan: Plan) {
   if (piece === 0) plan.put(cx, cy, "pavilion", 0);
   else if (piece === 1) plan.put(cx, cy, "pavilion", 1);
   else plan.put(cx, cy, "fountain", piece === 2 ? 1 : 0);
-  plan.hub(cx, cy);
+  plan.landing(cx, cy, look);
   for (const s of [0, 1, 2, 3]) {
     const g = plan.gate(s, look);
     plan.walkIn(g, s, look);
