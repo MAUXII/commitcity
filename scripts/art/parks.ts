@@ -243,7 +243,8 @@ function bench(variant: number): Canvas {
   const slat: RGB = look === 0 ? WOOD : [74, 130, 92];
   const frame: RGB = look === 0 ? IRON : [48, 54, 50];
   // Built facing +x (seat across v), then turned.
-  const half = m(2.1) / 2;
+  // 1.7 m long: an everyday park bench beside 1.8 m people (07.1).
+  const half = m(1.7) / 2;
   const v0 = 8 - half;
   const v1 = 8 + half;
   const back = 8 - m(0.35);
@@ -287,7 +288,7 @@ function lamp(variant: number): Canvas {
   // side), so the post stands at the edge of the path it lights (07.1).
   const look = Math.floor(variant / 4);
   const side = variant % 4;
-  const EDGE = 4.6;
+  const EDGE = 5.2;
   const cu = 8 + (side === 0 ? EDGE : side === 2 ? -EDGE : 0);
   const cv = 8 + (side === 1 ? EDGE : side === 3 ? -EDGE : 0);
   // Arms and bars run along the path, across the side the lamp stands against.
