@@ -363,7 +363,8 @@ function stroll(
       });
     } else {
       const pause = inSide !== null && random.chance(PAUSE_CHANCE);
-      const turnsHere = pause || inSide === null || outSide === null || inSide === outSide;
+      const turnsHere =
+        pause || inSide === null || outSide === null || (inSide + 2) % 4 !== outSide;
       line(legs, inAt.x, inAt.y, cx, cy, prev.tile === stop.tile || inSide === null, turnsHere);
       if (pause) {
         // A short stop to look round, toward the grass beside the path.

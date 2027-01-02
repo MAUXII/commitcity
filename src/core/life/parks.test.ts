@@ -97,14 +97,18 @@ describe("planStrolls", () => {
     const street = [10, 11, 12, 13].map((x) => ({ x, y: 9 }) as RoadTile);
     const people = planStrolls([statue], street, options, squares);
     expect(people.length).toBeGreaterThan(0);
-    for (const s of people)
-      for (let t = 0; t < 600; t += 0.25) {
+    for (const s of people) {
+      let last: { x: number; y: number } | null = null;
+      for (let t = 0; t < 600; t += 0.1) {
         const p = strollAt(s, t);
+        if (last) expect(Math.hypot(p.x - last.x, p.y - last.y)).toBeLessThan(0.05);
+        last = p;
         const tile = `${Math.floor(p.x)},${Math.floor(p.y)}`;
         expect(tile).not.toBe("11,11");
         expect(Math.floor(p.x)).toBeGreaterThanOrEqual(10);
         expect(Math.floor(p.y)).toBeGreaterThanOrEqual(10);
       }
+    }
   });
 
   it("leaves a city without paths empty", () => {
