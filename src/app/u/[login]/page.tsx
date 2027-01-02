@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
+import { citySummary, summaryLine } from "@/core/model";
 import { getCityInput } from "@/data/github";
 import { CityMessage } from "@/ui/city/CityMessage";
 import { PublicCityView } from "@/ui/city/PublicCityView";
@@ -11,9 +12,18 @@ type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
 export async function generateMetadata({ params }: { params: Params }): Promise<Metadata> {
   const { login } = await params;
+  const result = await getCityInput(login);
+  const owner = result.ok ? result.input.owner : login;
+  const title = `${owner} · CommitCity`;
+  const description = result.ok
+    ? `${owner}'s public GitHub repositories as an isometric pixel-art city: ${summaryLine(citySummary(result.input))}.`
+    : `The public GitHub repositories of ${login}, as an isometric pixel-art city.`;
+  // The preview image comes from opengraph-image.tsx next to this page.
   return {
-    title: `${login} · CommitCity`,
-    description: `The public GitHub repositories of ${login}, as an isometric pixel-art city.`,
+    title,
+    description,
+    openGraph: { title, description, type: "website", siteName: "CommitCity" },
+    twitter: { card: "summary_large_image", title, description },
   };
 }
 

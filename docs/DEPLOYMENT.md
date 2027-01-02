@@ -11,6 +11,7 @@ CommitCity is one Next.js app with no database. It runs on [Vercel's free Hobby 
 | Build | `pnpm build` (runs `pnpm pack-assets` first, which writes the atlas into `public/generated/`) |
 | `GITHUB_TOKEN` | A GitHub token that can read public repositories. A [fine-grained personal access token](https://github.com/settings/personal-access-tokens/new) with **no extra permissions** is enough. Server side only. |
 | `GITHUB_GRAPHQL_URL` | Leave unset (only for GitHub Enterprise or a local mock server). |
+| `SITE_URL` | The site's public address, such as `https://commitcity.example`, so link previews get absolute image addresses. Leave unset on Vercel, which provides it. |
 
 ## First deployment on Vercel
 

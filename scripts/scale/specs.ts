@@ -145,7 +145,7 @@ export const DECORATION_SPECS: Readonly<Record<string, KindSpec>> = {
       { what: "double-headed park lamp", span: r(1.2, 2.2), height: r(3.8, 5), base: 0.4 },
       { what: "bollard light", span: r(0.2, 0.5), height: r(0.8, 1.1), base: 0.3 },
       { what: "floodlight mast", span: r(1.5, 4), height: r(10, 20), base: 0.6 },
-    ].map((s) => ({ ...s, band: FURNITURE }))[v]! as Spec,
+    ].map((s) => ({ ...s, band: FURNITURE }))[Math.floor(v / 4)]! as Spec,
   fountain: {
     what: "fountain",
     span: r(round(3), round(8)),

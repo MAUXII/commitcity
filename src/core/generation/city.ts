@@ -45,8 +45,8 @@ import {
   modelName,
   styleMisfit,
 } from "./districts";
-import { MAIN_STREET_BLOCK, packBuildings } from "./packing";
-import { type ParkStyle, isParkBlock, parkBlock, parkStyle, styleFits } from "./parks";
+import { BlockSpace, MAIN_STREET_BLOCK, packBuildings } from "./packing";
+import { type ParkStyle, isParkBlock, parkBlock, parkStyle, styleFits, townSquare } from "./parks";
 import { LAND_GROUND, type Land, fieldsOf, landscapeMargin } from "./landscape";
 import { GRADE, HIGH, farmable, terrainFor } from "./terrain";
 import {
@@ -190,6 +190,8 @@ const SMALL_TOWN = 40;
 const LANDMARK_RADIUS = 14;
 /** Ground under each kind of countryside. */
 
+/** Buildings a town needs before its square opens beside the main street. */
+const SQUARE_OPENS = 12;
 /** Parks within one block more than this of each other are different kinds (Chebyshev). */
 const PARK_SPACING = 2;
 /** Built blocks a town needs for a main street of shops, and for a core of towers. */
@@ -296,10 +298,18 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
   const wet = (k: number) => blockUse(k) === "wet";
   const steep = (k: number) => blockUse(k) === "steep";
   const green = (k: number) => blockUse(k) === "green";
+  // A block by the main street is kept for the town square (parks.ts), and
+  // about one block in ten further out for a park.
+  const square = townSquare((k) => {
+    const { use, block } = growth.at(k);
+    return { use, block, rect: grid.rect(block) };
+  });
+  const keptForPark = (k: number) =>
+    (k === square?.index || isParkBlock(owner, k)) && blockUse(k) === "build";
   const { placements, blocks } = packBuildings(
     grid,
     parts.map((p) => ({ footprint: p.traits.footprint, gap: p.gap })),
-    (k) => isParkBlock(owner, k) || blockUse(k) !== "build",
+    (k) => keptForPark(k) || blockUse(k) !== "build",
     (k) => growth.at(k).block,
   );
 
@@ -552,9 +562,30 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
   };
   const candidates: { b: (typeof blocks)[number]; style: ParkStyle }[] = [];
   const parkBlocks: { b: (typeof blocks)[number]; style: ParkStyle }[] = [];
-  for (const b of blocks) {
+  // The town square is a candidate from the start, so the parks round it,
+  // earlier in growth order or later, are other kinds of place.
+  // A small town has not opened the square's block yet: it holds no building.
+  const squareBlock =
+    square &&
+    (blocks[square.index] ??
+      new BlockSpace(grid.rect(growth.at(square.index).block), square.index));
+  const squareStyle: ParkStyle = square?.style ?? "plaza";
+  if (squareBlock) candidates.push({ b: squareBlock, style: squareStyle });
+  for (const b of squareBlock && !blocks.includes(squareBlock)
+    ? [...blocks, squareBlock]
+    : blocks) {
+    // The square stands by the main street, so it opens with the town's size,
+    // not once the town has grown past it.
+    if (b === squareBlock) {
+      // Until the town has grown round it, it is a village common; once two
+      // built blocks stand beside it, it is laid out as the town's square.
+      const grown = beside(b) >= 2;
+      if (grown || placements.length >= SQUARE_OPENS)
+        parkBlocks.push({ b, style: grown ? squareStyle : "green" });
+      continue;
+    }
     if (b.index >= last) continue;
-    const kept = isParkBlock(owner, b.index) && blockUse(b.index) === "build";
+    const kept = keptForPark(b.index);
     // A wood or meadow the town has grown all round becomes a wooded park.
     const wood = green(b.index) && styleFits("woods", b.rect);
     if (!kept && !wood) continue;
@@ -599,7 +630,7 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
       b.index < last &&
       (steep(b.index) ||
         (green(b.index) && !parked.has(b.index)) ||
-        (isParkBlock(owner, b.index) && blockUse(b.index) === "build" && !parked.has(b.index))),
+        (keptForPark(b.index) && !parked.has(b.index))),
   );
   const edges = [...used, ...parks, ...climbs]
     .map((b) => b.rect)
@@ -767,6 +798,14 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
   for (const b of buildings)
     for (let dx = 0; dx < b.footprint; dx++)
       for (let dy = 0; dy < b.footprint; dy++) housed.add(key(b.origin.x + dx, b.origin.y + dy));
+  // A park's streets have pavements too, so its paths meet a sidewalk and not
+  // the grass shoulder of a country road (07.2 review, P1-01). The ring's
+  // corners touch the park only at a point, so diagonal neighbours count too,
+  // or each bend would be a country road with a centre line (round 2, P2-01).
+  const parkTiles = new Set<number>();
+  for (const p of parks)
+    for (let dx = 0; dx < p.rect.w; dx++)
+      for (let dy = 0; dy < p.rect.h; dy++) parkTiles.add(key(p.rect.x + dx, p.rect.y + dy));
   const roadKinds = new Map<number, RoadKind>();
   for (const r of roads) {
     let kind: RoadKind | undefined;
@@ -778,7 +817,14 @@ export function generateCity(input: CityInput, catalog: AssetCatalog): CityModel
         if (zone === "core" || zone === "midtown") kind = "street";
         else kind ??= "residential";
       }
-    kind ??= highways.kindAt(r.x, r.y);
+    const out = highways.kindAt(r.x, r.y);
+    if (
+      !kind &&
+      out !== "avenue" &&
+      [-1, 0, 1].some((dx) => [-1, 0, 1].some((dy) => parkTiles.has(key(r.x + dx, r.y + dy))))
+    )
+      kind = "residential";
+    kind ??= out;
     // A village's road out is a country road; the avenue comes with the town.
     if (kind === "avenue" && repos.length < AVENUE_REPOS) kind = "rural";
     if (kind) roadKinds.set(key(r.x, r.y), kind);

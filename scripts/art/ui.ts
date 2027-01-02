@@ -621,6 +621,19 @@ ICONS["sound-off"] = [
   "...xx.....",
   "....x.....",
 ];
+/** Share: an arrow leaving an open tray. */
+ICONS.share = [
+  "....xx....",
+  "...xxxx...",
+  "..xxxxxx..",
+  "....xx....",
+  "....xx....",
+  "xx..xx..xx",
+  "xx......xx",
+  "xx......xx",
+  "xxxxxxxxxx",
+  "xxxxxxxxxx",
+];
 ICONS["rotate-left"] = ICONS["rotate-right"]!.map((row) => [...row].reverse().join(""));
 
 /** An icon in parchment with a one-pixel ink shadow below, like button text. */

@@ -576,6 +576,10 @@
   background-image: url("/generated/ui/icon-rotate-right.png");
 }
 
+.ui-icon--share {
+  background-image: url("/generated/ui/icon-share.png");
+}
+
 /* A parchment note pinned by a nail at the top. */
 .ui-note {
   position: relative;
@@ -636,6 +640,13 @@
   overflow-wrap: anywhere;
 }
 
+/* On the narrowest phones the name goes under the brand instead of breaking. */
+@media (max-width: 359px) {
+  .city-bar h1 {
+    grid-column: 1 / -1;
+  }
+}
+
 .city-bar h1 a {
   color: var(--paper);
 }
@@ -682,6 +693,43 @@
   gap: calc(3 * var(--px));
   justify-items: start;
   width: min(340px, calc(100% - 16px));
+}
+
+/* On small or short screens the share card takes the building card's place while open. */
+@media (max-width: 559px), (max-height: 520px) {
+  .sharing .city-card:not(.city-share) {
+    display: none;
+  }
+}
+
+/* The share card hangs under the view controls, clear of the building's card. */
+.city-share {
+  top: calc(18 * var(--px) + 16px);
+  bottom: auto;
+  z-index: 1;
+}
+
+.city-share-repo {
+  display: block;
+  font-weight: normal;
+  color: #ae2334;
+  overflow-wrap: anywhere;
+}
+
+.city-share-link {
+  width: 100%;
+  font-size: 14px;
+}
+
+.city-share-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: calc(2 * var(--px));
+}
+
+/* Copy link · Share on the first row, Save picture across the second. */
+.city-share-actions > :nth-child(3) {
+  grid-column: 1 / -1;
 }
 
 .city-card-head {
@@ -750,6 +798,13 @@
   .city-card {
     left: 8px;
     width: auto;
+  }
+
+  /* The controls stand in a column here: the share card goes to the bottom. */
+  .city-share {
+    top: auto;
+    bottom: 8px;
+    right: calc(18 * var(--px) + 16px);
   }
 
   .city-hint {

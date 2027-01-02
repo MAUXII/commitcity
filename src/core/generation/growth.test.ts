@@ -7,6 +7,7 @@ import { archetypeOf } from "./geography";
 import { StreetGrid } from "./grid";
 import { growthFor } from "./growth";
 import { levelsFor } from "./levels";
+import { townSquare } from "./parks";
 import { roadsFor } from "./routes";
 import { blockAt } from "./spiral";
 import { terrainFor } from "./terrain";
@@ -464,5 +465,69 @@ describe("a city growing from 5 to 400 repositories", () => {
       }
     }
     expect(jogs).toBeLessThanOrEqual(2);
+  });
+});
+
+describe("town square", () => {
+  const squareOf = (owner: string) => {
+    const g = growthOf(owner);
+    const grid = new StreetGrid(owner);
+    return townSquare((k) => ({
+      use: g.at(k).use,
+      block: g.at(k).block,
+      rect: grid.rect(g.at(k).block),
+    }));
+  };
+
+  it("keeps a block beside the main street for a square", () => {
+    for (const owner of owners) {
+      const square = squareOf(owner);
+      expect(square).toBeDefined();
+      const g = growthOf(owner);
+      const at = g.at(square!.index).block;
+      const touches = [g.at(0).block, g.at(1).block].some(
+        (h) => Math.abs(h.x - at.x) + Math.abs(h.y - at.y) === 1,
+      );
+      expect(touches).toBe(true);
+    }
+  });
+
+  it("moves no building when the square opens or is laid out (07.2 review, P2-05)", () => {
+    // Every size from a hamlet to past the square's change from common to
+    // square, one repository at a time, for owners whose square changes early.
+    for (const owner of ["demo0", "demo4"]) {
+      let before = city(owner, 6);
+      for (let n = 7; n <= 60; n++) {
+        const after = city(owner, n);
+        const where = new Map(after.buildings.map((b) => [`${b.repoId}:${b.wing}`, b] as const));
+        for (const b of before.buildings) {
+          const later = where.get(`${b.repoId}:${b.wing}`)!;
+          expect([later.origin, later.facing, later.footprint], `${owner} ${n}`).toEqual([
+            b.origin,
+            b.facing,
+            b.footprint,
+          ]);
+        }
+        before = after;
+      }
+    }
+  });
+
+  it("gives a small town its square and keeps it as the town grows", () => {
+    for (const owner of owners) {
+      const id = `park:${squareOf(owner)!.index}`;
+      const of = (n: number) =>
+        city(owner, n)
+          .decorations.filter((d) => d.repoId === id)
+          .map((d) => JSON.stringify(d))
+          .sort();
+      expect(of(5)).toEqual([]);
+      // A village green at first, laid out as the square once the town has
+      // grown round it, and from then on the same at every size.
+      for (const n of [25, 50]) expect(of(n).length).toBeGreaterThan(0);
+      const square = of(100);
+      expect(square.length).toBeGreaterThan(0);
+      for (const n of [200, 400]) expect(of(n)).toEqual(square);
+    }
   });
 });

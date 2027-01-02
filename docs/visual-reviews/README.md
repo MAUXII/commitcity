@@ -10,3 +10,4 @@ One record per visual milestone, following [VISUAL_QA.md](../VISUAL_QA.md): the 
 | [04.2.1 Land use, frontage and back gardens](04.2.1.md) | 2 | Approved with warnings |
 | [04.3 Avenues and country roads](04.3.md) | 3 | Approved with warnings |
 | [04.4 Yards, driveways and lots](04.4.md) | 2 | Approved with warnings |
+| [07.1 People in parks and squares, park lamps at night](07.1.md) | 1 | Approved with warnings |

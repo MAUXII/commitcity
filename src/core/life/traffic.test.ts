@@ -377,6 +377,8 @@ describe("planLife on a divided avenue", () => {
           const s = (q.x - pass.x) * dx + (q.y - pass.y) * dy;
           if (s < 0 || s > 3) continue;
           const across = (q.x - pass.x) * qx + (q.y - pass.y) * qy;
+          // The same loop may cross the strip again elsewhere, on another road.
+          if (Math.abs(across) > 2) continue;
           const inside = Math.min(Math.abs(across - ease(s)), Math.abs(across + ease(s)));
           expect(inside).toBeLessThanOrEqual(0.17);
         }

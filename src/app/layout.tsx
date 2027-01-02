@@ -16,8 +16,13 @@ const blackletter = Jacquard_12({
 });
 
 export const metadata: Metadata = {
+  // Link previews need absolute image addresses. Vercel provides the site's own;
+  // elsewhere set SITE_URL (docs/DEPLOYMENT.md).
+  metadataBase: process.env.SITE_URL ? new URL(process.env.SITE_URL) : undefined,
   title: "CommitCity",
   description: "Your code. Your city.",
+  openGraph: { siteName: "CommitCity", type: "website" },
+  twitter: { card: "summary_large_image" },
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {

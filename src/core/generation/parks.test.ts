@@ -44,7 +44,21 @@ describe("parkBlock", () => {
 
         it(`${style} ${w}×${h} (${owner}) stays in its block and never stacks two things`, () => {
           const seen = new Set<string>();
-          for (const t of [...layout.decorations.flatMap(tiles), ...layout.water]) {
+          // Two stacks are allowed: a centrepiece on its landing of path (07.2)
+          // and a lamp on a path's verge (07.1).
+          const centre = new Set(
+            layout.decorations
+              .filter((d) => d.kind === "fountain" || d.kind === "pavilion")
+              .map((d) => `${d.x},${d.y}`),
+          );
+          const paths = new Set(
+            layout.decorations.filter((d) => d.kind === "footpath").map((d) => `${d.x},${d.y}`),
+          );
+          const stacked = (d: Decoration) =>
+            (d.kind === "footpath" && centre.has(`${d.x},${d.y}`)) ||
+            (d.kind === "lamp" && paths.has(`${d.x},${d.y}`));
+          const laid = layout.decorations.filter((d) => !stacked(d));
+          for (const t of [...laid.flatMap(tiles), ...layout.water]) {
             expect(inside(t)).toBe(true);
             const k = `${t.x},${t.y}`;
             expect(seen.has(k)).toBe(false);
@@ -90,10 +104,33 @@ describe("parkBlock", () => {
           expect(gates).toBeGreaterThan(0);
         });
 
+        it(`${style} ${w}×${h} (${owner}) lamps stand on a path's verge or face into the park`, () => {
+          for (const l of layout.decorations.filter((d) => d.kind === "lamp")) {
+            expect(l.variant).toBeLessThan(4);
+            expect(l.side).toBeDefined();
+            const path = layout.decorations.find(
+              (d) => d.kind === "footpath" && d.x === l.x && d.y === l.y,
+            );
+            // On a path's tile: on the verge, never across the walk.
+            if (path) expect(((path.links ?? 0) >> l.side!) & 1).toBe(0);
+            else {
+              const [dx, dy] = SIDES[l.side!]!;
+              expect(inside({ x: l.x + dx, y: l.y + dy })).toBe(true);
+            }
+          }
+        });
+
+        it(`${style} ${w}×${h} (${owner}) a park with a walk has lamps along it`, () => {
+          const walk = layout.decorations.filter((d) => d.kind === "footpath").length;
+          const lamps = layout.decorations.filter((d) => d.kind === "lamp").length;
+          if (walk >= 3) expect(lamps).toBeGreaterThan(0);
+        });
+
         it(`${style} ${w}×${h} (${owner}) seats face into the park, not the street`, () => {
           for (const b of layout.decorations.filter((d) => d.kind === "bench")) {
-            expect(b.variant).toBeLessThan(8);
-            const [dx, dy] = SIDES[b.variant % 4]!;
+            expect(b.variant).toBeLessThan(2);
+            expect(b.side).toBeDefined();
+            const [dx, dy] = SIDES[b.side!]!;
             expect(inside({ x: b.x + dx, y: b.y + dy })).toBe(true);
           }
         });

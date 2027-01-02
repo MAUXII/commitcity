@@ -236,6 +236,11 @@ export class CityRenderer {
     return this.stage.spriteCount;
   }
 
+  /** The current view as a picture, without outlines; see `PixelStage.snapshot`. */
+  snapshot(): HTMLCanvasElement | null {
+    return this.stage.snapshot();
+  }
+
   getZoom() {
     return this.stage.getZoom();
   }
@@ -655,7 +660,8 @@ export class CityRenderer {
       } else if (item.textureKey.startsWith("decoration/lamp/")) {
         const mask = textures.mask(item.textureKey);
         const origin = spriteOrigin(item, mask.width, mask.height);
-        // The lamp's head: the middle of its topmost opaque row.
+        // The lamp's head: the middle of its topmost opaque row; its foot: the
+        // lowest opaque row, where the post meets the ground.
         let top = 0;
         let left = -1;
         let right = -1;
@@ -666,16 +672,55 @@ export class CityRenderer {
               right = x;
             }
         if (left < 0) return;
-        const head = new Graphics()
-          .rect(origin.x + left, origin.y + top, right - left + 1, 2)
-          .fill(0xfff0b0);
+        top--;
+        let foot = mask.height - 1;
+        while (
+          foot > top &&
+          !mask.opaque.subarray(foot * mask.width, (foot + 1) * mask.width).some(Boolean)
+        )
+          foot--;
+        // The lit glass itself, so the frame and cap stay dark round it (07.1
+        // review, P2-02), with a faint halo; a plain head where no glass shows.
+        const glass = textures.lampGlass(item.textureKey);
+        const head = new Container();
+        const halo = new Graphics();
+        const hx = glass ? origin.x + glass.x : origin.x + (left + right + 1) / 2;
+        const hy = glass ? origin.y + glass.y : origin.y + top + 1;
+        halo.ellipse(hx, hy, 2.5, 2).fill({ color: 0xffe8a0, alpha: 0.12 });
+        head.addChild(halo);
+        if (glass) {
+          const lit = new Sprite(glass.texture);
+          lit.scale.copyFrom((sprite as Sprite).scale);
+          lit.position.copyFrom(sprite.position);
+          head.addChild(lit);
+        } else
+          head.addChild(
+            new Graphics()
+              .rect(origin.x + left, origin.y + top, right - left + 1, 2)
+              .fill(0xfff0b0),
+          );
         after.set(sprite, [head, 0.1]);
-        // The lamp's pool, brightest under it and fading in steps.
-        for (let k = 0; k < 4; k++) {
-          const r = 0.5 - k * 0.1;
+        // The pool of light on the ground round the lamp's foot: the taller the
+        // lamp, the wider it reaches, in many faint rings that add up to a soft
+        // fall-off, warm in the middle (07.1: it was four hard rings from the
+        // tile's middle, a tile away from a lamp at the path's edge).
+        const variant = Number(item.textureKey.split("/")[2]);
+        const look = Math.floor(variant / 4);
+        const reach = look === 3 ? 1.5 : look === 2 ? 0.32 : look === 1 ? 0.62 : 0.55;
+        // A path lamp stands on the verge against a side of its tile; its pool
+        // leans back toward the walk in the middle (07.1 review, P2-01).
+        const lean = look === 3 ? 0 : 0.12;
+        const side = variant % 4;
+        const sx = side === 0 || side === 3 ? 1 : -1;
+        const sy = side === 0 || side === 1 ? 1 : -1;
+        const cx = origin.x + (left + right + 1) / 2 - (sx * lean * tile.width) / 2;
+        const cy = origin.y + foot - (sy * lean * tile.height) / 2;
+        const RINGS = 8;
+        for (let k = 0; k < RINGS; k++) {
+          const r = reach * (1 - k / RINGS);
           pools
-            .ellipse(item.screenX, item.screenY - tile.height / 2, tile.width * r, tile.height * r)
-            .fill({ color: 0xffd890, alpha: 0.07 });
+            .ellipse(cx, cy, tile.width * r, tile.height * r)
+            .fill({ color: k < RINGS / 2 ? 0xffd890 : 0xffe4a8, alpha: 0.03 });
         }
       }
     });
