@@ -129,6 +129,14 @@ export function readAssets(root: string): AssetReport {
       manifestProblems.forEach((p) => at(manifestPath, p));
       if (!manifest) continue;
       const before = problems.length;
+      // Every ground tile is drawn at high detail (§4.4): a 1x ground tile in the
+      // old palette once filled downtown with blue-grey paving and purple dots
+      // beside the pak128 roads and buildings.
+      if (kind === "ground" && manifest.density !== 2)
+        at(
+          manifestPath,
+          'ground tiles are drawn at density 2 ("density": 2, 64 × 32), like the roads',
+        );
       const expected = tileFiles(manifest);
       checkFiles(
         expected.map((e) => e.file),
